@@ -84,27 +84,7 @@ public class AreaSelectionSimple extends AreaSelection
     {
         AreaSelectionSimple area = new AreaSelectionSimple(false);
 
-        if (JsonUtils.hasArray(obj, "boxes"))
-        {
-            JsonArray arr = obj.get("boxes").getAsJsonArray();
-
-            if (arr.size() > 0)
-            {
-                // The simple area will only have one box
-                JsonElement el = arr.get(0);
-
-                if (el.isJsonObject())
-                {
-                    Box box = Box.fromJson(el.getAsJsonObject());
-
-                    if (box != null)
-                    {
-                        area.subRegionBoxes.put(box.getName(), box);
-                        area.currentBox = box.getName();
-                    }
-                }
-            }
-        }
+        readBoxesFromJson(area, obj, 1);
 
         if (JsonUtils.hasString(obj, "name"))
         {

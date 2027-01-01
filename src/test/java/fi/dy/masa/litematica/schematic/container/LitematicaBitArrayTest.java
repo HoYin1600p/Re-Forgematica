@@ -120,19 +120,24 @@ class LitematicaBitArrayTest
                 LitematicaBitArray.validatePaletteIndices(2, 4L, backing, -1));
     }
 
-    @Test
-    void loadSerializedPalettePreservesNonAirIndexZeroWithoutShifting()
+    private static List<String> loadPaletteWithAirPrefix(List<String> serialized, int bits)
     {
         List<String> palette = new ArrayList<>();
         // Simulate pre-registered AIR at index 0 from LitematicaBlockStateContainer.setBits(...)
         palette.add("minecraft:air");
-
-        List<String> serialized = List.of("minecraft:stone", "minecraft:dirt");
         LitematicaBitArray.loadSerializedPalette(
                 serialized.size(),
-                4,
+                bits,
                 palette::clear,
                 i -> palette.add(serialized.get(i)));
+        return palette;
+    }
+
+    @Test
+    void loadSerializedPalettePreservesNonAirIndexZeroWithoutShifting()
+    {
+        List<String> serialized = List.of("minecraft:stone", "minecraft:dirt");
+        List<String> palette = loadPaletteWithAirPrefix(serialized, 4);
 
         assertEquals(serialized, palette);
 
@@ -151,19 +156,12 @@ class LitematicaBitArrayTest
     @Test
     void loadSerializedPalettePreservesAirAtNonZeroIndexAndDuplicates()
     {
-        List<String> palette = new ArrayList<>();
-        palette.add("minecraft:air");
-
         List<String> serialized = List.of(
                 "minecraft:stone",
                 "minecraft:air",
                 "minecraft:dirt",
                 "minecraft:air");
-        LitematicaBitArray.loadSerializedPalette(
-                serialized.size(),
-                4,
-                palette::clear,
-                i -> palette.add(serialized.get(i)));
+        List<String> palette = loadPaletteWithAirPrefix(serialized, 4);
 
         assertEquals(serialized, palette);
     }

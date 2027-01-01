@@ -568,8 +568,7 @@ public class OverlayRenderer
                     int offY = Configs.InfoOverlays.BLOCK_INFO_OVERLAY_OFFSET_Y.getIntegerValue();
                     BlockPos pos = trace.getBlockPos();
                     int invHeight = RenderUtils.renderInventoryOverlays(align, offY, worldSchematic, mc.world, pos, mc);
-                    this.getOverlayPosition(align, info.getTotalWidth(), info.getTotalHeight(), offY, invHeight, mc);
-                    info.render(this.blockInfoX, this.blockInfoY, mc, matrixStack);
+                    this.renderPositionedBlockMismatch(info, align, offY, invHeight, mc, matrixStack);
                     return true;
                 }
             }
@@ -625,21 +624,31 @@ public class OverlayRenderer
         if (stateSchematic != stateClient && stateClient != air && stateSchematic != air)
         {
             BlockMismatchInfo info = new BlockMismatchInfo(stateSchematic, stateClient);
-            this.getOverlayPosition(align, info.getTotalWidth(), info.getTotalHeight(), offY, invHeight, mc);
-            info.render(this.blockInfoX, this.blockInfoY, mc, matrixStack);
+            this.renderPositionedBlockMismatch(info, align, offY, invHeight, mc, matrixStack);
         }
         else if (traceWrapper.getHitType() == RayTraceWrapper.HitType.VANILLA_BLOCK)
         {
-            BlockInfo info = new BlockInfo(stateClient, "litematica.gui.label.block_info.state_client");
-            this.getOverlayPosition(align, info.getTotalWidth(), info.getTotalHeight(), offY, invHeight, mc);
-            info.render(this.blockInfoX, this.blockInfoY, mc, matrixStack);
+            this.renderPositionedBlockInfo(stateClient, "litematica.gui.label.block_info.state_client", align, offY, invHeight, mc, matrixStack);
         }
         else if (traceWrapper.getHitType() == RayTraceWrapper.HitType.SCHEMATIC_BLOCK)
         {
-            BlockInfo info = new BlockInfo(stateSchematic, "litematica.gui.label.block_info.state_schematic");
-            this.getOverlayPosition(align, info.getTotalWidth(), info.getTotalHeight(), offY, invHeight, mc);
-            info.render(this.blockInfoX, this.blockInfoY, mc, matrixStack);
+            this.renderPositionedBlockInfo(stateSchematic, "litematica.gui.label.block_info.state_schematic", align, offY, invHeight, mc, matrixStack);
         }
+    }
+
+    private void renderPositionedBlockMismatch(
+            BlockMismatchInfo info, BlockInfoAlignment align, int offY, int invHeight, MinecraftClient mc, MatrixStack matrixStack)
+    {
+        this.getOverlayPosition(align, info.getTotalWidth(), info.getTotalHeight(), offY, invHeight, mc);
+        info.render(this.blockInfoX, this.blockInfoY, mc, matrixStack);
+    }
+
+    private void renderPositionedBlockInfo(
+            BlockState state, String titleKey, BlockInfoAlignment align, int offY, int invHeight, MinecraftClient mc, MatrixStack matrixStack)
+    {
+        BlockInfo info = new BlockInfo(state, titleKey);
+        this.getOverlayPosition(align, info.getTotalWidth(), info.getTotalHeight(), offY, invHeight, mc);
+        info.render(this.blockInfoX, this.blockInfoY, mc, matrixStack);
     }
 
     protected void getOverlayPosition(BlockInfoAlignment align, int width, int height, int offY, int invHeight, MinecraftClient mc)

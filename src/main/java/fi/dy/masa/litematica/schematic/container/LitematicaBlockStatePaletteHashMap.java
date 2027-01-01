@@ -87,22 +87,7 @@ public class LitematicaBlockStatePaletteHashMap implements ILitematicaBlockState
     @Override
     public NbtList writeToNBT()
     {
-        NbtList tagList = new NbtList();
-
-        for (int id = 0; id < this.statePaletteMap.size(); ++id)
-        {
-            BlockState state = this.statePaletteMap.get(id);
-
-            if (state == null)
-            {
-                state = LitematicaBlockStateContainer.AIR_BLOCK_STATE;
-            }
-
-            NbtCompound tag = NbtHelper.fromBlockState(state);
-            tagList.add(tag);
-        }
-
-        return tagList;
+        return LitematicaBlockStatePaletteLinear.writePaletteToNBT(this.statePaletteMap.size(), this.statePaletteMap::get);
     }
 
     @Override

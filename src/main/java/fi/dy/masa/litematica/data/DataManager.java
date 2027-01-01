@@ -456,6 +456,29 @@ public class DataManager implements IDirectoryCache
         }
     }
 
+    private static boolean warnStorageIssue(String message, @Nullable Throwable error)
+    {
+        if (error != null)
+        {
+            Litematica.logger.warn(message, error);
+        }
+        else
+        {
+            Litematica.logger.warn(message);
+        }
+        InfoUtils.showGuiOrInGameMessage(MessageType.WARNING, "%s", message);
+        return false;
+    }
+
+    private static File ensureDirectoryExists(File dir, String label)
+    {
+        if (dir.exists() == false && dir.mkdirs() == false)
+        {
+            Litematica.logger.warn("Failed to create the {} '{}'", label, dir.getAbsolutePath());
+        }
+        return dir;
+    }
+
     private static boolean handleUnparseableStorageFile(
             File file,
             String label,
@@ -465,11 +488,8 @@ public class DataManager implements IDirectoryCache
 
         if (Files.isRegularFile(path) == false)
         {
-            String message = "Existing " + label + " storage path '" + file.getName() +
-                    "' is not a regular file; suppressing " + label + " saves";
-            Litematica.logger.warn(message);
-            InfoUtils.showGuiOrInGameMessage(MessageType.WARNING, "%s", message);
-            return false;
+            return warnStorageIssue("Existing " + label + " storage path '" + file.getName() +
+                    "' is not a regular file; suppressing " + label + " saves", null);
         }
 
         if (result == StorageScopeFileResolver.JsonValidationResult.INVALID_SYNTAX_OR_EMPTY)
@@ -497,27 +517,19 @@ public class DataManager implements IDirectoryCache
                     Files.move(path, backup, StandardCopyOption.REPLACE_EXISTING);
                 }
 
-                String message = "Backed up corrupt " + label + " storage file '" + baseName +
-                        "' to '" + backup.getFileName() + "' and reset defaults";
-                Litematica.logger.warn(message);
-                InfoUtils.showGuiOrInGameMessage(MessageType.WARNING, "%s", message);
+                warnStorageIssue("Backed up corrupt " + label + " storage file '" + baseName +
+                        "' to '" + backup.getFileName() + "' and reset defaults", null);
                 return true;
             }
             catch (IOException e)
             {
-                String message = "Failed to back up corrupt " + label + " storage file '" + baseName +
-                        "'; suppressing " + label + " saves to preserve existing file";
-                Litematica.logger.warn(message, e);
-                InfoUtils.showGuiOrInGameMessage(MessageType.WARNING, "%s", message);
-                return false;
+                return warnStorageIssue("Failed to back up corrupt " + label + " storage file '" + baseName +
+                        "'; suppressing " + label + " saves to preserve existing file", e);
             }
         }
 
-        String message = "Failed to read " + label + " storage file '" + file.getName() +
-                "'; suppressing " + label + " saves to preserve existing file";
-        Litematica.logger.warn(message);
-        InfoUtils.showGuiOrInGameMessage(MessageType.WARNING, "%s", message);
-        return false;
+        return warnStorageIssue("Failed to read " + label + " storage file '" + file.getName() +
+                "'; suppressing " + label + " saves to preserve existing file", null);
     }
 
     private void loadPerDimensionData()
@@ -675,12 +687,7 @@ public class DataManager implements IDirectoryCache
             dir = getDefaultBaseSchematicDirectory();
         }
 
-        if (dir.exists() == false && dir.mkdirs() == false)
-        {
-            Litematica.logger.warn("Failed to create the schematic directory '{}'", dir.getAbsolutePath());
-        }
-
-        return dir;
+        return ensureDirectoryExists(dir, "schematic directory");
     }
 
     public static File getAreaSelectionsBaseDirectory()
@@ -699,12 +706,7 @@ public class DataManager implements IDirectoryCache
             dir = FileUtils.getCanonicalFileIfPossible(new File(getCurrentConfigDirectory(), "area_selections"));
         }
 
-        if (dir.exists() == false && dir.mkdirs() == false)
-        {
-            Litematica.logger.warn("Failed to create the area selections base directory '{}'", dir.getAbsolutePath());
-        }
-
-        return dir;
+        return ensureDirectoryExists(dir, "area selections base directory");
     }
 
     private static void runMigrationsIfNeeded()

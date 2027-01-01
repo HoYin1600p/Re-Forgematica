@@ -149,14 +149,22 @@ public class LitematicaBitArray
         }
     }
 
+    private int startArrIndex(long startOffset)
+    {
+        return (int) (startOffset >> 6);
+    }
+
+    private int endArrIndex(long index)
+    {
+        return (int) (((index + 1L) * (long) this.bitsPerEntry - 1L) >> 6);
+    }
+
     public void setAt(long index, int value)
     {
-        //Validate.inclusiveBetween(0L, this.arraySize - 1L, index);
-        //Validate.inclusiveBetween(0L, this.maxEntryValue, value);
         long startOffset = index * (long) this.bitsPerEntry;
-        int startArrIndex = (int) (startOffset >> 6); // startOffset / 64
-        int endArrIndex = (int) (((index + 1L) * (long) this.bitsPerEntry - 1L) >> 6);
-        int startBitOffset = (int) (startOffset & 0x3F); // startOffset % 64
+        int startArrIndex = this.startArrIndex(startOffset);
+        int endArrIndex = this.endArrIndex(index);
+        int startBitOffset = (int) (startOffset & 0x3F);
         this.longArray[startArrIndex] = this.longArray[startArrIndex] & ~(this.maxEntryValue << startBitOffset) | ((long) value & this.maxEntryValue) << startBitOffset;
 
         if (startArrIndex != endArrIndex)
@@ -169,11 +177,10 @@ public class LitematicaBitArray
 
     public int getAt(long index)
     {
-        //Validate.inclusiveBetween(0L, this.arraySize - 1L, index);
         long startOffset = index * (long) this.bitsPerEntry;
-        int startArrIndex = (int) (startOffset >> 6); // startOffset / 64
-        int endArrIndex = (int) (((index + 1L) * (long) this.bitsPerEntry - 1L) >> 6);
-        int startBitOffset = (int) (startOffset & 0x3F); // startOffset % 64
+        int startArrIndex = this.startArrIndex(startOffset);
+        int endArrIndex = this.endArrIndex(index);
+        int startBitOffset = (int) (startOffset & 0x3F);
 
         if (startArrIndex == endArrIndex)
         {

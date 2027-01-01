@@ -414,30 +414,41 @@ public class AreaSelection
         return fromJson(this.toJson());
     }
 
-    public static AreaSelection fromJson(JsonObject obj)
+    protected static void readBoxesFromJson(AreaSelection area, JsonObject obj, int maxCount)
     {
-        AreaSelection area = new AreaSelection();
-
-        if (JsonUtils.hasArray(obj, "boxes"))
+        if (JsonUtils.hasArray(obj, "boxes") == false)
         {
-            JsonArray arr = obj.get("boxes").getAsJsonArray();
-            final int size = arr.size();
+            return;
+        }
 
-            for (int i = 0; i < size; i++)
+        JsonArray arr = obj.get("boxes").getAsJsonArray();
+        final int limit = maxCount < 0 ? arr.size() : Math.min(arr.size(), maxCount);
+
+        for (int i = 0; i < limit; i++)
+        {
+            JsonElement el = arr.get(i);
+
+            if (el.isJsonObject())
             {
-                JsonElement el = arr.get(i);
+                Box box = Box.fromJson(el.getAsJsonObject());
 
-                if (el.isJsonObject())
+                if (box != null)
                 {
-                    Box box = Box.fromJson(el.getAsJsonObject());
-
-                    if (box != null)
+                    area.subRegionBoxes.put(box.getName(), box);
+                    if (maxCount == 1)
                     {
-                        area.subRegionBoxes.put(box.getName(), box);
+                        area.currentBox = box.getName();
                     }
                 }
             }
         }
+    }
+
+    public static AreaSelection fromJson(JsonObject obj)
+    {
+        AreaSelection area = new AreaSelection();
+
+        readBoxesFromJson(area, obj, -1);
 
         if (JsonUtils.hasString(obj, "name"))
         {

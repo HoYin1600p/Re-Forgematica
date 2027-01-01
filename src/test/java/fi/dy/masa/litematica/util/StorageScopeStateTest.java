@@ -145,6 +145,13 @@ class StorageScopeStateTest
         assertEquals("lobby", state.getActiveScope(true, false));
     }
 
+    private static void joinWithPending(StorageScopeState state, Object connection, String initialScope, String cmd, String expected)
+    {
+        state.recordPendingFromCommand(cmd, DEFAULT_CSV, true, false, connection);
+        assertTrue(state.onPreGameJoin(new Object(), connection, initialScope, true, false));
+        assertEquals(expected, state.getActiveScope(true, false));
+    }
+
     @Test
     void dimensionChangeClearsPendingScopeAndDoesNotPromoteIt()
     {
@@ -215,9 +222,7 @@ class StorageScopeStateTest
         StorageScopeState state = newState();
         Object connection = new Object();
 
-        state.recordPendingFromCommand("/millennium", DEFAULT_CSV, true, false, connection);
-        assertTrue(state.onPreGameJoin(new Object(), connection, "lobby", true, false));
-        assertEquals("millennium", state.getActiveScope(true, false));
+        joinWithPending(state, connection, "lobby", "/millennium", "millennium");
 
         // Seamless transfer with no pending command resets to initialScope (or null when blank)
         assertTrue(state.onPreGameJoin(new Object(), connection, "lobby", true, false));

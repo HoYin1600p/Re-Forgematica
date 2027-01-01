@@ -416,65 +416,39 @@ class TaskSchedulerConcurrencyTest
         assertTrue(scheduler.getAllTasks().isEmpty());
     }
 
+    private static BaseStubTask recordingTask(String name, List<String> events, @org.jetbrains.annotations.Nullable Runnable onExecute)
+    {
+        return new BaseStubTask(name)
+        {
+            @Override
+            public void init()
+            {
+                events.add(name + ".init");
+                super.init();
+            }
+
+            @Override
+            public boolean execute()
+            {
+                events.add(name + ".exec");
+                if (onExecute != null)
+                {
+                    onExecute.run();
+                }
+                super.execute();
+                return true;
+            }
+        };
+    }
+
     @Test
     void tasksToAddDrainedAsBatchBeforeExecutionAndChildRunsNextTick()
     {
         TaskScheduler scheduler = new TaskScheduler();
         List<String> events = new ArrayList<>();
-        BaseStubTask child = new BaseStubTask("child")
-        {
-            @Override
-            public void init()
-            {
-                events.add("child.init");
-                super.init();
-            }
-
-            @Override
-            public boolean execute()
-            {
-                events.add("child.exec");
-                super.execute();
-                return true;
-            }
-        };
-
-        BaseStubTask first = new BaseStubTask("first")
-        {
-            @Override
-            public void init()
-            {
-                events.add("first.init");
-                super.init();
-            }
-
-            @Override
-            public boolean execute()
-            {
-                events.add("first.exec");
-                scheduler.scheduleTask(child, 1);
-                super.execute();
-                return true;
-            }
-        };
-
-        BaseStubTask second = new BaseStubTask("second")
-        {
-            @Override
-            public void init()
-            {
-                events.add("second.init");
-                super.init();
-            }
-
-            @Override
-            public boolean execute()
-            {
-                events.add("second.exec");
-                super.execute();
-                return true;
-            }
-        };
+        BaseStubTask child = recordingTask("child", events, null);
+        BaseStubTask first = recordingTask("first", events, () -> scheduler.scheduleTask(child, 1));
+        BaseStubTask second = recordingTask("second", events, null);
 
         scheduler.scheduleTask(first, 1);
         scheduler.scheduleTask(second, 1);

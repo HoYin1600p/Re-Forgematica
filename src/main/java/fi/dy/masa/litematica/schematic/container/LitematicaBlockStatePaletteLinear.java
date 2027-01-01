@@ -90,25 +90,23 @@ public class LitematicaBlockStatePaletteLinear implements ILitematicaBlockStateP
                 });
     }
 
-    @Override
-    public NbtList writeToNBT()
+    static NbtList writePaletteToNBT(int size, java.util.function.IntFunction<BlockState> stateAt)
     {
         NbtList tagList = new NbtList();
 
-        for (int id = 0; id < this.currentSize; ++id)
+        for (int id = 0; id < size; ++id)
         {
-            BlockState state = this.states[id];
-
-            if (state == null)
-            {
-                state = LitematicaBlockStateContainer.AIR_BLOCK_STATE;
-            }
-
-            NbtCompound tag = NbtHelper.fromBlockState(state);
-            tagList.add(tag);
+            BlockState state = stateAt.apply(id);
+            tagList.add(NbtHelper.fromBlockState(state != null ? state : LitematicaBlockStateContainer.AIR_BLOCK_STATE));
         }
 
         return tagList;
+    }
+
+    @Override
+    public NbtList writeToNBT()
+    {
+        return writePaletteToNBT(this.currentSize, id -> this.states[id]);
     }
 
     @Override

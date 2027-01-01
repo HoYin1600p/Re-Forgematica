@@ -93,21 +93,22 @@ class StorageFileMigrationTest
         StorageScopeFileResolver.migrateUnscopedToFirstBackendIfNeeded(tempDir, world, "lobby", infos::add, warns::add);
 
         assertTrue(warns.isEmpty(), "Unexpected warnings: " + warns);
-        assertEquals("{\"global\":true}", Files.readString(tempDir.resolve("forgematica_" + world + "_server_lobby.json")));
-        assertEquals("{\"dim\":\"overworld\"}", Files.readString(tempDir.resolve("forgematica_" + world + "_server_lobby_dim_minecraft_overworld.json")));
-        assertEquals("{\"dim\":\"nether\"}", Files.readString(tempDir.resolve("forgematica_" + world + "_server_lobby_dim_minecraft_the_nether.json")));
+        assertFileContent("{\"global\":true}", "forgematica_" + world + "_server_lobby.json");
+        assertFileContent("{\"dim\":\"overworld\"}", "forgematica_" + world + "_server_lobby_dim_minecraft_overworld.json");
+        assertFileContent("{\"dim\":\"nether\"}", "forgematica_" + world + "_server_lobby_dim_minecraft_the_nether.json");
 
         assertTrue(Files.exists(globalSrc));
         assertTrue(Files.exists(overworldSrc));
         assertTrue(Files.exists(netherSrc));
-        assertTrue(Files.exists(tempDir.resolve(".forgematica_migrated_mp_" + world)));
-        assertFalse(Files.exists(tempDir.resolve(".forgematica_migrating_mp_" + world)));
+        assertExistence(true, ".forgematica_migrated_mp_" + world);
+        assertExistence(false, ".forgematica_migrating_mp_" + world);
 
         // Second backend must NOT receive cloned unscoped files
         StorageScopeFileResolver.migrateUnscopedToFirstBackendIfNeeded(tempDir, world, "millennium", infos::add, warns::add);
-        assertFalse(Files.exists(tempDir.resolve("forgematica_" + world + "_server_millennium.json")));
-        assertFalse(Files.exists(tempDir.resolve("forgematica_" + world + "_server_millennium_dim_minecraft_overworld.json")));
-        assertFalse(Files.exists(tempDir.resolve("forgematica_" + world + "_server_millennium_dim_minecraft_the_nether.json")));
+        assertExistence(false,
+                "forgematica_" + world + "_server_millennium.json",
+                "forgematica_" + world + "_server_millennium_dim_minecraft_overworld.json",
+                "forgematica_" + world + "_server_millennium_dim_minecraft_the_nether.json");
     }
 
     @Test
@@ -205,12 +206,10 @@ class StorageFileMigrationTest
 
         assertEquals("{\"version\":\"newer-scope-global\"}", Files.readString(unscopedGlobal));
         assertEquals("{\"version\":\"newer-scope-ow\"}", Files.readString(unscopedOverworld));
-        assertEquals("{\"version\":\"newer-scope-nether\"}", Files.readString(tempDir.resolve("forgematica_" + world + "_dim_minecraft_the_nether.json")));
+        assertFileContent("{\"version\":\"newer-scope-nether\"}", "forgematica_" + world + "_dim_minecraft_the_nether.json");
 
-        assertEquals("{\"version\":\"old-unscoped-global\"}",
-                Files.readString(tempDir.resolve("forgematica_" + world + ".json.pre-recovery.bak")));
-        assertEquals("{\"version\":\"old-unscoped-ow\"}",
-                Files.readString(tempDir.resolve("forgematica_" + world + "_dim_minecraft_overworld.json.pre-recovery.bak")));
+        assertFileContent("{\"version\":\"old-unscoped-global\"}", "forgematica_" + world + ".json.pre-recovery.bak");
+        assertFileContent("{\"version\":\"old-unscoped-ow\"}", "forgematica_" + world + "_dim_minecraft_overworld.json.pre-recovery.bak");
 
         assertTrue(Files.exists(newerGlobal));
         assertTrue(Files.exists(newerOverworld));
@@ -269,8 +268,8 @@ class StorageFileMigrationTest
         StorageScopeFileResolver.recoverSingleplayerScopedFilesIfNeeded(tempDir, world, s -> {}, warns::add);
 
         assertEquals(2, warns.size(), "Expected warnings for both corrupt and empty candidates: " + warns);
-        assertEquals("{\"valid\":true}", Files.readString(tempDir.resolve("forgematica_" + world + ".json")));
-        assertEquals("{\"valid\":\"ow\"}", Files.readString(tempDir.resolve("forgematica_" + world + "_dim_minecraft_overworld.json")));
+        assertFileContent("{\"valid\":true}", "forgematica_" + world + ".json");
+        assertFileContent("{\"valid\":\"ow\"}", "forgematica_" + world + "_dim_minecraft_overworld.json");
     }
 
     @Test
@@ -343,10 +342,10 @@ class StorageFileMigrationTest
         List<String> warns = new ArrayList<>();
         StorageScopeFileResolver.recoverSingleplayerScopedFilesIfNeeded(tempDir, world, s -> {}, warns::add);
 
-        assertEquals("{\"dim\":\"sky\"}", Files.readString(tempDir.resolve("forgematica_" + world + "_dim_example_sky-islands.json")));
-        assertEquals("{\"dim\":\"dotted\"}", Files.readString(tempDir.resolve("forgematica_" + world + "_dim_my.mod_dim.1.json")));
-        assertEquals("{\"dim\":\"fallback\"}", Files.readString(tempDir.resolve("forgematica_" + world + "_dim___fallback.json")));
-        assertFalse(Files.exists(tempDir.resolve("forgematica_" + world + "_dim_bad..dim.json")));
+        assertFileContent("{\"dim\":\"sky\"}", "forgematica_" + world + "_dim_example_sky-islands.json");
+        assertFileContent("{\"dim\":\"dotted\"}", "forgematica_" + world + "_dim_my.mod_dim.1.json");
+        assertFileContent("{\"dim\":\"fallback\"}", "forgematica_" + world + "_dim___fallback.json");
+        assertExistence(false, "forgematica_" + world + "_dim_bad..dim.json");
         assertTrue(warns.stream().anyMatch(w -> w.contains("bad..dim")), "Expected warning for unparseable tail: " + warns);
     }
 
@@ -674,6 +673,28 @@ class StorageFileMigrationTest
                         tempDir, legWorld, legacyScope, hashedScope, v, s -> {}, s -> {}));
     }
 
+    private void assertFileContent(String expected, String fileName) throws IOException
+    {
+        assertEquals(expected, Files.readString(tempDir.resolve(fileName)));
+    }
+
+    private void assertExistence(boolean expected, String... fileNames)
+    {
+        for (String name : fileNames)
+        {
+            assertEquals(expected, Files.exists(tempDir.resolve(name)), "Unexpected existence for " + name);
+        }
+    }
+
+    private void assertBlockedAndUnrecovered(String world, Path recoveringMarker, List<String> warns, String expectedToken) throws IOException
+    {
+        assertExistence(false, "forgematica_" + world + ".json", ".forgematica_recovered_sp_" + world);
+        assertTrue(Files.exists(recoveringMarker));
+        assertTrue(Files.readString(recoveringMarker).contains(expectedToken));
+        assertTrue(warns.stream().anyMatch(w -> w.contains(expectedToken) && w.contains("unavailable")),
+                "Expected warning about missing pinned scope: " + warns);
+    }
+
     private Path writeSpRecoveringMarker(String world, String scope, @org.jetbrains.annotations.Nullable String failedTarget) throws IOException
     {
         Path marker = tempDir.resolve(".forgematica_recovering_sp_" + world);
@@ -694,12 +715,7 @@ class StorageFileMigrationTest
         List<String> warns = new ArrayList<>();
         StorageScopeFileResolver.recoverSingleplayerScopedFilesIfNeeded(tempDir, world, s -> {}, warns::add);
 
-        assertFalse(Files.exists(tempDir.resolve("forgematica_" + world + ".json")));
-        assertFalse(Files.exists(tempDir.resolve(".forgematica_recovered_sp_" + world)));
-        assertTrue(Files.exists(recoveringMarker));
-        assertTrue(Files.readString(recoveringMarker).contains("recovered_scope=" + UUID_NEWER));
-        assertTrue(warns.stream().anyMatch(w -> w.contains(UUID_NEWER) && w.contains("unavailable")),
-                "Expected warning about missing pinned scope: " + warns);
+        assertBlockedAndUnrecovered(world, recoveringMarker, warns, UUID_NEWER);
     }
 
     @Test

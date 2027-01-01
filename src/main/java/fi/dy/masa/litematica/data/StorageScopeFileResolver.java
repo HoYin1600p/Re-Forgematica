@@ -157,38 +157,17 @@ public final class StorageScopeFileResolver
         String dimPrefix = FILE_PREFIX + safeWorldName + "_dim_";
         String scopedPrefix = FILE_PREFIX + safeWorldName + "_server_";
 
-        List<Path> unscopedFiles = new ArrayList<>();
-        boolean anyScopedExists = false;
+        LegacyScanResult scanResult = scanMigrationFiles(
+                dir, globalFileName, dimPrefix, "", scopedPrefix,
+                "migration", warnLogger);
 
-        try (Stream<Path> entries = Files.list(dir))
+        if (scanResult == null)
         {
-            for (Path path : entries.toList())
-            {
-                if (Files.isRegularFile(path) == false)
-                {
-                    continue;
-                }
-
-                String fileName = path.getFileName().toString();
-
-                if (fileName.startsWith(scopedPrefix) && fileName.endsWith(".json"))
-                {
-                    anyScopedExists = true;
-                    continue;
-                }
-
-                if (fileName.equals(globalFileName) ||
-                    (fileName.startsWith(dimPrefix) && fileName.endsWith(".json")))
-                {
-                    unscopedFiles.add(path);
-                }
-            }
-        }
-        catch (IOException | UncheckedIOException e)
-        {
-            warnLogger.accept("Failed to scan storage directory '" + dir + "' for migration: " + e.getMessage());
             return;
         }
+
+        List<Path> unscopedFiles = scanResult.legacyFiles;
+        boolean anyScopedExists = scanResult.anyHashedExists;
 
         if (resuming == false && anyScopedExists)
         {
@@ -213,33 +192,20 @@ public final class StorageScopeFileResolver
             }
         }
 
-        unscopedFiles.sort(Comparator.comparing(p -> p.getFileName().toString()));
-        int copied = 0;
-        Set<String> failedTargets = new LinkedHashSet<>();
-        Set<String> unverifiedTargets = new LinkedHashSet<>();
-
-        for (Path source : unscopedFiles)
-        {
-            String fileName = source.getFileName().toString();
-            String targetName = fileName.equals(globalFileName)
-                    ? scopedPrefix + serverScope + ".json"
-                    : scopedPrefix + serverScope + "_dim_" + fileName.substring(dimPrefix.length());
-
-            if (migrateTargetFile(dir, source, targetName, resuming, previousFailedTargets,
-                    effectiveValidator, failedTargets, unverifiedTargets, "unscoped storage file", warnLogger))
-            {
-                ++copied;
-            }
-        }
+        MigrationBatchResult batch = runMigrationBatch(
+                dir, unscopedFiles, globalFileName, dimPrefix,
+                scopedPrefix + serverScope + ".json",
+                scopedPrefix + serverScope + "_dim_",
+                resuming, previousFailedTargets, effectiveValidator, "unscoped storage file", warnLogger);
 
         finalizeMigration(
                 inProgressMarker,
                 completedMarker,
                 "scope=" + serverScope + "\n",
-                copied,
-                failedTargets,
-                unverifiedTargets,
-                "Migrated " + copied + " unscoped storage file(s) for '" + safeWorldName +
+                batch.copied,
+                batch.failedTargets,
+                batch.unverifiedTargets,
+                "Migrated " + batch.copied + " unscoped storage file(s) for '" + safeWorldName +
                         "' to initial backend scope '" + serverScope + "'",
                 "Multiplayer storage migration for '" + safeWorldName + "' to scope '" + serverScope + "'",
                 infoLogger,
@@ -306,8 +272,9 @@ public final class StorageScopeFileResolver
         String hashedGlobalName = FILE_PREFIX + safeWorldName + "_server_" + hashedScope + ".json";
         String hashedDimPrefix = FILE_PREFIX + safeWorldName + "_server_" + hashedScope + "_dim_";
 
-        LegacyScanResult scanResult = scanLegacyNonAsciiFiles(
-                dir, legacyGlobalName, legacyDimPrefix, hashedGlobalName, hashedDimPrefix, warnLogger);
+        LegacyScanResult scanResult = scanMigrationFiles(
+                dir, legacyGlobalName, legacyDimPrefix, hashedGlobalName, hashedDimPrefix,
+                "legacy non-ASCII migration", warnLogger);
 
         if (scanResult == null || (resuming == false && scanResult.anyHashedExists) || scanResult.legacyFiles.isEmpty())
         {
@@ -319,33 +286,19 @@ public final class StorageScopeFileResolver
             return;
         }
 
-        scanResult.legacyFiles.sort(Comparator.comparing(p -> p.getFileName().toString()));
-        int copied = 0;
-        Set<String> failedTargets = new LinkedHashSet<>();
-        Set<String> unverifiedTargets = new LinkedHashSet<>();
-
-        for (Path source : scanResult.legacyFiles)
-        {
-            String fileName = source.getFileName().toString();
-            String targetName = fileName.equals(legacyGlobalName)
-                    ? hashedGlobalName
-                    : hashedDimPrefix + fileName.substring(legacyDimPrefix.length());
-
-            if (migrateTargetFile(dir, source, targetName, resuming, previousFailedTargets,
-                    effectiveValidator, failedTargets, unverifiedTargets, "legacy scoped file", warnLogger))
-            {
-                ++copied;
-            }
-        }
+        MigrationBatchResult batch = runMigrationBatch(
+                dir, scanResult.legacyFiles, legacyGlobalName, legacyDimPrefix,
+                hashedGlobalName, hashedDimPrefix,
+                resuming, previousFailedTargets, effectiveValidator, "legacy scoped file", warnLogger);
 
         finalizeMigration(
                 inProgressMarker,
                 completedMarker,
                 "legacy_scope=" + legacyScope + "\nhashed_scope=" + hashedScope + "\n",
-                copied,
-                failedTargets,
-                unverifiedTargets,
-                "Migrated " + copied + " legacy non-ASCII scoped file(s) for '" + safeWorldName +
+                batch.copied,
+                batch.failedTargets,
+                batch.unverifiedTargets,
+                "Migrated " + batch.copied + " legacy non-ASCII scoped file(s) for '" + safeWorldName +
                         "' from '" + legacyScope + "' to '" + hashedScope + "'",
                 "Legacy non-ASCII scoped migration for '" + safeWorldName + "' to '" + hashedScope + "'",
                 infoLogger,
@@ -379,16 +332,17 @@ public final class StorageScopeFileResolver
     }
 
     @Nullable
-    private static LegacyScanResult scanLegacyNonAsciiFiles(
+    private static LegacyScanResult scanMigrationFiles(
             Path dir,
-            String legacyGlobalName,
-            String legacyDimPrefix,
-            String hashedGlobalName,
-            String hashedDimPrefix,
+            String sourceGlobalName,
+            String sourceDimPrefix,
+            String targetGlobalName,
+            String targetDimPrefix,
+            String scanLabel,
             Consumer<String> warnLogger)
     {
-        List<Path> legacyFiles = new ArrayList<>();
-        boolean anyHashedExists = false;
+        List<Path> sourceFiles = new ArrayList<>();
+        boolean anyTargetExists = false;
 
         try (Stream<Path> entries = Files.list(dir))
         {
@@ -400,26 +354,27 @@ public final class StorageScopeFileResolver
                 }
 
                 String fileName = path.getFileName().toString();
+                boolean isTarget = (targetGlobalName.isEmpty() == false && fileName.equals(targetGlobalName)) ||
+                        (fileName.startsWith(targetDimPrefix) && fileName.endsWith(".json"));
 
-                if (fileName.equals(hashedGlobalName) ||
-                    (fileName.startsWith(hashedDimPrefix) && fileName.endsWith(".json")))
+                if (isTarget)
                 {
-                    anyHashedExists = true;
+                    anyTargetExists = true;
                 }
-                else if (fileName.equals(legacyGlobalName) ||
-                         (fileName.startsWith(legacyDimPrefix) && fileName.endsWith(".json")))
+                else if (fileName.equals(sourceGlobalName) ||
+                         (fileName.startsWith(sourceDimPrefix) && fileName.endsWith(".json")))
                 {
-                    legacyFiles.add(path);
+                    sourceFiles.add(path);
                 }
             }
         }
         catch (IOException | UncheckedIOException e)
         {
-            warnLogger.accept("Failed to scan storage directory '" + dir + "' for legacy non-ASCII migration: " + e.getMessage());
+            warnLogger.accept("Failed to scan storage directory '" + dir + "' for " + scanLabel + ": " + e.getMessage());
             return null;
         }
 
-        return new LegacyScanResult(legacyFiles, anyHashedExists);
+        return new LegacyScanResult(sourceFiles, anyTargetExists);
     }
 
     private static boolean ensureLegacyMigrationMarkers(
@@ -577,6 +532,45 @@ public final class StorageScopeFileResolver
         writeMarkerAtomically(inProgressMarker, markerContent.toString(), warnLogger);
         warnLogger.accept(retryLabel + " had " + failedTargets.size() + " failure(s) and " +
                 unverifiedTargets.size() + " unverified target(s); keeping in-progress marker for retry");
+    }
+
+    private record MigrationBatchResult(int copied, Set<String> failedTargets, Set<String> unverifiedTargets)
+    {
+    }
+
+    private static MigrationBatchResult runMigrationBatch(
+            Path dir,
+            List<Path> sources,
+            String sourceGlobalName,
+            String sourceDimPrefix,
+            String targetGlobalName,
+            String targetDimPrefix,
+            boolean resuming,
+            Set<String> previousFailedTargets,
+            Function<Path, JsonValidationResult> effectiveValidator,
+            String fileLabel,
+            Consumer<String> warnLogger)
+    {
+        sources.sort(Comparator.comparing(p -> p.getFileName().toString()));
+        int copied = 0;
+        Set<String> failedTargets = new LinkedHashSet<>();
+        Set<String> unverifiedTargets = new LinkedHashSet<>();
+
+        for (Path source : sources)
+        {
+            String fileName = source.getFileName().toString();
+            String targetName = fileName.equals(sourceGlobalName)
+                    ? targetGlobalName
+                    : targetDimPrefix + fileName.substring(sourceDimPrefix.length());
+
+            if (migrateTargetFile(dir, source, targetName, resuming, previousFailedTargets,
+                    effectiveValidator, failedTargets, unverifiedTargets, fileLabel, warnLogger))
+            {
+                ++copied;
+            }
+        }
+
+        return new MigrationBatchResult(copied, failedTargets, unverifiedTargets);
     }
 
     private static final class LegacyScanResult

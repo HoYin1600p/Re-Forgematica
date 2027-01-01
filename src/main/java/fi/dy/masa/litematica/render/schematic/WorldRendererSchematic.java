@@ -872,45 +872,41 @@ public class WorldRendererSchematic
 
                     if (chunk != null && data.getTimeBuilt() >= chunk.getTimeCreated())
                     {
-                        for (BlockEntity te : tiles)
-                        {
-                            try
-                            {
-                                BlockPos pos = te.getPos();
-                                MatrixStack teMatrices = copyMatrixStack(matrices);
-                                teMatrices.translate(pos.getX() - cameraX, pos.getY() - cameraY, pos.getZ() - cameraZ);
-
-                                renderer.render(te, partialTicks, teMatrices, entityVertexConsumers);
-                            }
-                            catch (Exception ignore)
-                            {
-                                Litematica.logger.debug("Skipping schematic block entity render failure: {}", ignore.getMessage());
-                            }
-                        }
+                        this.renderBlockEntityList(tiles, renderer, matrices, entityVertexConsumers, cameraX, cameraY, cameraZ, partialTicks);
                     }
                 }
             }
 
             synchronized (this.blockEntities)
             {
-                for (BlockEntity te : this.blockEntities)
-                {
-                    try
-                    {
-                        BlockPos pos = te.getPos();
-                        MatrixStack teMatrices = copyMatrixStack(matrices);
-                        teMatrices.translate(pos.getX() - cameraX, pos.getY() - cameraY, pos.getZ() - cameraZ);
-
-                        renderer.render(te, partialTicks, teMatrices, entityVertexConsumers);
-                    }
-                    catch (Exception ignore)
-                    {
-                        Litematica.logger.debug("Skipping schematic block entity render failure: {}", ignore.getMessage());
-                    }
-                }
+                this.renderBlockEntityList(this.blockEntities, renderer, matrices, entityVertexConsumers, cameraX, cameraY, cameraZ, partialTicks);
             }
 
             this.world.getProfiler().pop();
+        }
+    }
+
+    private void renderBlockEntityList(
+            Iterable<BlockEntity> tiles,
+            BlockEntityRenderDispatcher renderer,
+            MatrixStack matrices,
+            VertexConsumerProvider.Immediate entityVertexConsumers,
+            double cameraX, double cameraY, double cameraZ, float partialTicks)
+    {
+        for (BlockEntity te : tiles)
+        {
+            try
+            {
+                BlockPos pos = te.getPos();
+                MatrixStack teMatrices = copyMatrixStack(matrices);
+                teMatrices.translate(pos.getX() - cameraX, pos.getY() - cameraY, pos.getZ() - cameraZ);
+
+                renderer.render(te, partialTicks, teMatrices, entityVertexConsumers);
+            }
+            catch (Exception ignore)
+            {
+                Litematica.logger.debug("Skipping schematic block entity render failure: {}", ignore.getMessage());
+            }
         }
     }
 

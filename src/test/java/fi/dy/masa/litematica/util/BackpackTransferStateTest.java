@@ -146,14 +146,19 @@ class BackpackTransferStateTest
         assertFalse(BackpackTransferState.isCosmeticOnlyNbt(false, false, true, true, false, Set.of("SkullOwner"), false, Set.of(), false));
 
         // Reject bee nests (with or without "id"), BlockStateTag, non-empty container Items (with or without "id"), LootTable, unknown modded keys
-        assertFalse(BackpackTransferState.isCosmeticOnlyNbt(false, false, false, true, false, Set.of("BlockEntityTag"), true, Set.of("Bees"), false));
-        assertFalse(BackpackTransferState.isCosmeticOnlyNbt(false, false, false, true, false, Set.of("BlockEntityTag"), true, Set.of("Bees", "id"), false));
-        assertFalse(BackpackTransferState.isCosmeticOnlyNbt(false, false, false, true, false, Set.of("BlockEntityTag"), true, Set.of("Items"), false));
-        assertFalse(BackpackTransferState.isCosmeticOnlyNbt(false, false, false, true, false, Set.of("BlockEntityTag"), true, Set.of("Items", "id"), false));
-        assertFalse(BackpackTransferState.isCosmeticOnlyNbt(false, false, false, true, false, Set.of("BlockEntityTag"), true, Set.of("Patterns", "Items"), false));
-        assertFalse(BackpackTransferState.isCosmeticOnlyNbt(false, false, false, true, false, Set.of("BlockEntityTag"), true, Set.of("LootTable"), false));
+        assertFalse(isCosmeticBlockEntity(Set.of("Bees")));
+        assertFalse(isCosmeticBlockEntity(Set.of("Bees", "id")));
+        assertFalse(isCosmeticBlockEntity(Set.of("Items")));
+        assertFalse(isCosmeticBlockEntity(Set.of("Items", "id")));
+        assertFalse(isCosmeticBlockEntity(Set.of("Patterns", "Items")));
+        assertFalse(isCosmeticBlockEntity(Set.of("LootTable")));
         assertFalse(BackpackTransferState.isCosmeticOnlyNbt(false, false, false, true, false, Set.of("BlockStateTag"), false, Set.of(), false));
         assertFalse(BackpackTransferState.isCosmeticOnlyNbt(false, false, false, true, false, Set.of("ModdedContents"), false, Set.of(), false));
+    }
+
+    private static boolean isCosmeticBlockEntity(Set<String> beKeys)
+    {
+        return BackpackTransferState.isCosmeticOnlyNbt(false, false, false, true, false, Set.of("BlockEntityTag"), true, beKeys, false);
     }
 
     @Test
@@ -317,10 +322,10 @@ class BackpackTransferStateTest
         assertEquals(6, BackpackTransferState.selectSafeHotbarSlot(0, slots, List.of(0, 1, 2, 3, 4, 5, 6)));
         assertEquals(5, BackpackTransferState.selectSafeHotbarSlot(0, slots, List.of(0, 1, 2, 3, 4, 5)));
         assertEquals(-1, BackpackTransferState.selectSafeHotbarSlot(0, slots, List.of(0, 1, 2, 3, 4)));
-        assertEquals(-1, BackpackTransferState.selectSafeHotbarSlot(4, slots, List.of(4), false));
-        assertEquals(-1, BackpackTransferState.selectSafeHotbarSlot(3, slots, List.of(3), false));
-        assertEquals(-1, BackpackTransferState.selectSafeHotbarSlot(1, slots, List.of(1), false));
-        assertEquals(-1, BackpackTransferState.selectSafeHotbarSlot(2, slots, List.of(2), false));
+        for (int protectedSlot : new int[] { 4, 3, 1, 2 })
+        {
+            assertEquals(-1, BackpackTransferState.selectSafeHotbarSlot(protectedSlot, slots, List.of(protectedSlot), false));
+        }
         assertEquals(-1, BackpackTransferState.selectSafeHotbarSlot(0, slots, List.of(0), true));
         assertEquals(0, BackpackTransferState.selectSafeHotbarSlot(0, slots, List.of(0), false));
         assertEquals(-1, BackpackTransferState.selectSafeHotbarSlot(6, slots, List.of()));

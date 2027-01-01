@@ -25,23 +25,15 @@ class ChunkSectionMathTest
         assertEquals(134217728, ChunkSectionMath.sectionCountForHeight(Integer.MAX_VALUE));
     }
 
-    @Test
-    void sectionIndexFromYHandlesLegacyZeroTo255Range()
+    private static void assertSectionRange(int bottomY, int height, int expectedSections, int[][] cases)
     {
-        int bottomY = 0;
-        int height = 256;
         int sectionCount = ChunkSectionMath.sectionCountForHeight(height);
+        assertEquals(expectedSections, sectionCount);
 
-        assertEquals(16, sectionCount);
-        assertEquals(-1, ChunkSectionMath.sectionIndexFromY(-64, bottomY, height));
-        assertEquals(-1, ChunkSectionMath.sectionIndexFromY(-1, bottomY, height));
-        assertEquals(0, ChunkSectionMath.sectionIndexFromY(0, bottomY, height));
-        assertEquals(0, ChunkSectionMath.sectionIndexFromY(15, bottomY, height));
-        assertEquals(1, ChunkSectionMath.sectionIndexFromY(16, bottomY, height));
-        assertEquals(15, ChunkSectionMath.sectionIndexFromY(240, bottomY, height));
-        assertEquals(15, ChunkSectionMath.sectionIndexFromY(255, bottomY, height));
-        assertEquals(-1, ChunkSectionMath.sectionIndexFromY(256, bottomY, height));
-        assertEquals(-1, ChunkSectionMath.sectionIndexFromY(319, bottomY, height));
+        for (int[] pair : cases)
+        {
+            assertEquals(pair[1], ChunkSectionMath.sectionIndexFromY(pair[0], bottomY, height));
+        }
 
         for (int y = bottomY; y < bottomY + height; ++y)
         {
@@ -51,28 +43,21 @@ class ChunkSectionMathTest
     }
 
     @Test
+    void sectionIndexFromYHandlesLegacyZeroTo255Range()
+    {
+        assertSectionRange(0, 256, 16, new int[][] {
+                { -64, -1 }, { -1, -1 }, { 0, 0 }, { 15, 0 }, { 16, 1 },
+                { 240, 15 }, { 255, 15 }, { 256, -1 }, { 319, -1 }
+        });
+    }
+
+    @Test
     void sectionIndexFromYHandlesModernNegative64To319Range()
     {
-        int bottomY = -64;
-        int height = 384;
-        int sectionCount = ChunkSectionMath.sectionCountForHeight(height);
-
-        assertEquals(24, sectionCount);
-        assertEquals(-1, ChunkSectionMath.sectionIndexFromY(-65, bottomY, height));
-        assertEquals(0, ChunkSectionMath.sectionIndexFromY(-64, bottomY, height));
-        assertEquals(0, ChunkSectionMath.sectionIndexFromY(-49, bottomY, height));
-        assertEquals(1, ChunkSectionMath.sectionIndexFromY(-48, bottomY, height));
-        assertEquals(3, ChunkSectionMath.sectionIndexFromY(-1, bottomY, height));
-        assertEquals(4, ChunkSectionMath.sectionIndexFromY(0, bottomY, height));
-        assertEquals(23, ChunkSectionMath.sectionIndexFromY(304, bottomY, height));
-        assertEquals(23, ChunkSectionMath.sectionIndexFromY(319, bottomY, height));
-        assertEquals(-1, ChunkSectionMath.sectionIndexFromY(320, bottomY, height));
-
-        for (int y = bottomY; y < bottomY + height; ++y)
-        {
-            int index = ChunkSectionMath.sectionIndexFromY(y, bottomY, height);
-            assertTrue(ChunkSectionMath.isInSectionBounds(index, sectionCount));
-        }
+        assertSectionRange(-64, 384, 24, new int[][] {
+                { -65, -1 }, { -64, 0 }, { -49, 0 }, { -48, 1 }, { -1, 3 },
+                { 0, 4 }, { 304, 23 }, { 319, 23 }, { 320, -1 }
+        });
     }
 
     @Test
