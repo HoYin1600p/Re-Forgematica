@@ -1,11 +1,13 @@
 package fi.dy.masa.litematica.gui;
 
+import fi.dy.masa.litematica.config.Configs;
 import fi.dy.masa.litematica.data.DataManager;
 import fi.dy.masa.litematica.gui.widgets.WidgetListSchematicVersions;
 import fi.dy.masa.litematica.gui.widgets.WidgetSchematicVersion;
 import fi.dy.masa.litematica.schematic.projects.SchematicProject;
 import fi.dy.masa.litematica.schematic.projects.SchematicVersion;
 import fi.dy.masa.litematica.selection.SelectionManager;
+import fi.dy.masa.litematica.util.SchematicPlacementBounds;
 import fi.dy.masa.litematica.util.SchematicUtils;
 import fi.dy.masa.malilib.gui.GuiBase;
 import fi.dy.masa.malilib.gui.GuiConfirmAction;
@@ -159,11 +161,24 @@ public class GuiSchematicProjectManager extends GuiListBase<SchematicVersion, Wi
             }
             else if (this.type == Type.PLACE_TO_WORLD)
             {
-                PlaceToWorldExecutor executor = new PlaceToWorldExecutor();
-                String title = "litematica.gui.title.schematic_projects.confirm_place_to_world";
-                String msg = "litematica.gui.message.schematic_projects.confirm_place_to_world";
-                GuiConfirmAction gui = new GuiConfirmAction(320, title, executor, this.gui, msg);
-                GuiBase.openGui(gui);
+                SchematicPlacementBounds.PasteOperationMode mode = SchematicPlacementBounds.resolvePasteMode(
+                        Configs.Generic.PASTE_TO_MCFUNCTION.getBooleanValue(),
+                        this.gui.mc.isIntegratedServerRunning());
+
+                if (SchematicPlacementBounds.shouldDeleteBeforeProjectPaste(mode) == false)
+                {
+                    // Export mode never deletes live blocks; bypass the destructive delete/paste warning
+                    // so MaFgLib doesn't immediately clobber the nested export confirm dialog.
+                    DataManager.getSchematicProjectsManager().pasteCurrentVersionToWorld();
+                }
+                else
+                {
+                    PlaceToWorldExecutor executor = new PlaceToWorldExecutor();
+                    String title = "litematica.gui.title.schematic_projects.confirm_place_to_world";
+                    String msg = "litematica.gui.message.schematic_projects.confirm_place_to_world";
+                    GuiConfirmAction gui = new GuiConfirmAction(320, title, executor, this.gui, msg);
+                    GuiBase.openGui(gui);
+                }
             }
             else if (this.type == Type.DELETE_AREA)
             {
@@ -233,7 +248,20 @@ public class GuiSchematicProjectManager extends GuiListBase<SchematicVersion, Wi
         @Override
         public boolean onActionConfirmed()
         {
-            DataManager.getSchematicProjectsManager().pasteCurrentVersionToWorld();
+            MinecraftClient mc = MinecraftClient.getInstance();
+            SchematicPlacementBounds.PasteOperationMode mode = SchematicPlacementBounds.resolvePasteMode(
+                    Configs.Generic.PASTE_TO_MCFUNCTION.getBooleanValue(),
+                    mc.isIntegratedServerRunning());
+
+            if (SchematicPlacementBounds.shouldDeleteBeforeProjectPaste(mode) == false)
+            {
+                mc.execute(() -> DataManager.getSchematicProjectsManager().pasteCurrentVersionToWorld());
+            }
+            else
+            {
+                DataManager.getSchematicProjectsManager().pasteCurrentVersionToWorld();
+            }
+
             return true;
         }
 

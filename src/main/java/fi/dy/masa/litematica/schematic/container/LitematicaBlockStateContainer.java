@@ -1,5 +1,7 @@
 package fi.dy.masa.litematica.schematic.container;
 
+import fi.dy.masa.litematica.Litematica;
+import fi.dy.masa.malilib.util.Constants;
 import io.netty.buffer.Unpooled;
 import net.minecraft.block.BlockState;
 import net.minecraft.block.Blocks;
@@ -145,11 +147,80 @@ public class LitematicaBlockStateContainer implements ILitematicaBlockStatePalet
         return this.palette;
     }
 
+    @Nullable
     public static LitematicaBlockStateContainer createFrom(NbtList palette, long[] blockStates, BlockPos size)
     {
+        if (palette == null || palette.isEmpty())
+        {
+            Litematica.logger.warn("Rejecting schematic region container with empty palette (size={})", size);
+            return null;
+        }
+
+        for (int i = 0; i < palette.size(); ++i)
+        {
+            if (palette.get(i).getType() != Constants.NBT.TAG_COMPOUND)
+            {
+                Litematica.logger.warn("Rejecting schematic region container with non-compound palette entry at index {} (type={})",
+                        i, palette.get(i).getType());
+                return null;
+            }
+        }
+
+        if (blockStates == null)
+        {
+            Litematica.logger.warn("Rejecting schematic region container with null backing array (size={})", size);
+            return null;
+        }
+
+        int sizeX = size.getX();
+        int sizeY = size.getY();
+        int sizeZ = size.getZ();
+
+        if (sizeX <= 0 || sizeY <= 0 || sizeZ <= 0)
+        {
+            Litematica.logger.warn("Rejecting schematic region container with non-positive dimensions: {}", size);
+            return null;
+        }
+
+        long totalVolume;
+
+        try
+        {
+            totalVolume = Math.multiplyExact(Math.multiplyExact((long) sizeX, (long) sizeY), (long) sizeZ);
+        }
+        catch (ArithmeticException e)
+        {
+            Litematica.logger.warn("Rejecting schematic region container with overflowing dimensions: {}", size);
+            return null;
+        }
+
         int bits = Math.max(2, Integer.SIZE - Integer.numberOfLeadingZeros(palette.size() - 1));
-        LitematicaBlockStateContainer container = new LitematicaBlockStateContainer(size.getX(), size.getY(), size.getZ(), bits, blockStates);
-        container.palette.readFromNBT(palette);
+
+        try
+        {
+            LitematicaBitArray.validateBackingArray(bits, totalVolume, blockStates);
+            LitematicaBitArray.validatePaletteIndices(bits, totalVolume, blockStates, palette.size());
+        }
+        catch (RuntimeException e)
+        {
+            Litematica.logger.warn("Rejecting schematic region container with invalid block data (size={}, bits={}, paletteSize={}, length={}): {}",
+                    size, bits, palette.size(), blockStates.length, e.getMessage());
+            return null;
+        }
+
+        LitematicaBlockStateContainer container = new LitematicaBlockStateContainer(sizeX, sizeY, sizeZ, bits, blockStates);
+
+        try
+        {
+            container.palette.readFromNBT(palette);
+        }
+        catch (RuntimeException e)
+        {
+            Litematica.logger.warn("Rejecting schematic region container with unreadable palette (size={}, bits={}, paletteSize={}): {}",
+                    size, bits, palette.size(), e.getMessage());
+            return null;
+        }
+
         return container;
     }
 

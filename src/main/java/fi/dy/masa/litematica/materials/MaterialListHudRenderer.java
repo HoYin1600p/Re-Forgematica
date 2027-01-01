@@ -20,17 +20,31 @@ import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.font.TextRenderer;
 import net.minecraft.client.gui.screen.ingame.HandledScreen;
 import net.minecraft.client.util.math.MatrixStack;
+import net.minecraft.entity.Entity;
 import net.minecraft.item.ItemStack;
 import net.minecraft.screen.slot.Slot;
 import net.minecraft.util.math.BlockPos;
+import net.minecraft.world.World;
 
+import java.lang.ref.WeakReference;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 
 public class MaterialListHudRenderer implements IInfoHudRenderer
 {
+    private static final long HIGHLIGHT_SCAN_INTERVAL_MS = 100L;
+
     protected static BlockState lastLookedAtBlock = Blocks.AIR.getDefaultState();
     protected static ItemStack lastLookedAtBlocksItem = ItemStack.EMPTY;
+
+    private static WeakReference<HandledScreen<?>> lastHighlightGui = new WeakReference<>(null);
+    private static WeakReference<World> lastHighlightWorld = new WeakReference<>(null);
+    private static WeakReference<Entity> lastHighlightPlayer = new WeakReference<>(null);
+    private static ItemStack lastHighlightItem = ItemStack.EMPTY;
+    private static int lastHighlightSlotCount = -1;
+    private static long lastHighlightScanTime = 0L;
+    private static final List<Integer> cachedHighlightedSlotIndices = new ArrayList<>();
 
     protected final MaterialListBase materialList;
     protected final MaterialListSorter sorter;
@@ -76,6 +90,12 @@ public class MaterialListHudRenderer implements IInfoHudRenderer
     public int render(int xOffset, int yOffset, HudAlignment alignment, MatrixStack matrixStack)
     {
         MinecraftClient mc = MinecraftClient.getInstance();
+
+        if (mc.player == null || mc.world == null)
+        {
+            return 0;
+        }
+
         long currentTime = System.currentTimeMillis();
         List<MaterialListEntry> list;
         MatrixStack textStack = matrixStack;
@@ -237,82 +257,137 @@ public class MaterialListHudRenderer implements IInfoHudRenderer
 
     protected String getFormattedCountString(int count, int maxStackSize)
     {
-        int stacks = count / maxStackSize;
-        int remainder = count % maxStackSize;
-        double boxCount = (double) count / (27D * maxStackSize);
-
-        if (count > maxStackSize)
-        {
-            if (boxCount >= 1.0)
-            {
-                return String.format("%d (%.2f %s)", count, boxCount, StringUtils.translate("litematica.gui.label.material_list.abbr.shulker_box"));
-            }
-            else if (remainder > 0)
-            {
-                return String.format("%d (%d x %d + %d)", count, stacks, maxStackSize, remainder);
-            }
-            else
-            {
-                return String.format("%d (%d x %d)", count, stacks, maxStackSize);
-            }
-        }
-        else
-        {
-            return String.format("%d", count);
-        }
+        String shulkerBoxAbbr = StringUtils.translate("litematica.gui.label.material_list.abbr.shulker_box");
+        return MaterialListCountFormatter.formatCountString(count, maxStackSize, shulkerBoxAbbr);
     }
 
     public static void renderLookedAtBlockInInventory(HandledScreen<?> gui, MinecraftClient mc)
     {
-        if (Configs.Generic.HIGHLIGHT_BLOCK_IN_INV.getBooleanValue())
+        if (Configs.Generic.HIGHLIGHT_BLOCK_IN_INV.getBooleanValue() == false)
         {
-            RayTraceUtils.RayTraceWrapper traceWrapper = RayTraceUtils.getGenericTrace(mc.world, mc.player, 10);
+            clearHighlightCache();
+            return;
+        }
 
-            if (traceWrapper != null && traceWrapper.getHitType() == RayTraceUtils.RayTraceWrapper.HitType.SCHEMATIC_BLOCK)
+        if (gui == null || mc == null || mc.player == null || mc.world == null)
+        {
+            lastLookedAtBlock = Blocks.AIR.getDefaultState();
+            lastLookedAtBlocksItem = ItemStack.EMPTY;
+            clearHighlightCache();
+            return;
+        }
+
+        World worldSchematic = SchematicWorldHandler.getSchematicWorld();
+
+        if (worldSchematic == null)
+        {
+            lastLookedAtBlock = Blocks.AIR.getDefaultState();
+            lastLookedAtBlocksItem = ItemStack.EMPTY;
+            clearHighlightCache();
+            return;
+        }
+
+        RayTraceUtils.RayTraceWrapper traceWrapper = RayTraceUtils.getHudBlockTrace(mc.world, mc.player, 10, true, true, false);
+
+        if (traceWrapper != null && traceWrapper.getHitType() == RayTraceUtils.RayTraceWrapper.HitType.SCHEMATIC_BLOCK)
+        {
+            BlockPos pos = traceWrapper.getBlockHitResult().getBlockPos();
+            BlockState state = worldSchematic.getBlockState(pos);
+
+            if (state != lastLookedAtBlock)
             {
-                BlockPos pos = traceWrapper.getBlockHitResult().getBlockPos();
-                net.minecraft.world.World worldSchematic = SchematicWorldHandler.getSchematicWorld();
-
-                if (worldSchematic == null)
-                {
-                    return;
-                }
-
-                BlockState state = worldSchematic.getBlockState(pos);
-
-                if (state != lastLookedAtBlock)
-                {
-                    lastLookedAtBlock = state;
-                    lastLookedAtBlocksItem = MaterialCache.getInstance().getRequiredBuildItemForState(state);
-                }
-
-                Color4f color = Configs.Colors.HIGHTLIGHT_BLOCK_IN_INV_COLOR.getColor();
-                highlightSlotsWithItem(lastLookedAtBlocksItem, gui, color, mc);
+                lastLookedAtBlock = state;
+                lastLookedAtBlocksItem = MaterialCache.getInstance().getRequiredBuildItemForState(state);
             }
+
+            Color4f color = Configs.Colors.HIGHTLIGHT_BLOCK_IN_INV_COLOR.getColor();
+            highlightSlotsWithItem(lastLookedAtBlocksItem, gui, color, mc);
+        }
+        else
+        {
+            clearHighlightCache();
         }
     }
 
     public static void highlightSlotsWithItem(ItemStack referenceItem, HandledScreen<?> gui, Color4f color, MinecraftClient mc)
     {
+        if (gui == null || mc == null || mc.player == null || mc.world == null || referenceItem == null || referenceItem.isEmpty())
+        {
+            clearHighlightCache();
+            return;
+        }
+
         List<Slot> slots = gui.getScreenHandler().slots;
+        long now = System.currentTimeMillis();
+        boolean contextChanged = gui != lastHighlightGui.get()
+                || mc.world != lastHighlightWorld.get()
+                || mc.player != lastHighlightPlayer.get()
+                || slots.size() != lastHighlightSlotCount
+                || fi.dy.masa.malilib.util.InventoryUtils.areStacksEqual(referenceItem, lastHighlightItem) == false;
+        boolean scanExpired = lastHighlightScanTime == 0L
+                || now < lastHighlightScanTime
+                || (now - lastHighlightScanTime) >= HIGHLIGHT_SCAN_INTERVAL_MS;
+
+        if (contextChanged || scanExpired)
+        {
+            cachedHighlightedSlotIndices.clear();
+
+            for (int i = 0; i < slots.size(); ++i)
+            {
+                Slot slot = slots.get(i);
+
+                if (slot.hasStack() &&
+                    (fi.dy.masa.malilib.util.InventoryUtils.areStacksEqual(slot.getStack(), referenceItem) ||
+                     InventoryUtils.doesShulkerBoxContainItem(slot.getStack(), referenceItem)))
+                {
+                    cachedHighlightedSlotIndices.add(i);
+                }
+            }
+
+            lastHighlightGui = new WeakReference<>(gui);
+            lastHighlightWorld = new WeakReference<>(mc.world);
+            lastHighlightPlayer = new WeakReference<>(mc.player);
+            lastHighlightItem = referenceItem.copy();
+            lastHighlightSlotCount = slots.size();
+            lastHighlightScanTime = now;
+        }
+
+        if (cachedHighlightedSlotIndices.isEmpty())
+        {
+            return;
+        }
 
         RenderSystem.disableTexture();
         RenderUtils.setupBlend();
         int guiX = ((IMixinHandledScreen) gui).litematica_getX();
         int guiY = ((IMixinHandledScreen) gui).litematica_getY();
 
-        for (Slot slot : slots)
+        for (int index : cachedHighlightedSlotIndices)
         {
-            if (slot.hasStack() &&
-                (fi.dy.masa.malilib.util.InventoryUtils.areStacksEqual(slot.getStack(), referenceItem) ||
-                 InventoryUtils.doesShulkerBoxContainItem(slot.getStack(), referenceItem)))
+            if (index >= 0 && index < slots.size())
             {
-                renderOutlinedBox(guiX + slot.x, guiY + slot.y, 16, 16, color.intValue, color.intValue | 0xFF000000, 1f);
+                Slot slot = slots.get(index);
+
+                if (slot.hasStack())
+                {
+                    renderOutlinedBox(guiX + slot.x, guiY + slot.y, 16, 16, color.intValue, color.intValue | 0xFF000000, 1f);
+                }
             }
         }
 
         RenderUtils.color(1f, 1f, 1f, 1f);
         RenderSystem.enableTexture();
+    }
+
+    private static void clearHighlightCache()
+    {
+        lastHighlightGui = new WeakReference<>(null);
+        lastHighlightWorld = new WeakReference<>(null);
+        lastHighlightPlayer = new WeakReference<>(null);
+        lastHighlightItem = ItemStack.EMPTY;
+        lastHighlightSlotCount = -1;
+        lastHighlightScanTime = 0L;
+        cachedHighlightedSlotIndices.clear();
     }
 
     public static void renderOutlinedBox(int x, int y, int width, int height, int colorBg, int colorBorder, float zLevel)

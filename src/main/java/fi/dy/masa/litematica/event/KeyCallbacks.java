@@ -535,6 +535,11 @@ public class KeyCallbacks
 
             if (key == Hotkeys.ADD_SELECTION_BOX.getKeybind())
             {
+                if (this.mc.player == null || this.mc.world == null)
+                {
+                    return false;
+                }
+
                 if (mode.getUsesAreaSelection())
                 {
                     return DataManager.getSelectionManager().createNewSubRegion(this.mc, true);
@@ -570,6 +575,11 @@ public class KeyCallbacks
             }
             else if (key == Hotkeys.MOVE_ENTIRE_SELECTION.getKeybind())
             {
+                if (this.mc.player == null || this.mc.world == null)
+                {
+                    return false;
+                }
+
                 if (mode.getUsesAreaSelection())
                 {
                     SelectionManager sm = DataManager.getSelectionManager();
@@ -617,6 +627,11 @@ public class KeyCallbacks
             }
             else if (key == Hotkeys.SET_AREA_ORIGIN.getKeybind())
             {
+                if (this.mc.player == null || this.mc.world == null)
+                {
+                    return false;
+                }
+
                 if (mode.getUsesAreaSelection())
                 {
                     SelectionManager sm = DataManager.getSelectionManager();
@@ -635,6 +650,11 @@ public class KeyCallbacks
             else if (key == Hotkeys.SET_SELECTION_BOX_POSITION_1.getKeybind() ||
                      key == Hotkeys.SET_SELECTION_BOX_POSITION_2.getKeybind())
             {
+                if (this.mc.player == null || this.mc.world == null)
+                {
+                    return false;
+                }
+
                 if (mode.getUsesAreaSelection())
                 {
                     SelectionManager sm = DataManager.getSelectionManager();

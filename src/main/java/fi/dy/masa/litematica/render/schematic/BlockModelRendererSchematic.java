@@ -36,14 +36,14 @@ public class BlockModelRendererSchematic
     public boolean renderModel(BlockRenderView worldIn, BakedModel modelIn, BlockState stateIn, BlockPos posIn, MatrixStack matrices,
             VertexConsumer vertexConsumer, long rand)
     {
-        boolean ao = MinecraftClient.isAmbientOcclusionEnabled() && stateIn.getLuminance() == 0 && modelIn.useAmbientOcclusion();
-
-        Vec3d offset = stateIn.getModelOffset(worldIn, posIn);
-        matrices.translate(offset.x, offset.y, offset.z);
-        int overlay = OverlayTexture.DEFAULT_UV;
-
         try
         {
+            boolean ao = MinecraftClient.isAmbientOcclusionEnabled() && stateIn.getLuminance() == 0 && modelIn.useAmbientOcclusion();
+
+            Vec3d offset = stateIn.getModelOffset(worldIn, posIn);
+            matrices.translate(offset.x, offset.y, offset.z);
+            int overlay = OverlayTexture.DEFAULT_UV;
+
             if (ao)
             {
                 return this.renderModelSmooth(worldIn, modelIn, stateIn, posIn, matrices, vertexConsumer, this.random, rand, overlay);

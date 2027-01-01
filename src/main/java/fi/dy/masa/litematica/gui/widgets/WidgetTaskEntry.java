@@ -48,8 +48,9 @@ public class WidgetTaskEntry extends WidgetListEntryBase<ITask>
             RenderUtils.drawRect(this.x, this.y, this.width, this.height, 0x50FFFFFF);
         }
 
-        String name = this.getEntry().getDisplayName();
-        this.drawString(this.x + 4, this.y + 7, 0xFFFFFFFF, name, matrixStack);
+        ITask task = this.getEntry();
+        String name = task != null ? task.getDisplayName() : null;
+        this.drawString(this.x + 4, this.y + 7, 0xFFFFFFFF, name != null ? name : "", matrixStack);
 
         this.drawSubWidgets(mouseX, mouseY, matrixStack);
 
@@ -71,16 +72,19 @@ public class WidgetTaskEntry extends WidgetListEntryBase<ITask>
         @Override
         public void actionPerformedWithButton(ButtonBase button, int mouseButton)
         {
-            if (this.type == Type.REMOVE)
+            if (this.type == Type.REMOVE && this.widget != null)
             {
                 ITask task = this.widget.getEntry();
 
-                if (TaskScheduler.getInstanceClient().removeTask(task) == false)
+                if (task != null && TaskScheduler.getInstanceClient().removeTask(task) == false)
                 {
                     TaskScheduler.getInstanceServer().removeTask(task);
                 }
 
-                this.widget.parent.refreshEntries();
+                if (this.widget.parent != null)
+                {
+                    this.widget.parent.refreshEntries();
+                }
             }
         }
 

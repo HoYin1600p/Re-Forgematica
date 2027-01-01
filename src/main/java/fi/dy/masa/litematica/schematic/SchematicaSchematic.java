@@ -8,6 +8,7 @@ import fi.dy.masa.litematica.schematic.conversion.SchematicConverter;
 import fi.dy.masa.litematica.util.EntityUtils;
 import fi.dy.masa.litematica.util.NbtUtils;
 import fi.dy.masa.litematica.util.PositionUtils;
+import fi.dy.masa.litematica.util.SchematicPlacementBounds;
 import fi.dy.masa.malilib.gui.Message.MessageType;
 import fi.dy.masa.malilib.util.Constants;
 import fi.dy.masa.malilib.util.InfoUtils;
@@ -186,16 +187,15 @@ public class SchematicaSchematic
         }
     }
 
-    public void placeSchematicDirectlyToChunks(World world, BlockPos posStart, StructurePlacementData placement)
+    public boolean placeSchematicDirectlyToChunks(World world, BlockPos posStart, StructurePlacementData placement)
     {
         final int width = this.size.getX();
         final int height = this.size.getY();
         final int length = this.size.getZ();
-        final int numBlocks = width * height * length;
+        final boolean positiveSize = width > 0 && height > 0 && length > 0;
         BlockPos posEnd = posStart.add(this.size).add(-1, -1, -1);
-        //BlockPos posEnd = Template.transformedBlockPos(placement, (new BlockPos(this.size)).add(-1, -1, -1)).add(posStart);
 
-        if (this.blocks != null && numBlocks > 0 && this.blocks.getSize().equals(this.size) &&
+        if (this.blocks != null && positiveSize && this.blocks.getSize().equals(this.size) &&
             PositionUtils.arePositionsWithinWorld(world, posStart, posEnd))
         {
             final BlockPos posMin = PositionUtils.getMinCorner(posStart, posEnd);
@@ -205,6 +205,7 @@ public class SchematicaSchematic
             final int cxEnd = posMax.getX() >> 4;
             final int czEnd = posMax.getZ() >> 4;
             BlockPos.Mutable posMutable = new BlockPos.Mutable();
+            boolean allSuccess = true;
 
             for (int cz = czStart; cz <= czEnd; ++cz)
             {
@@ -218,7 +219,7 @@ public class SchematicaSchematic
 
                     if (chunk == null)
                     {
-                        continue;
+                        return false;
                     }
 
                     for (int y = posMin.getY(), ySrc = 0; ySrc < height; ++y, ++ySrc)
@@ -258,25 +259,42 @@ public class SchematicaSchematic
                                 }
 
                                 chunk.setBlockState(pos, state, false);
+                                BlockState resulting = chunk.getBlockState(pos);
+                                boolean inWorldHeight = pos.getY() >= world.getBottomY() && pos.getY() < world.getTopY();
 
-                                if (teNBT != null)
+                                if (SchematicPlacementBounds.isBlockWriteFailure(false, state.isAir(), resulting.isAir(), inWorldHeight, resulting == state))
+                                {
+                                    Litematica.logger.warn("Failed to place schematica block {} @ {}", state, pos);
+                                    allSuccess = false;
+                                    continue;
+                                }
+
+                                if (teNBT != null && state.hasBlockEntity() && state.getBlock() != Blocks.MOVING_PISTON)
                                 {
                                     BlockEntity te = chunk.getBlockEntity(pos, WorldChunk.CreationType.CHECK);
 
                                     if (te != null)
                                     {
-                                        teNBT.putInt("x", pos.getX());
-                                        teNBT.putInt("y", pos.getY());
-                                        teNBT.putInt("z", pos.getZ());
+                                        // Copy before rewriting world coordinates so region-relative tile tags remain intact.
+                                        NbtCompound teCopy = teNBT.copy();
+                                        teCopy.putInt("x", pos.getX());
+                                        teCopy.putInt("y", pos.getY());
+                                        teCopy.putInt("z", pos.getZ());
 
                                         try
                                         {
-                                            te.readNbt(teNBT);
+                                            te.readNbt(teCopy);
                                         }
                                         catch (Exception e)
                                         {
                                             Litematica.logger.warn("Failed to load TileEntity data for {} @ {}", state, pos);
+                                            allSuccess = false;
                                         }
+                                    }
+                                    else
+                                    {
+                                        Litematica.logger.warn("Missing expected BlockEntity for {} @ {}", state, pos);
+                                        allSuccess = false;
                                     }
                                 }
                             }
@@ -289,7 +307,11 @@ public class SchematicaSchematic
             {
                 this.addEntitiesToWorld(world, posStart, placement);
             }
+
+            return allSuccess;
         }
+
+        return false;
     }
 
     private void addEntitiesToWorld(World world, BlockPos posStart, StructurePlacementData placement)

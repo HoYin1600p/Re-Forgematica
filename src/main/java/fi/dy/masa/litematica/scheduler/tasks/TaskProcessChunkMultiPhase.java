@@ -54,6 +54,11 @@ public abstract class TaskProcessChunkMultiPhase extends TaskProcessChunkBase
         super(nameOnHud);
     }
 
+    protected boolean isSideEffectFreeExport()
+    {
+        return false;
+    }
+
     protected boolean executeMultiPhase()
     {
         this.taskStartTimeForCurrentTick = Util.getMeasuringTimeNano();
@@ -63,6 +68,11 @@ public abstract class TaskProcessChunkMultiPhase extends TaskProcessChunkBase
         if (this.phase == TaskPhase.INIT)
         {
             this.initTask.run();
+        }
+
+        if (this.phase == TaskPhase.FINISHED)
+        {
+            return true;
         }
 
         if (this.phase == TaskPhase.GAME_RULE_PROBE)
@@ -124,7 +134,9 @@ public abstract class TaskProcessChunkMultiPhase extends TaskProcessChunkBase
 
     protected void initPhaseStartProbe()
     {
-        if (Configs.Generic.COMMAND_DISABLE_FEEDBACK.getBooleanValue())
+        if (this.isSideEffectFreeExport() == false &&
+            Configs.Generic.COMMAND_DISABLE_FEEDBACK.getBooleanValue() &&
+            this.mc.player != null)
         {
             DataManager.addChatListener(this.gameRuleListener);
             this.mc.player.sendChatMessage("/gamerule sendCommandFeedback");
@@ -142,6 +154,7 @@ public abstract class TaskProcessChunkMultiPhase extends TaskProcessChunkBase
     {
         if (Util.getMeasuringTimeNano() > this.gameRuleProbeTimeout)
         {
+            DataManager.removeChatListener(this.gameRuleListener);
             this.shouldEnableFeedback = false;
             this.phase = TaskPhase.WAIT_FOR_CHUNKS;
         }
@@ -149,14 +162,28 @@ public abstract class TaskProcessChunkMultiPhase extends TaskProcessChunkBase
 
     protected boolean checkCommandFeedbackGameRuleState(Text message)
     {
+        if (this.isSideEffectFreeExport() || this.phase != TaskPhase.GAME_RULE_PROBE)
+        {
+            return false;
+        }
+
         if (message instanceof TranslatableText translatableText)
         {
             if ("commands.gamerule.query".equals(translatableText.getKey()))
             {
+                Object[] args = translatableText.getArgs();
+                boolean matchesRule = args.length > 0 && "sendCommandFeedback".equals(String.valueOf(args[0]));
+
+                if (matchesRule == false)
+                {
+                    return false;
+                }
+
+                DataManager.removeChatListener(this.gameRuleListener);
                 this.shouldEnableFeedback = translatableText.getString().contains("true");
                 this.phase = TaskPhase.WAIT_FOR_CHUNKS;
 
-                if (this.shouldEnableFeedback)
+                if (this.shouldEnableFeedback && this.mc.player != null)
                 {
                     this.mc.player.sendChatMessage("/gamerule sendCommandFeedback false");
                 }
@@ -252,6 +279,11 @@ public abstract class TaskProcessChunkMultiPhase extends TaskProcessChunkBase
 
     protected void sendCommandToServer(String command, ClientPlayerEntity player)
     {
+        if (this.isSideEffectFreeExport() || player == null)
+        {
+            return;
+        }
+
         if (command.length() > 0 && command.charAt(0) != '/')
         {
             player.sendChatMessage("/" + command);

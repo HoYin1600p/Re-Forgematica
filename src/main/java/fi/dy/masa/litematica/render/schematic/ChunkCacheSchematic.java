@@ -89,6 +89,14 @@ public class ChunkCacheSchematic implements BlockRenderView, ChunkProvider
     @Override
     public BlockState getBlockState(BlockPos pos)
     {
+        int y = pos.getY();
+        int bottomY = this.getBottomY();
+
+        if (y < bottomY || y >= bottomY + this.getHeight())
+        {
+            return AIR;
+        }
+
         int cx = (pos.getX() >> 4) - this.chunkStartX;
         int cz = (pos.getZ() >> 4) - this.chunkStartZ;
 
@@ -116,10 +124,29 @@ public class ChunkCacheSchematic implements BlockRenderView, ChunkProvider
     @Nullable
     public BlockEntity getBlockEntity(BlockPos pos, WorldChunk.CreationType type)
     {
-        int i = (pos.getX() >> 4) - this.chunkStartX;
-        int j = (pos.getZ() >> 4) - this.chunkStartZ;
+        int y = pos.getY();
+        int bottomY = this.getBottomY();
 
-        return this.chunkArray[i][j].getBlockEntity(pos, type);
+        if (y < bottomY || y >= bottomY + this.getHeight())
+        {
+            return null;
+        }
+
+        int cx = (pos.getX() >> 4) - this.chunkStartX;
+        int cz = (pos.getZ() >> 4) - this.chunkStartZ;
+
+        if (cx >= 0 && cx < this.chunkArray.length &&
+            cz >= 0 && cz < this.chunkArray[cx].length)
+        {
+            WorldChunk chunk = this.chunkArray[cx][cz];
+
+            if (chunk != null)
+            {
+                return chunk.getBlockEntity(pos, type);
+            }
+        }
+
+        return null;
     }
 
     @Override

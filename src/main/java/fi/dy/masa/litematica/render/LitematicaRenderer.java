@@ -18,6 +18,7 @@ import javax.annotation.Nullable;
 public class LitematicaRenderer
 {
     private static final LitematicaRenderer INSTANCE = new LitematicaRenderer();
+    private static final long SINGLE_THREADED_FRAME_CAP_NS = 50_000_000L;
 
     private MinecraftClient mc;
     private WorldRendererSchematic worldRenderer;
@@ -66,7 +67,7 @@ public class LitematicaRenderer
 
         if (Configs.Generic.RENDER_THREAD_NO_TIMEOUT.getBooleanValue())
         {
-            this.finishTimeNano = Long.MAX_VALUE;
+            this.finishTimeNano = System.nanoTime() + SINGLE_THREADED_FRAME_CAP_NS;
         }
         else
         {
@@ -215,6 +216,14 @@ public class LitematicaRenderer
 
         if (Configs.Visuals.ENABLE_SCHEMATIC_OVERLAY.getBooleanValue() != invert)
         {
+            WorldRendererSchematic worldRenderer = this.getWorldRenderer();
+            Camera camera = this.getCamera();
+
+            if (worldRenderer == null || camera == null || this.mc == null || this.mc.world == null || this.mc.player == null)
+            {
+                return;
+            }
+
             boolean renderThrough = Configs.Visuals.SCHEMATIC_OVERLAY_RENDER_THROUGH.getBooleanValue() || Hotkeys.RENDER_OVERLAY_THROUGH_BLOCKS.getKeybind().isKeybindHeld();
             float lineWidth = (float) (renderThrough ? Configs.Visuals.SCHEMATIC_OVERLAY_OUTLINE_WIDTH_THROUGH.getDoubleValue() : Configs.Visuals.SCHEMATIC_OVERLAY_OUTLINE_WIDTH.getDoubleValue());
 
@@ -228,7 +237,7 @@ public class LitematicaRenderer
             fi.dy.masa.malilib.render.RenderUtils.color(1f, 1f, 1f, 1f);
             //TODO: RenderSystem.glMultiTexCoord2f(GL13.GL_TEXTURE1, 240.0F, 240.0F);
 
-            this.getWorldRenderer().renderBlockOverlays(matrices, this.getCamera(), projMatrix);
+            worldRenderer.renderBlockOverlays(matrices, camera, projMatrix);
 
             RenderSystem.enableDepthTest();
             RenderSystem.polygonOffset(0f, 0f);
@@ -240,15 +249,25 @@ public class LitematicaRenderer
 
     public void piecewisePrepareAndUpdate(Frustum frustum)
     {
+        WorldRendererSchematic worldRenderer = this.getWorldRenderer();
         boolean render = Configs.Generic.BETTER_RENDER_ORDER.getBooleanValue() &&
                          Configs.Visuals.ENABLE_RENDERING.getBooleanValue() &&
+                         this.mc != null &&
+                         this.mc.world != null &&
+                         this.mc.player != null &&
                          this.mc.getCameraEntity() != null;
         this.renderPiecewiseSchematic = false;
         this.renderPiecewiseBlocks = false;
-        WorldRendererSchematic worldRenderer = this.getWorldRenderer();
 
-        if (render && frustum != null && worldRenderer.hasWorld())
+        if (render && frustum != null && worldRenderer != null && worldRenderer.hasWorld())
         {
+            Camera camera = this.getCamera();
+
+            if (camera == null)
+            {
+                return;
+            }
+
             boolean invert = Hotkeys.INVERT_GHOST_BLOCK_RENDER_STATE.getKeybind().isKeybindHeld();
             this.renderPiecewiseSchematic = Configs.Visuals.ENABLE_SCHEMATIC_RENDERING.getBooleanValue() != invert;
             this.renderPiecewiseBlocks = this.renderPiecewiseSchematic && Configs.Visuals.ENABLE_SCHEMATIC_BLOCKS.getBooleanValue();
@@ -261,7 +280,7 @@ public class LitematicaRenderer
                 this.calculateFinishTime();
 
                 this.mc.getProfiler().swap("litematica_terrain_setup");
-                worldRenderer.setupTerrain(this.getCamera(), frustum, this.frameCount++, this.mc.player.isSpectator());
+                worldRenderer.setupTerrain(camera, frustum, this.frameCount++, this.mc.player.isSpectator(), this.finishTimeNano);
 
                 this.mc.getProfiler().swap("litematica_update_chunks");
                 worldRenderer.updateChunks(this.finishTimeNano);
@@ -275,8 +294,16 @@ public class LitematicaRenderer
 
     public void piecewiseRenderSolid(MatrixStack matrices, Matrix4f projMatrix)
     {
-        if (this.renderPiecewiseBlocks)
+        if (this.renderPiecewiseBlocks && this.mc != null && this.mc.world != null)
         {
+            WorldRendererSchematic worldRenderer = this.getWorldRenderer();
+            Camera camera = this.getCamera();
+
+            if (worldRenderer == null || camera == null || worldRenderer.hasWorld() == false)
+            {
+                return;
+            }
+
             this.mc.getProfiler().push("litematica_blocks_solid");
 
             if (this.renderCollidingSchematicBlocks)
@@ -285,7 +312,7 @@ public class LitematicaRenderer
                 RenderSystem.polygonOffset(-0.3f, -0.6f);
             }
 
-            this.getWorldRenderer().renderBlockLayer(RenderLayer.getSolid(), matrices, this.getCamera(), projMatrix);
+            worldRenderer.renderBlockLayer(RenderLayer.getSolid(), matrices, camera, projMatrix);
 
             if (this.renderCollidingSchematicBlocks)
             {
@@ -299,8 +326,16 @@ public class LitematicaRenderer
 
     public void piecewiseRenderCutoutMipped(MatrixStack matrices, Matrix4f projMatrix)
     {
-        if (this.renderPiecewiseBlocks)
+        if (this.renderPiecewiseBlocks && this.mc != null && this.mc.world != null)
         {
+            WorldRendererSchematic worldRenderer = this.getWorldRenderer();
+            Camera camera = this.getCamera();
+
+            if (worldRenderer == null || camera == null || worldRenderer.hasWorld() == false)
+            {
+                return;
+            }
+
             this.mc.getProfiler().push("litematica_blocks_cutout_mipped");
 
             if (this.renderCollidingSchematicBlocks)
@@ -309,7 +344,7 @@ public class LitematicaRenderer
                 RenderSystem.polygonOffset(-0.3f, -0.6f);
             }
 
-            this.getWorldRenderer().renderBlockLayer(RenderLayer.getCutoutMipped(), matrices, this.getCamera(), projMatrix);
+            worldRenderer.renderBlockLayer(RenderLayer.getCutoutMipped(), matrices, camera, projMatrix);
 
             if (this.renderCollidingSchematicBlocks)
             {
@@ -323,8 +358,16 @@ public class LitematicaRenderer
 
     public void piecewiseRenderCutout(MatrixStack matrices, Matrix4f projMatrix)
     {
-        if (this.renderPiecewiseBlocks)
+        if (this.renderPiecewiseBlocks && this.mc != null && this.mc.world != null)
         {
+            WorldRendererSchematic worldRenderer = this.getWorldRenderer();
+            Camera camera = this.getCamera();
+
+            if (worldRenderer == null || camera == null || worldRenderer.hasWorld() == false)
+            {
+                return;
+            }
+
             this.mc.getProfiler().push("litematica_blocks_cutout");
 
             if (this.renderCollidingSchematicBlocks)
@@ -333,7 +376,7 @@ public class LitematicaRenderer
                 RenderSystem.polygonOffset(-0.3f, -0.6f);
             }
 
-            this.getWorldRenderer().renderBlockLayer(RenderLayer.getCutout(), matrices, this.getCamera(), projMatrix);
+            worldRenderer.renderBlockLayer(RenderLayer.getCutout(), matrices, camera, projMatrix);
 
             if (this.renderCollidingSchematicBlocks)
             {
@@ -347,8 +390,16 @@ public class LitematicaRenderer
 
     public void piecewiseRenderTranslucent(MatrixStack matrices, Matrix4f projMatrix)
     {
-        if (this.renderPiecewiseBlocks)
+        if (this.renderPiecewiseBlocks && this.mc != null && this.mc.world != null)
         {
+            WorldRendererSchematic worldRenderer = this.getWorldRenderer();
+            Camera camera = this.getCamera();
+
+            if (worldRenderer == null || camera == null || worldRenderer.hasWorld() == false)
+            {
+                return;
+            }
+
             this.mc.getProfiler().push("litematica_translucent");
 
             if (this.renderCollidingSchematicBlocks)
@@ -357,7 +408,7 @@ public class LitematicaRenderer
                 RenderSystem.polygonOffset(-0.3f, -0.6f);
             }
 
-            this.getWorldRenderer().renderBlockLayer(RenderLayer.getTranslucent(), matrices, this.getCamera(), projMatrix);
+            worldRenderer.renderBlockLayer(RenderLayer.getTranslucent(), matrices, camera, projMatrix);
 
             if (this.renderCollidingSchematicBlocks)
             {
@@ -371,11 +422,11 @@ public class LitematicaRenderer
 
     public void piecewiseRenderOverlay(MatrixStack matrices, Matrix4f matrix4f)
     {
-        if (this.renderPiecewiseSchematic)
+        if (this.renderPiecewiseSchematic && this.mc != null && this.mc.world != null)
         {
             this.mc.getProfiler().push("litematica_overlay");
 
-            Framebuffer fb = MinecraftClient.isFabulousGraphicsOrBetter() ? this.mc.worldRenderer.getTranslucentFramebuffer() : null;
+            Framebuffer fb = MinecraftClient.isFabulousGraphicsOrBetter() && this.mc.worldRenderer != null ? this.mc.worldRenderer.getTranslucentFramebuffer() : null;
 
             if (fb != null)
             {
@@ -384,7 +435,7 @@ public class LitematicaRenderer
 
             this.renderSchematicOverlay(matrices, matrix4f);
 
-            if (fb != null)
+            if (fb != null && this.mc.getFramebuffer() != null)
             {
                 this.mc.getFramebuffer().beginWrite(false);
             }
@@ -397,19 +448,28 @@ public class LitematicaRenderer
 
     public void piecewiseRenderEntities(MatrixStack matrices, float partialTicks)
     {
-        if (this.renderPiecewiseBlocks)
+        if (this.renderPiecewiseBlocks && this.mc != null && this.mc.world != null && this.frustum != null)
         {
+            WorldRendererSchematic worldRenderer = this.getWorldRenderer();
+            Camera camera = this.getCamera();
+
+            if (worldRenderer == null || camera == null || worldRenderer.hasWorld() == false)
+            {
+                return;
+            }
+
             this.mc.getProfiler().push("litematica_entities");
 
-            this.getWorldRenderer().renderEntities(this.getCamera(), this.frustum, matrices, partialTicks);
+            worldRenderer.renderEntities(camera, this.frustum, matrices, partialTicks);
 
             this.mc.getProfiler().pop();
         }
     }
 
+    @Nullable
     private Camera getCamera()
     {
-        return this.mc.gameRenderer.getCamera();
+        return this.mc != null && this.mc.gameRenderer != null ? this.mc.gameRenderer.getCamera() : null;
     }
 
     private void cleanup()

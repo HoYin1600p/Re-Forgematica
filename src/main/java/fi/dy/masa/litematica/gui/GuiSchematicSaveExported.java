@@ -13,6 +13,7 @@ import fi.dy.masa.malilib.util.FileUtils;
 import fi.dy.masa.malilib.util.StringUtils;
 
 import java.io.File;
+import java.nio.file.InvalidPathException;
 
 public class GuiSchematicSaveExported extends GuiSchematicSaveBase
 {
@@ -77,7 +78,7 @@ public class GuiSchematicSaveExported extends GuiSchematicSaveBase
                     return;
                 }
 
-                if (fileName.isEmpty())
+                if (isValidOutputFileName(dir, fileName) == false)
                 {
                     this.gui.addMessage(MessageType.ERROR, "litematica.error.schematic_save.invalid_schematic_name", fileName);
                     return;
@@ -95,11 +96,7 @@ public class GuiSchematicSaveExported extends GuiSchematicSaveBase
                     {
                         if (this.gui.exportType == ExportType.SCHEMATIC)
                         {
-                            if (WorldUtils.convertLitematicaSchematicToSchematicaSchematic(inDir, inFile, dir, fileName, ignoreEntities, override, this.gui))
-                            {
-                                this.gui.addMessage(MessageType.SUCCESS, "litematica.message.schematic_exported_as", fileName);
-                                this.gui.getListWidget().refreshEntries();
-                            }
+                            this.gui.addMessage(MessageType.ERROR, "litematica.error.schematic_export.unsupported_type", inFile);
                         }
                         else if (this.gui.exportType == ExportType.VANILLA)
                         {
@@ -115,6 +112,34 @@ public class GuiSchematicSaveExported extends GuiSchematicSaveBase
                 }
 
                 this.gui.addMessage(MessageType.ERROR, "litematica.error.schematic_export.unsupported_type", this.gui.inputFileName);
+            }
+        }
+
+        private static boolean isValidOutputFileName(File dir, String fileName)
+        {
+            if (fileName.isEmpty() || fileName.equals(".") || fileName.equals(".."))
+            {
+                return false;
+            }
+
+            for (int i = 0; i < fileName.length(); ++i)
+            {
+                char ch = fileName.charAt(i);
+
+                if (ch < 0x20 || "<>:\"/\\|?*".indexOf(ch) >= 0)
+                {
+                    return false;
+                }
+            }
+
+            try
+            {
+                dir.toPath().resolve(fileName);
+                return true;
+            }
+            catch (InvalidPathException e)
+            {
+                return false;
             }
         }
     }

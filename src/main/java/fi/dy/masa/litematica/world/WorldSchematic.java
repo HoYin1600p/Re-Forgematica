@@ -7,6 +7,7 @@ import fi.dy.masa.litematica.render.schematic.WorldRendererSchematic;
 import net.minecraft.block.Block;
 import net.minecraft.block.BlockState;
 import net.minecraft.client.MinecraftClient;
+import net.minecraft.client.world.ClientWorld;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.fluid.Fluid;
@@ -23,7 +24,11 @@ import net.minecraft.util.math.Box;
 import net.minecraft.util.math.Direction;
 import net.minecraft.util.math.MathHelper;
 import net.minecraft.util.profiler.Profiler;
-import net.minecraft.util.registry.*;
+import net.minecraft.util.registry.BuiltinRegistries;
+import net.minecraft.util.registry.DynamicRegistryManager;
+import net.minecraft.util.registry.Registry;
+import net.minecraft.util.registry.RegistryEntry;
+import net.minecraft.util.registry.RegistryKey;
 import net.minecraft.world.LightType;
 import net.minecraft.world.MutableWorldProperties;
 import net.minecraft.world.World;
@@ -32,6 +37,7 @@ import net.minecraft.world.biome.BiomeKeys;
 import net.minecraft.world.chunk.Chunk;
 import net.minecraft.world.chunk.ChunkStatus;
 import net.minecraft.world.chunk.WorldChunk;
+import net.minecraft.world.chunk.light.LightingProvider;
 import net.minecraft.world.dimension.DimensionType;
 import net.minecraft.world.entity.EntityLookup;
 import net.minecraft.world.event.GameEvent;
@@ -50,9 +56,13 @@ public class WorldSchematic extends World
     private static final RegistryKey<World> REGISTRY_KEY = RegistryKey.of(Registry.WORLD_KEY, new Identifier(Reference.MOD_ID, "schematic_world"));
 
     private final MinecraftClient mc;
+    @Nullable
     private final WorldRendererSchematic worldRenderer;
     private final ChunkManagerSchematic chunkManagerSchematic;
     private final RegistryEntry<Biome> biome;
+    private final int bottomY;
+    private final int height;
+    private final DynamicRegistryManager registryManager;
     private int nextEntityId;
     private int entityCount;
 
@@ -60,12 +70,38 @@ public class WorldSchematic extends World
                              RegistryEntry<DimensionType> dimensionType,
                              Supplier<Profiler> supplier)
     {
+        this(mutableWorldProperties, dimensionType, supplier, MinecraftClient.getInstance() != null ? MinecraftClient.getInstance().world : null);
+    }
+
+    protected WorldSchematic(MutableWorldProperties mutableWorldProperties,
+                             RegistryEntry<DimensionType> dimensionType,
+                             Supplier<Profiler> supplier,
+                             @Nullable ClientWorld clientWorld)
+    {
         super(mutableWorldProperties, REGISTRY_KEY, dimensionType, supplier, true, true, 0L);
 
         this.mc = MinecraftClient.getInstance();
-        this.worldRenderer = LitematicaRenderer.getInstance().getWorldRenderer();
-        this.chunkManagerSchematic = new ChunkManagerSchematic(this);
+        World sourceWorld = clientWorld != null ? clientWorld : (this.mc != null ? this.mc.world : null);
+
+        if (sourceWorld != null)
+        {
+            this.bottomY = sourceWorld.getBottomY();
+            this.height = sourceWorld.getHeight();
+            this.registryManager = sourceWorld.getRegistryManager();
+        }
+        else
+        {
+            DimensionType dim = dimensionType != null ? dimensionType.value() : null;
+            this.bottomY = dim != null ? dim.getMinimumY() : -64;
+            this.height = dim != null ? dim.getHeight() : 384;
+            this.registryManager = DynamicRegistryManager.BUILTIN.get();
+        }
+
+        // Initialize bounds and registryManager before constructing the chunk manager and its blank chunk
+        LitematicaRenderer renderer = LitematicaRenderer.getInstance();
+        this.worldRenderer = renderer != null ? renderer.getWorldRenderer() : null;
         this.biome = RegistryEntry.of(BuiltinRegistries.BIOME.get(BiomeKeys.PLAINS));
+        this.chunkManagerSchematic = new ChunkManagerSchematic(this);
     }
 
     public ChunkManagerSchematic getChunkProvider()
@@ -77,6 +113,13 @@ public class WorldSchematic extends World
     public ChunkManagerSchematic getChunkManager()
     {
         return this.chunkManagerSchematic;
+    }
+
+    @Override
+    @Nullable
+    public LightingProvider getLightingProvider()
+    {
+        return this.chunkManagerSchematic != null ? this.chunkManagerSchematic.getLightingProvider() : null;
     }
 
     @Override
@@ -129,7 +172,14 @@ public class WorldSchematic extends World
         }
         else
         {
-            return this.getChunk(pos.getX() >> 4, pos.getZ() >> 4).setBlockState(pos, newState, false) != null;
+            ChunkSchematic chunk = this.chunkManagerSchematic.getChunkIfExists(pos.getX() >> 4, pos.getZ() >> 4);
+
+            if (chunk == null)
+            {
+                return false;
+            }
+
+            return chunk.setBlockState(pos, newState, false) != null;
         }
     }
 
@@ -138,15 +188,16 @@ public class WorldSchematic extends World
     {
         int chunkX = MathHelper.floor(entity.getX() / 16.0D);
         int chunkZ = MathHelper.floor(entity.getZ() / 16.0D);
+        ChunkSchematic chunk = this.chunkManagerSchematic.getChunkIfExists(chunkX, chunkZ);
 
-        if (this.chunkManagerSchematic.isChunkLoaded(chunkX, chunkZ) == false)
+        if (chunk == null)
         {
             return false;
         }
         else
         {
             entity.setId(this.nextEntityId++);
-            this.chunkManagerSchematic.getChunk(chunkX, chunkZ).addEntity(entity);
+            chunk.addEntity(entity);
             ++this.entityCount;
 
             return true;
@@ -155,7 +206,7 @@ public class WorldSchematic extends World
 
     public void unloadedEntities(int count)
     {
-        this.entityCount -= count;
+        this.entityCount = Math.max(0, this.entityCount - count);
     }
 
     @Nullable
@@ -175,7 +226,7 @@ public class WorldSchematic extends World
     @Override
     public long getTime()
     {
-        return this.mc.world != null ? this.mc.world.getTime() : 0;
+        return this.mc != null && this.mc.world != null ? this.mc.world.getTime() : 0;
     }
 
     @Override
@@ -200,13 +251,13 @@ public class WorldSchematic extends World
     @Override
     public Scoreboard getScoreboard()
     {
-        return this.mc.world != null ? this.mc.world.getScoreboard() : null;
+        return this.mc != null && this.mc.world != null ? this.mc.world.getScoreboard() : null;
     }
 
     @Override
     public RecipeManager getRecipeManager()
     {
-        return this.mc.world != null ? this.mc.world.getRecipeManager() : null;
+        return this.mc != null && this.mc.world != null ? this.mc.world.getRecipeManager() : null;
     }
 
     @Override
@@ -279,11 +330,19 @@ public class WorldSchematic extends World
 
     public void scheduleBlockRenders(int chunkX, int chunkY, int chunkZ)
     {
-        this.worldRenderer.scheduleChunkRenders(chunkX, chunkY, chunkZ);
+        if (this.worldRenderer != null)
+        {
+            this.worldRenderer.scheduleChunkRenders(chunkX, chunkY, chunkZ);
+        }
     }
 
     public void scheduleChunkRenders(int chunkX, int chunkZ)
     {
+        if (this.worldRenderer == null)
+        {
+            return;
+        }
+
         int startChunkY = this.getBottomSectionCoord();
         int endChunkY = this.getTopSectionCoord() - 1;
 
@@ -295,6 +354,11 @@ public class WorldSchematic extends World
 
     public void scheduleChunkRenders(int minBlockX, int minBlockY, int minBlockZ, int maxBlockX, int maxBlockY, int maxBlockZ)
     {
+        if (this.worldRenderer == null)
+        {
+            return;
+        }
+
         minBlockY = Math.max(minBlockY, this.getBottomY());
         maxBlockY = Math.min(maxBlockY, this.getTopY() - 1);
 
@@ -320,13 +384,13 @@ public class WorldSchematic extends World
     @Override
     public int getBottomY()
     {
-        return this.mc.world != null ? this.mc.world.getBottomY() : -64;
+        return this.bottomY;
     }
 
     @Override
     public int getHeight()
     {
-        return this.mc.world != null ? this.mc.world.getHeight() : 384;
+        return this.height;
     }
 
     // The following HeightLimitView overrides are to work around an incompatibility with Lithium 0.7.4+
@@ -334,13 +398,13 @@ public class WorldSchematic extends World
     @Override
     public int getTopY()
     {
-        return this.getBottomY() + this.getHeight();
+        return this.bottomY + this.height;
     }
 
     @Override
     public int getBottomSectionCoord()
     {
-        return this.getBottomY() >> 4;
+        return this.bottomY >> 4;
     }
 
     @Override
@@ -364,25 +428,25 @@ public class WorldSchematic extends World
     @Override
     public boolean isOutOfHeightLimit(int y)
     {
-        return (y < this.getBottomY()) || (y >= this.getTopY());
+        return (y < this.bottomY) || (y >= this.getTopY());
     }
 
     @Override
     public int getSectionIndex(int y)
     {
-        return (y >> 4) - (this.getBottomY() >> 4);
+        return (y >> 4) - (this.bottomY >> 4);
     }
 
     @Override
     public int sectionCoordToIndex(int coord)
     {
-        return coord - (this.getBottomY() >> 4);
+        return coord - (this.bottomY >> 4);
     }
 
     @Override
     public int sectionIndexToCoord(int index)
     {
-        return index + (this.getBottomY() >> 4);
+        return index + (this.bottomY >> 4);
     }
 
     @Override
@@ -420,7 +484,7 @@ public class WorldSchematic extends World
     {
         // NO-OP
     }
-    
+
     @Override
     public void syncWorldEvent(@Nullable PlayerEntity entity, int id, BlockPos pos, int data)
     {
@@ -483,12 +547,13 @@ public class WorldSchematic extends World
     @Override
     public DynamicRegistryManager getRegistryManager()
     {
-        return this.mc.world.getRegistryManager();
+        return this.registryManager != null ? this.registryManager : DynamicRegistryManager.BUILTIN.get();
     }
 
     @Override
     public String asString()
     {
-        return "Chunks[SCH] W: " + this.getChunkManager().getDebugString() + " E: " + this.getRegularEntityCount();
+        String chunkDebug = this.chunkManagerSchematic != null ? this.chunkManagerSchematic.getDebugString() : "uninitialized";
+        return "Chunks[SCH] W: " + chunkDebug + " E: " + this.getRegularEntityCount();
     }
 }

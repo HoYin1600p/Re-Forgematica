@@ -171,7 +171,7 @@ public class WidgetSchematicBrowser extends WidgetFileBrowserBase
 
             Pair<Identifier, NativeImageBackedTexture> pair = this.cachedPreviewImages.get(entry.getFullPath());
 
-            if (pair != null)
+            if (pair != null && pair.getRight().getImage() != null)
             {
                 y += 14;
 
@@ -197,7 +197,6 @@ public class WidgetSchematicBrowser extends WidgetFileBrowserBase
     {
         this.clearPreviewImages();
         this.cachedMetadata.clear();
-        this.cachedPreviewImages.clear();
     }
 
     @Nullable
@@ -229,7 +228,10 @@ public class WidgetSchematicBrowser extends WidgetFileBrowserBase
         for (Pair<Identifier, NativeImageBackedTexture> pair : this.cachedPreviewImages.values())
         {
             this.mc.getTextureManager().destroyTexture(pair.getLeft());
+            pair.getRight().close();
         }
+
+        this.cachedPreviewImages.clear();
     }
 
     private void createPreviewImage(File file, SchematicMetadata meta)
@@ -242,12 +244,15 @@ public class WidgetSchematicBrowser extends WidgetFileBrowserBase
 
             if ((size * size) == previewImageData.length)
             {
+                NativeImage image = null;
+                NativeImageBackedTexture tex = null;
+                Identifier rl = null;
+                boolean registered = false;
+                boolean cached = false;
+
                 try
                 {
-                    NativeImage image = new NativeImage(size, size, false);
-                    NativeImageBackedTexture tex = new NativeImageBackedTexture(image);
-                    Identifier rl = new Identifier("litematica", DigestUtils.sha1Hex(file.getAbsolutePath()));
-                    this.mc.getTextureManager().registerTexture(rl, tex);
+                    image = new NativeImage(size, size, false);
 
                     for (int y = 0, i = 0; y < size; ++y)
                     {
@@ -260,13 +265,58 @@ public class WidgetSchematicBrowser extends WidgetFileBrowserBase
                         }
                     }
 
-                    tex.upload();
+                    tex = new NativeImageBackedTexture(image);
+                    image = null;
+                    rl = new Identifier("litematica", DigestUtils.sha1Hex(file.getAbsolutePath()));
+                    this.mc.getTextureManager().registerTexture(rl, tex);
+                    registered = true;
 
-                    this.cachedPreviewImages.put(file, Pair.of(rl, tex));
+                    Pair<Identifier, NativeImageBackedTexture> previous = this.cachedPreviewImages.put(file, Pair.of(rl, tex));
+                    cached = true;
+
+                    if (previous != null)
+                    {
+                        if (previous.getLeft().equals(rl) == false)
+                        {
+                            this.mc.getTextureManager().destroyTexture(previous.getLeft());
+                        }
+
+                        previous.getRight().close();
+                    }
                 }
                 catch (Exception e)
                 {
                     Litematica.logger.warn("Failed to create a preview image", e);
+                }
+                finally
+                {
+                    if (!cached)
+                    {
+                        if (registered && rl != null)
+                        {
+                            this.mc.getTextureManager().destroyTexture(rl);
+                            Pair<Identifier, NativeImageBackedTexture> stale = this.cachedPreviewImages.remove(file);
+
+                            if (stale != null)
+                            {
+                                if (stale.getLeft().equals(rl) == false)
+                                {
+                                    this.mc.getTextureManager().destroyTexture(stale.getLeft());
+                                }
+
+                                stale.getRight().close();
+                            }
+                        }
+
+                        if (tex != null)
+                        {
+                            tex.close();
+                        }
+                        else if (image != null)
+                        {
+                            image.close();
+                        }
+                    }
                 }
             }
         }

@@ -33,7 +33,7 @@ import java.nio.file.Files;
 public class GuiSchematicManager extends GuiSchematicBrowserBase implements ISelectionListener<DirectoryEntry>
 {
     private static PreviewGenerator previewGenerator;
-    private ExportType exportType = ExportType.SCHEMATIC;
+    private ExportType exportType = ExportType.VANILLA;
 
     public GuiSchematicManager()
     {
@@ -156,6 +156,11 @@ public class GuiSchematicManager extends GuiSchematicBrowserBase implements ISel
         return previewGenerator != null;
     }
 
+    public static void clearPendingPreviewTask()
+    {
+        previewGenerator = null;
+    }
+
     private class ConfigWrapper implements IConfigOptionList
     {
         @Override
@@ -167,7 +172,7 @@ public class GuiSchematicManager extends GuiSchematicBrowserBase implements ISel
         @Override
         public IConfigOptionListEntry getDefaultOptionListValue()
         {
-            return ExportType.SCHEMATIC;
+            return ExportType.VANILLA;
         }
 
         @Override
@@ -267,35 +272,28 @@ public class GuiSchematicManager extends GuiSchematicBrowserBase implements ISel
                     File imageFile = new File(entry.getDirectory(), "thumb.png");
                     if (imageFile.isFile() && imageFile.canRead())
                     {
-                        LitematicaSchematic schematic = LitematicaSchematic.createFromFile(entry.getDirectory(), entry.getName());
+                        int previewDimensions = 140;
 
-                        if (schematic != null)
+                        try (InputStream inputStream = Files.newInputStream(imageFile.toPath());
+                             NativeImage image = NativeImage.read(inputStream);
+                             NativeImage scaled = new NativeImage(previewDimensions, previewDimensions, false))
                         {
-                            try
-                            {
-                                InputStream inputStream = Files.newInputStream(imageFile.toPath());
-                                NativeImage image = NativeImage.read(inputStream);
-                                int x = image.getWidth() >= image.getHeight() ? (image.getWidth() - image.getHeight()) / 2 : 0;
-                                int y = image.getHeight() >= image.getWidth() ? (image.getHeight() - image.getWidth()) / 2 : 0;
-                                int longerSide = Math.min(image.getWidth(), image.getHeight());
-                                //System.out.printf("w: %d, h: %d, x: %d, y: %d\n", screenshot.getWidth(), screenshot.getHeight(), x, y);
-                                int previewDimensions = 140;
-                                NativeImage scaled = new NativeImage(previewDimensions, previewDimensions, false);
-                                image.resizeSubRectTo(x, y, longerSide, longerSide, scaled);
-                                @SuppressWarnings("deprecation")
-                                int[] pixels = scaled.makePixelArray();
-    
-                                schematic.getMetadata().setPreviewImagePixelData(pixels);
-                                schematic.getMetadata().setTimeModifiedToNow();
-    
-                                if (schematic.writeToFile(entry.getDirectory(), entry.getName(), true))
-                                {
-                                    InfoUtils.showGuiAndInGameMessage(MessageType.SUCCESS, "Custom preview image set");
-                                }
+                            int x = image.getWidth() >= image.getHeight() ? (image.getWidth() - image.getHeight()) / 2 : 0;
+                            int y = image.getHeight() >= image.getWidth() ? (image.getHeight() - image.getWidth()) / 2 : 0;
+                            int longerSide = Math.min(image.getWidth(), image.getHeight());
+                            image.resizeSubRectTo(x, y, longerSide, longerSide, scaled);
+                            @SuppressWarnings("deprecation")
+                            int[] pixels = scaled.makePixelArray();
 
+                            if (LitematicaSchematic.updatePreviewImageInFile(entry.getDirectory(), entry.getName(), pixels))
+                            {
+                                InfoUtils.showGuiAndInGameMessage(MessageType.SUCCESS, "Custom preview image set");
                                 return;
                             }
-                            catch (Exception ignore) {}
+                        }
+                        catch (Exception e)
+                        {
+                            Litematica.logger.warn("Exception while setting custom preview image", e);
                         }
                     }
                     else
@@ -365,22 +363,10 @@ public class GuiSchematicManager extends GuiSchematicBrowserBase implements ISel
         @Override
         public boolean setString(String string)
         {
-            LitematicaSchematic schematic = LitematicaSchematic.createFromFile(this.dir, this.fileName);
-
-            if (schematic != null)
+            if (LitematicaSchematic.updateNameInFile(this.dir, this.fileName, string))
             {
-                schematic.getMetadata().setName(string);
-                schematic.getMetadata().setTimeModifiedToNow();
-
-                if (schematic.writeToFile(this.dir, this.fileName, true))
-                {
-                    this.gui.getListWidget().clearSchematicMetadataCache();
-                    return true;
-                }
-            }
-            else
-            {
-                this.gui.setString(StringUtils.translate("litematica.error.schematic_rename.read_failed"));
+                this.gui.getListWidget().clearSchematicMetadataCache();
+                return true;
             }
 
             return false;
@@ -432,40 +418,28 @@ public class GuiSchematicManager extends GuiSchematicBrowserBase implements ISel
 
         public void createAndSetPreviewImage()
         {
-            LitematicaSchematic schematic = LitematicaSchematic.createFromFile(this.dir, this.fileName);
+            int previewDimensions = 140;
+            MinecraftClient mc = MinecraftClient.getInstance();
 
-            if (schematic != null)
+            try (NativeImage screenshot = ScreenshotRecorder.takeScreenshot(mc.getFramebuffer());
+                 NativeImage scaled = new NativeImage(previewDimensions, previewDimensions, false))
             {
-                try
+                int x = screenshot.getWidth() >= screenshot.getHeight() ? (screenshot.getWidth() - screenshot.getHeight()) / 2 : 0;
+                int y = screenshot.getHeight() >= screenshot.getWidth() ? (screenshot.getHeight() - screenshot.getWidth()) / 2 : 0;
+                int longerSide = Math.min(screenshot.getWidth(), screenshot.getHeight());
+                screenshot.resizeSubRectTo(x, y, longerSide, longerSide, scaled);
+                @SuppressWarnings("deprecation")
+                int[] pixels = scaled.makePixelArray();
+
+                if (LitematicaSchematic.updatePreviewImageInFile(this.dir, this.fileName, pixels))
                 {
-                    MinecraftClient mc = MinecraftClient.getInstance();
-                    NativeImage screenshot = ScreenshotRecorder.takeScreenshot(mc.getFramebuffer());
-
-                    int x = screenshot.getWidth() >= screenshot.getHeight() ? (screenshot.getWidth() - screenshot.getHeight()) / 2 : 0;
-                    int y = screenshot.getHeight() >= screenshot.getWidth() ? (screenshot.getHeight() - screenshot.getWidth()) / 2 : 0;
-                    int longerSide = Math.min(screenshot.getWidth(), screenshot.getHeight());
-                    //System.out.printf("w: %d, h: %d, x: %d, y: %d\n", screenshot.getWidth(), screenshot.getHeight(), x, y);
-                    int previewDimensions = 140;
-                    NativeImage scaled = new NativeImage(previewDimensions, previewDimensions, false);
-                    screenshot.resizeSubRectTo(x, y, longerSide, longerSide, scaled);
-                    @SuppressWarnings("deprecation")
-                    int[] pixels = scaled.makePixelArray();
-
-                    schematic.getMetadata().setPreviewImagePixelData(pixels);
-                    schematic.getMetadata().setTimeModifiedToNow();
-
-                    schematic.writeToFile(this.dir, this.fileName, true);
-
                     InfoUtils.showGuiOrInGameMessage(MessageType.SUCCESS, "litematica.info.schematic_manager.preview.success");
                 }
-                catch (Exception e)
-                {
-                    Litematica.logger.warn("Exception while creating preview image", e);
-                }
             }
-            else
+            catch (Exception e)
             {
-                InfoUtils.showGuiOrInGameMessage(MessageType.ERROR, "litematica.error.schematic_rename.read_failed");
+                Litematica.logger.warn("Exception while creating preview image", e);
+                InfoUtils.showGuiOrInGameMessage(MessageType.ERROR, "litematica.message.error.schematic_save_failed", this.fileName);
             }
         }
     }
@@ -533,7 +507,7 @@ public class GuiSchematicManager extends GuiSchematicBrowserBase implements ISel
                 }
             }
 
-            return ExportType.SCHEMATIC;
+            return ExportType.VANILLA;
         }
     }
 }

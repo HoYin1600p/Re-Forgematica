@@ -2,6 +2,8 @@ package fi.dy.masa.litematica.materials;
 
 import fi.dy.masa.litematica.schematic.LitematicaSchematic;
 import fi.dy.masa.litematica.schematic.container.LitematicaBlockStateContainer;
+import fi.dy.masa.litematica.util.EntityUtils;
+import fi.dy.masa.litematica.util.SophisticatedBackpacksCompat;
 import fi.dy.masa.malilib.util.InventoryUtils;
 import fi.dy.masa.malilib.util.ItemType;
 import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
@@ -17,9 +19,13 @@ import net.minecraft.util.math.Vec3i;
 import net.minecraftforge.items.CapabilityItemHandler;
 import net.minecraftforge.items.IItemHandler;
 
+import javax.annotation.Nullable;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
+import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Set;
 
 public class MaterialListUtils
 {
@@ -32,6 +38,11 @@ public class MaterialListUtils
 
     public static List<MaterialListEntry> createMaterialListFor(LitematicaSchematic schematic, Collection<String> subRegions)
     {
+        if (schematic == null || subRegions == null)
+        {
+            return new ArrayList<>();
+        }
+
         Object2IntOpenHashMap<BlockState> countsTotal = new Object2IntOpenHashMap<>();
 
         for (String regionName : subRegions)
@@ -60,19 +71,20 @@ public class MaterialListUtils
         }
 
         MinecraftClient mc = MinecraftClient.getInstance();
+        PlayerEntity player = mc != null ? mc.player : null;
 
-        return getMaterialList(countsTotal, countsTotal, new Object2IntOpenHashMap<>(), mc.player);
+        return getMaterialList(countsTotal, countsTotal, new Object2IntOpenHashMap<>(), player);
     }
 
     public static List<MaterialListEntry> getMaterialList(
             Object2IntOpenHashMap<BlockState> countsTotal,
             Object2IntOpenHashMap<BlockState> countsMissing,
             Object2IntOpenHashMap<BlockState> countsMismatch,
-            PlayerEntity player)
+            @Nullable PlayerEntity player)
     {
         List<MaterialListEntry> list = new ArrayList<>();
 
-        if (countsTotal.isEmpty() == false)
+        if (countsTotal != null && countsTotal.isEmpty() == false)
         {
             MaterialCache cache = MaterialCache.getInstance();
             Object2IntOpenHashMap<ItemType> itemTypesTotal = new Object2IntOpenHashMap<>();
@@ -80,10 +92,18 @@ public class MaterialListUtils
             Object2IntOpenHashMap<ItemType> itemTypesMismatch = new Object2IntOpenHashMap<>();
 
             convertStatesToStacks(countsTotal, itemTypesTotal, cache);
-            convertStatesToStacks(countsMissing, itemTypesMissing, cache);
-            convertStatesToStacks(countsMismatch, itemTypesMismatch, cache);
+            if (countsMissing != null)
+            {
+                convertStatesToStacks(countsMissing, itemTypesMissing, cache);
+            }
+            if (countsMismatch != null)
+            {
+                convertStatesToStacks(countsMismatch, itemTypesMismatch, cache);
+            }
 
-            Object2IntOpenHashMap<ItemType> playerInvItems = getInventoryItemCounts(player.getInventory());
+            Object2IntOpenHashMap<ItemType> playerInvItems = player != null && player.getInventory() != null
+                    ? getInventoryItemCounts(player.getInventory())
+                    : new Object2IntOpenHashMap<>();
 
             for (ItemType type : itemTypesTotal.keySet())
             {
@@ -127,8 +147,13 @@ public class MaterialListUtils
         }
     }
 
-    public static void updateAvailableCounts(List<MaterialListEntry> list, PlayerEntity player)
+    public static void updateAvailableCounts(@Nullable List<MaterialListEntry> list, @Nullable PlayerEntity player)
     {
+        if (list == null || player == null || player.getInventory() == null)
+        {
+            return;
+        }
+
         Object2IntOpenHashMap<ItemType> playerInvItems = getInventoryItemCounts(player.getInventory());
 
         for (MaterialListEntry entry : list)
@@ -139,26 +164,42 @@ public class MaterialListUtils
         }
     }
 
-    public static Object2IntOpenHashMap<ItemType> getInventoryItemCounts(Inventory inv)
+    public static Object2IntOpenHashMap<ItemType> getInventoryItemCounts(@Nullable Inventory inv)
     {
         Object2IntOpenHashMap<ItemType> map = new Object2IntOpenHashMap<>();
+
+        if (inv == null)
+        {
+            return map;
+        }
+
+        Set<Object> visited = Collections.newSetFromMap(new IdentityHashMap<>());
         final int slots = inv.size();
 
         for (int slot = 0; slot < slots; ++slot)
         {
             ItemStack stack = inv.getStack(slot);
 
-            if (stack.isEmpty() == false)
+            if (stack != null && stack.isEmpty() == false)
             {
-                addStackAndContainerContentsToCounts(stack, map, 0);
+                addStackAndContainerContentsToCounts(stack, map, 0, visited);
             }
         }
 
         return map;
     }
 
-    private static void addStackAndContainerContentsToCounts(ItemStack stack, Object2IntOpenHashMap<ItemType> map, int depth)
+    private static void addStackAndContainerContentsToCounts(
+            @Nullable ItemStack stack,
+            Object2IntOpenHashMap<ItemType> map,
+            int depth,
+            Set<Object> visited)
     {
+        if (stack == null || stack.isEmpty() || visited.add(stack) == false)
+        {
+            return;
+        }
+
         map.addTo(new ItemType(stack, true, false), stack.getCount());
 
         if (depth >= MAX_CONTAINER_COUNTING_DEPTH)
@@ -167,22 +208,42 @@ public class MaterialListUtils
         }
 
         if (stack.getItem() instanceof BlockItem &&
-            ((BlockItem) stack.getItem()).getBlock() instanceof ShulkerBoxBlock &&
-            InventoryUtils.shulkerBoxHasItems(stack))
+            ((BlockItem) stack.getItem()).getBlock() instanceof ShulkerBoxBlock)
         {
-            Object2IntOpenHashMap<ItemType> boxCounts = getStoredItemCounts(stack);
-
-            for (ItemType type : boxCounts.keySet())
+            if (InventoryUtils.shulkerBoxHasItems(stack))
             {
-                map.addTo(type, boxCounts.getInt(type));
+                Object2IntOpenHashMap<ItemType> boxCounts = getStoredItemCounts(stack);
+
+                for (ItemType type : boxCounts.keySet())
+                {
+                    map.addTo(type, boxCounts.getInt(type));
+                }
             }
         }
+        else
+        {
+            MinecraftClient mc = MinecraftClient.getInstance();
 
-        fi.dy.masa.litematica.util.SophisticatedBackpacksCompat.requestContentsIfNeeded(stack);
-        stack.getCapability(CapabilityItemHandler.ITEM_HANDLER_CAPABILITY).ifPresent(itemHandler -> addItemHandlerContentsToCounts(itemHandler, map, depth + 1));
+            if (mc != null && mc.player != null && mc.world != null && EntityUtils.isCreativeMode(mc.player) == false)
+            {
+                SophisticatedBackpacksCompat.requestContentsIfNeeded(stack);
+            }
+
+            stack.getCapability(CapabilityItemHandler.ITEM_HANDLER_CAPABILITY).ifPresent(itemHandler ->
+            {
+                if (visited.add(itemHandler))
+                {
+                    addItemHandlerContentsToCounts(itemHandler, map, depth + 1, visited);
+                }
+            });
+        }
     }
 
-    private static void addItemHandlerContentsToCounts(IItemHandler itemHandler, Object2IntOpenHashMap<ItemType> map, int depth)
+    private static void addItemHandlerContentsToCounts(
+            IItemHandler itemHandler,
+            Object2IntOpenHashMap<ItemType> map,
+            int depth,
+            Set<Object> visited)
     {
         final int slots = itemHandler.getSlots();
 
@@ -190,21 +251,27 @@ public class MaterialListUtils
         {
             ItemStack stack = itemHandler.getStackInSlot(slot);
 
-            if (stack.isEmpty() == false)
+            if (stack != null && stack.isEmpty() == false)
             {
-                addStackAndContainerContentsToCounts(stack, map, depth);
+                addStackAndContainerContentsToCounts(stack, map, depth, visited);
             }
         }
     }
 
-    public static Object2IntOpenHashMap<ItemType> getStoredItemCounts(ItemStack stackShulkerBox)
+    public static Object2IntOpenHashMap<ItemType> getStoredItemCounts(@Nullable ItemStack stackShulkerBox)
     {
         Object2IntOpenHashMap<ItemType> map = new Object2IntOpenHashMap<>();
+
+        if (stackShulkerBox == null || stackShulkerBox.isEmpty())
+        {
+            return map;
+        }
+
         DefaultedList<ItemStack> items = InventoryUtils.getStoredItems(stackShulkerBox);
 
         for (ItemStack stack : items)
         {
-            if (stack.isEmpty() == false)
+            if (stack != null && stack.isEmpty() == false)
             {
                 map.addTo(new ItemType(stack, true, false), stack.getCount());
             }

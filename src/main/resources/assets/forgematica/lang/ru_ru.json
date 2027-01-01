@@ -21,6 +21,7 @@
 
     "litematica.error.schematic_conversion.schematic_to_litematica.failed_to_create_schematic": "Не удалось создать схему Litematica",
     "litematica.error.schematic_conversion.schematic_to_litematica.failed_to_read_schematic": "Не удалось загрузить схему",
+    "litematica.error.schematic_conversion.litematica_to_schematic.failed_to_read_schematic": "Не удалось прочитать схему Litematica",
     "litematica.error.schematic_conversion.structure_to_litematica_failed": "Ошибка конвертации структуры в схему Litematica",
 
     "litematica.error.schematic.create.no_selections": "Выделение не имеет ни одного подрегиона.",
@@ -33,6 +34,7 @@
 
     "litematica.error.schematic_manager.schematic_export.unsupported_type": "Только схемы Litematica могут быть экспортированы в другие форматы.",
     "litematica.error.schematic_manager.schematic_import.unsupported_type": "Тип выбранной схемы не поддерживается для импорта.",
+    "litematica.error.schematic_export.unsupported_type": "Формат экспорта или исходный файл '%s' не поддерживается",
 
     "litematica.error.schematic_placements.remove_fail_locked": "Размещение зафиксировано. Удерживайте Shift, чтобы принудительно удалить его.",
 
@@ -45,6 +47,7 @@
     "litematica.error.schematic_read_from_file_failed.cant_read": "Не удалось прочитать схему из файла \"%s\"",
     "litematica.error.schematic_read_from_file_failed.exception": "Исключение при попытке чтения схемы из файла \"%s\"",
     "litematica.error.schematic_read_from_file_failed.no_file": "Не удалось прочитать схему из файла: файл недоступен (возможно, временная схема?)",
+    "litematica.error.schematic_rename.read_failed": "Не удалось прочитать файл схемы",
 
     "litematica.error.schematic_projects.empty_selection": "Пустая область выделения (0 подрегионов)",
     "litematica.error.schematic_projects.failed_to_load_project": "Не удалось загрузить проект",
@@ -113,10 +116,10 @@
     "litematica.gui.button.hover.plus_minus_tip_ctrl_alt_shift": "ЛКМ для увеличения\nПКМ для уменьшения\nShift/Alt/Ctrl для умножения размера шага",
     "litematica.gui.button.hover.schematic_list.reload_schematic": "Перезагружает схему из файла.\nМожет быть полезно, если вы безвозвратно\nповредили схему в режиме редактирования.",
     "litematica.gui.button.hover.schematic_projects.area_browser_disabled_currently_in_projects_mode": "Сейчас открыт проект управления версиями схемы.\nРежим УВС переопределяет обычный функционал\nобластей выделения.",
-    "litematica.gui.button.hover.schematic_projects.delete_area": "§6Удалить последнюю размещённую или сохранённую область§r",
+    "litematica.gui.button.hover.schematic_projects.delete_area": "§6Удалить последнюю размещённую или сохранённую область (все блоки и сущности; без ограничения активным диапазоном слоёв рендера)§r",
     "litematica.gui.button.hover.schematic_projects.menu_warning": "(Ранее назывался \"Проекты схем\")\nВам §6не следует§r использовать эту функцию,\nесли вы не знаете, как она работает и что делает.\nОна несколько изменяет способ работы выделения\nобластей, размещения и вставки. Например, при\nвставке выполняется операция удаления области.\n\nЭта функция предназначается для §6итеративной работы§r\nс дизайном §6на одном и том же месте§r и позволяет вам\nлегко создавать несколько версий/набросков какой-либо\nпостройки и переключаться между ними, удаляя блоки\nна месте старой версии постройки и замещая их новой.",
     "litematica.gui.button.hover.schematic_projects.move_origin_to_player": "Переместить точку привязки проекта к текущей пощиции игрока.\nЭто также переместит область выделения и размещение.",
-    "litematica.gui.button.hover.schematic_projects.place_to_world_warning": "§6Предупреждение: Это приведёт к замене блоков\n§6в пределах области, сохранённой как версия проекта\n§6или размещённой из неё.",
+    "litematica.gui.button.hover.schematic_projects.place_to_world_warning": "§6Предупреждение: Это удалит/перезапишет текущие блоки\n§6и сущности в мире в пределах области этого размещения\n§6(с учётом активного диапазона слоёв рендера, если он ограничен)\n§6перед размещением выбранной версии.",
     "litematica.gui.button.hover.schematic_projects.save_new_version": "Сохранить новую версию проекта (в виде схемы)",
 
     "litematica.gui.button.material_list": "Список материалов",
@@ -326,8 +329,8 @@
     "litematica.gui.label.task_name.verifier": "Проверка схемы",
 
     "litematica.gui.message.confirm_file_deletion": "Вы действительно хотите удалить файл \"%s\"?",
-    "litematica.gui.message.schematic_projects.confirm_delete_area": "Вы хотите удалить последнюю затронутую область? Это приведёт к удалению всех блоков и сущностей, находящихся в области, которую менеджер проекта в последний раз размещал в мире или сохранял в качестве версии. (Как правило, \"последняя просмотренная затронутая область\", если бы вы циклично перебирали версии, она не оставила бы блоков после предыдущей версии.)",
-    "litematica.gui.message.schematic_projects.confirm_place_to_world": "Вы хотите разместить эту версию в мире? Это приведёт к удалению всех блоков, находящихся в области, которую менеджер проекта в последний раз размещал в мире или сохранял в качестве версии. (Как правило, \"последняя просмотренная затронутая область\", если бы вы циклично перебирали версии, она не оставила бы блоков после предыдущей версии.)",
+    "litematica.gui.message.schematic_projects.confirm_delete_area": "Вы хотите удалить последнюю затронутую область?\nЭто удалит все блоки и сущности в пределах сохранённой области, которую менеджер проекта в последний раз размещал в мире или сохранял как версию. Она может выходить за пределы последнего размещения и НЕ ограничивается активным диапазоном слоёв рендера. (По сути, это \"последняя затронутая область\", чтобы при переключении версий не оставались блоки от предыдущей версии.)",
+    "litematica.gui.message.schematic_projects.confirm_place_to_world": "Вы хотите разместить эту версию в мире?\nЭто удалит существующие блоки и сущности в пределах области этого размещения (с учётом активного диапазона слоёв рендера, если он ограничен) перед размещением выбранной версии.",
 
     "litematica.gui.title.area_editor_normal": "Редактор области (обычный/мультирежим)",
     "litematica.gui.title.area_editor_normal_schematic_projects": "Редактор области (§6§lОбласть проекта УВС§r)",
@@ -428,6 +431,8 @@
     "litematica.message.error.area_deletion_aborted": "Удаление области привело к ошибке или было прервано",
     "litematica.message.error.empty_area_selection": "Пустая облась выделения (без регионов)",
     "litematica.message.error.invalid_schematic_name": "Некорректное имя схемы \"%s\"",
+    "litematica.message.error.area_move.destination_occupied": "§cПеремещение отменено: блок назначения (%d, %d, %d) уже занят при режиме замены None§r",
+    "litematica.message.error.area_move.destination_unloaded": "§cПеремещение отменено: чанк назначения (%d, %d) не загружен§r",
     "litematica.message.error.no_area_selected": "§cОбласть не выбрана§r",
     "litematica.message.error.no_placement_selected": "§cРазмещение не выбрано§r",
     "litematica.message.error.only_works_in_single_player": "§cЭто действие работает только в одиночной игре.§r",
@@ -437,6 +442,9 @@
     "litematica.message.error.schematic_save_failed": "Не удалось сохранить схему в файл \"%s\"",
     "litematica.message.error.schematic_save_interrupted": "Сохранение схемы привело к ошибке или было остановлено",
     "litematica.message.error.schematic_save_no_area_selected": "§cНе удалось сохранить схему - не выбрана область§r",
+
+    "litematica.message.warn.pickblock.no_suitable_slot_found": "Не найден подходящий слот хотбара для выбора блока!\\nПроверьте настройку Generic -> §epickBlockableSlots§r.\\nТакже в зависимости от настроек §epickBlockAvoid*§6 функция выбора блока может отказываться заменять инструменты или другие предметы с прочностью в этих слотах.",
+    "litematica.message.warn.pickblock.no_valid_slots_configured": "Не заданы слоты хотбара в настройке Generic -> §epickBlockableSlots§6!",
 
     "litematica.message.added_selection_box": "Добавлена новая область выделения на %s",
     "litematica.message.area_clear_fail": "§cНе удалось очистить область(и)§r",
@@ -505,5 +513,8 @@
     "litematica.tool_mode.name.paste_schematic": "Вставка схемы в мир",
     "litematica.tool_mode.name.rebuild": "Редактирование схемы",
     "litematica.tool_mode.name.replace_block": "Замена блока",
-    "litematica.tool_mode.name.schematic_placement": "Размещение схемы"
+    "litematica.tool_mode.name.schematic_placement": "Размещение схемы",
+
+    "key.categories.forgematica": "Re-Forgematica",
+    "key.forgematica.open_menu": "Открыть меню"
 }

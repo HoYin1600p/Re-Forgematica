@@ -66,29 +66,59 @@ public class PlacementHandler
 
     public static EasyPlaceProtocol getEffectiveProtocolVersion()
     {
-        EasyPlaceProtocol protocol = (EasyPlaceProtocol) Configs.Generic.EASY_PLACE_PROTOCOL.getOptionListValue();
+        MinecraftClient mc = MinecraftClient.getInstance();
+        boolean singleplayer = mc != null && mc.isInSingleplayer();
+        boolean spHandlingEnabled = Configs.Generic.EASY_PLACE_SP_HANDLING.getBooleanValue();
+        EasyPlaceProtocol configured = (EasyPlaceProtocol) Configs.Generic.EASY_PLACE_PROTOCOL.getOptionListValue();
 
-        if (protocol == EasyPlaceProtocol.AUTO)
+        return resolveEffectiveProtocol(configured, singleplayer, spHandlingEnabled, DataManager.isCarpetServer());
+    }
+
+    static EasyPlaceProtocol resolveEffectiveProtocol(EasyPlaceProtocol configured, boolean singleplayer,
+                                                      boolean spHandlingEnabled, boolean carpetServer)
+    {
+        PlacementProtocolRules.ProtocolKind resolved = PlacementProtocolRules.resolveEffectiveProtocol(
+                toProtocolKind(configured), singleplayer, spHandlingEnabled, carpetServer);
+        return fromProtocolKind(resolved);
+    }
+
+    private static PlacementProtocolRules.ProtocolKind toProtocolKind(@Nullable EasyPlaceProtocol protocol)
+    {
+        if (protocol == null)
         {
-            if (MinecraftClient.getInstance().isInSingleplayer())
-            {
-                return EasyPlaceProtocol.V3;
-            }
-
-            if (DataManager.isCarpetServer())
-            {
-                return EasyPlaceProtocol.V2;
-            }
-
-            return EasyPlaceProtocol.SLAB_ONLY;
+            return PlacementProtocolRules.ProtocolKind.AUTO;
         }
 
-        return protocol;
+        return switch (protocol)
+        {
+            case AUTO -> PlacementProtocolRules.ProtocolKind.AUTO;
+            case V3 -> PlacementProtocolRules.ProtocolKind.V3;
+            case V2 -> PlacementProtocolRules.ProtocolKind.V2;
+            case SLAB_ONLY -> PlacementProtocolRules.ProtocolKind.SLAB_ONLY;
+            case NONE -> PlacementProtocolRules.ProtocolKind.NONE;
+        };
+    }
+
+    private static EasyPlaceProtocol fromProtocolKind(PlacementProtocolRules.ProtocolKind kind)
+    {
+        return switch (kind)
+        {
+            case AUTO -> EasyPlaceProtocol.AUTO;
+            case V3 -> EasyPlaceProtocol.V3;
+            case V2 -> EasyPlaceProtocol.V2;
+            case SLAB_ONLY -> EasyPlaceProtocol.SLAB_ONLY;
+            case NONE -> EasyPlaceProtocol.NONE;
+        };
     }
 
     @Nullable
     public static BlockState applyPlacementProtocolToPlacementState(BlockState state, UseContext context)
     {
+        if (state == null || context == null)
+        {
+            return state;
+        }
+
         EasyPlaceProtocol protocol = getEffectiveProtocolVersion();
 
         if (protocol == EasyPlaceProtocol.V3)
@@ -107,6 +137,11 @@ public class PlacementHandler
 
     public static boolean hasPlacementProtocolData(ItemPlacementContext ctx)
     {
+        if (ctx == null)
+        {
+            return false;
+        }
+
         EasyPlaceProtocol protocol = getEffectiveProtocolVersion();
 
         if (protocol != EasyPlaceProtocol.V3 && protocol != EasyPlaceProtocol.V2)
@@ -119,6 +154,11 @@ public class PlacementHandler
 
     public static BlockState applyPlacementProtocolV2(BlockState state, UseContext context)
     {
+        if (state == null || context == null)
+        {
+            return state;
+        }
+
         int protocolValue = getPlacementProtocolValue(context.getHitVec(), context.getPos());
 
         if (protocolValue < 0)
@@ -179,6 +219,11 @@ public class PlacementHandler
 
     public static <T extends Comparable<T>> BlockState applyPlacementProtocolV3(BlockState state, UseContext context)
     {
+        if (state == null || context == null)
+        {
+            return state;
+        }
+
         int protocolValue = getPlacementProtocolValue(context.getHitVec(), context.getPos());
 
         if (protocolValue < 0)
@@ -269,7 +314,8 @@ public class PlacementHandler
 
             if (property.getValues().contains(facing) == false)
             {
-                facing = context.getEntity().getHorizontalFacing().getOpposite();
+                LivingEntity entity = context.getEntity();
+                facing = entity != null ? entity.getHorizontalFacing().getOpposite() : facingOrig;
             }
         }
 
@@ -279,8 +325,9 @@ public class PlacementHandler
             {
                 BlockPos headPos = context.pos.offset(facing);
                 ItemPlacementContext ctx = context.getItemPlacementContext();
+                World world = context.getWorld();
 
-                if (context.getWorld().getBlockState(headPos).canReplace(ctx) == false)
+                if (world == null || ctx == null || world.getBlockState(headPos).canReplace(ctx) == false)
                 {
                     return null;
                 }
@@ -298,12 +345,12 @@ public class PlacementHandler
         private final BlockPos pos;
         private final Direction side;
         private final Vec3d hitVec;
-        private final LivingEntity entity;
+        @Nullable private final LivingEntity entity;
         private final Hand hand;
         @Nullable private final ItemPlacementContext itemPlacementContext;
 
         private UseContext(World world, BlockPos pos, Direction side, Vec3d hitVec,
-                           LivingEntity entity, Hand hand, @Nullable ItemPlacementContext itemPlacementContext)
+                           @Nullable LivingEntity entity, Hand hand, @Nullable ItemPlacementContext itemPlacementContext)
         {
             this.world = world;
             this.pos = pos;
@@ -348,6 +395,7 @@ public class PlacementHandler
             return this.hitVec;
         }
 
+        @Nullable
         public LivingEntity getEntity()
         {
             return this.entity;

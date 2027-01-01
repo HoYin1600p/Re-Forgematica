@@ -1,7 +1,7 @@
 plugins {
     id "dev.architectury.loom" version "1.5-SNAPSHOT"
     id "maven-publish"
-    id "com.hypherionmc.modutils.modpublisher" version "2.+"
+    id "com.hypherionmc.modutils.modpublisher" version "2.2.4"
 }
 
 base.archivesName = project.archives_base_name
@@ -17,6 +17,7 @@ loom {
 }
 
 repositories {
+    mavenCentral()
     maven { url "https://api.modrinth.com/maven" }
 }
 
@@ -28,13 +29,27 @@ dependencies {
     modImplementation "maven.modrinth:mafglib:${project.malilib_version}"
 
     implementation "com.google.code.findbugs:jsr305:3.0.2"
+
+    testImplementation platform("org.junit:junit-bom:5.10.2")
+    testImplementation "org.junit.jupiter:junit-jupiter"
+    testRuntimeOnly "org.junit.platform:junit-platform-launcher"
 }
 
 processResources {
     inputs.property "version", project.version
 
+    exclude "**/*.xcf"
+
     filesMatching("META-INF/mods.toml") {
         expand "version": project.version
+    }
+}
+
+tasks.withType(Test).configureEach {
+    useJUnitPlatform()
+    workingDir = layout.buildDirectory.dir("test-run").get().asFile
+    doFirst {
+        workingDir.mkdirs()
     }
 }
 
@@ -48,6 +63,10 @@ java {
     targetCompatibility = JavaVersion.VERSION_17
 
     withSourcesJar()
+}
+
+tasks.named("sourcesJar") {
+    exclude "**/*.xcf"
 }
 
 
@@ -80,11 +99,27 @@ publisher {
     setChangelog(file("CHANGELOG.md").getText("UTF-8"))
     setVersion("${project.version}")
     setDisplayName("${project.version}")
-    setGameVersions("1.18", "1.18.1", "1.18.2")
+    setGameVersions("1.18.2")
     setLoaders("forge")
-    setCurseEnvironment("client")
+    setCurseEnvironment("both")
     setArtifact(remapJar)
     addAdditionalFile(sourcesJar)
     curseDepends { required("mafglib") }
     modrinthDepends { required("mafglib") }
+}
+
+tasks.matching {
+    it.class.name.startsWith("com.hypherionmc.modpublisher.") ||
+    it.name.startsWith("publishMod") ||
+    it.name.startsWith("publishCurseforge") ||
+    it.name.startsWith("publishModrinth") ||
+    it.name.startsWith("publishGitHub") ||
+    it.name.startsWith("publishNightbloom") ||
+    it.name.startsWith("publishModtale")
+}.configureEach {
+    onlyIf {
+        project.findProperty("enableModPublish")?.toString()?.equalsIgnoreCase("true") &&
+        project.modrinth_id != "dCKRaeBC" &&
+        project.curseforge_id != "912441"
+    }
 }

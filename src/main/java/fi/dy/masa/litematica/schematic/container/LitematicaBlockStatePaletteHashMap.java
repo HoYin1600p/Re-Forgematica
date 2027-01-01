@@ -1,5 +1,7 @@
 package fi.dy.masa.litematica.schematic.container;
 
+import fi.dy.masa.litematica.Litematica;
+import fi.dy.masa.malilib.util.Constants;
 import net.minecraft.block.BlockState;
 import net.minecraft.nbt.NbtCompound;
 import net.minecraft.nbt.NbtHelper;
@@ -53,36 +55,33 @@ public class LitematicaBlockStatePaletteHashMap implements ILitematicaBlockState
         return this.statePaletteMap.size();
     }
 
-    private void requestNewId(BlockState state)
-    {
-        final int origId = this.statePaletteMap.add(state);
-
-        if (origId >= (1 << this.bits))
-        {
-            int newId = this.paletteResizer.onResize(this.bits + 1, LitematicaBlockStateContainer.AIR_BLOCK_STATE);
-
-            if (newId <= origId)
-            {
-                this.statePaletteMap.add(state);
-            }
-        }
-    }
-
     @Override
     public void readFromNBT(NbtList tagList)
     {
         final int size = tagList.size();
 
-        for (int i = 0; i < size; ++i)
-        {
-            NbtCompound tag = tagList.getCompound(i);
-            BlockState state = NbtHelper.toBlockState(tag);
+        // Clear any pre-registered AIR at index 0 and preserve exact serialized IDs [0..size-1].
+        LitematicaBitArray.loadSerializedPalette(
+                size,
+                1 << this.bits,
+                this.statePaletteMap::clear,
+                i ->
+                {
+                    if (tagList.get(i).getType() != Constants.NBT.TAG_COMPOUND)
+                    {
+                        throw new IllegalArgumentException("Palette entry " + i + " is not a compound tag");
+                    }
 
-            if (i > 0 || state != LitematicaBlockStateContainer.AIR_BLOCK_STATE)
-            {
-                this.requestNewId(state);
-            }
-        }
+                    NbtCompound tag = tagList.getCompound(i);
+                    BlockState state = NbtHelper.toBlockState(tag);
+
+                    if (this.statePaletteMap.getRawId(state) != -1 && state != LitematicaBlockStateContainer.AIR_BLOCK_STATE)
+                    {
+                        Litematica.logger.warn("Duplicate BlockState '{}' in serialized palette at index {}; preserving exact index mapping", state, i);
+                    }
+
+                    this.statePaletteMap.put(state, i);
+                });
     }
 
     @Override
@@ -109,13 +108,20 @@ public class LitematicaBlockStatePaletteHashMap implements ILitematicaBlockState
     @Override
     public boolean setMapping(List<BlockState> list)
     {
-        this.statePaletteMap.clear();
+        final int size = list.size();
 
-        for (BlockState blockState : list)
+        if (size <= (1 << this.bits))
         {
-            this.statePaletteMap.add(blockState);
+            this.statePaletteMap.clear();
+
+            for (int id = 0; id < size; ++id)
+            {
+                this.statePaletteMap.put(list.get(id), id);
+            }
+
+            return true;
         }
 
-        return true;
+        return false;
     }
 }

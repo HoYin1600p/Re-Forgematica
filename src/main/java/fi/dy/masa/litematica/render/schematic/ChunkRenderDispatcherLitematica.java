@@ -34,6 +34,7 @@ public class ChunkRenderDispatcherLitematica
     private final BlockingQueue<BufferBuilderCache> queueFreeRenderBuilders;
     private final Queue<ChunkRenderDispatcherLitematica.PendingUpload> queueChunkUploads = Queues.newPriorityQueue();
     private final ChunkRenderWorkerLitematica renderWorker;
+    private final BufferBuilderCache renderWorkerBufferCache;
     private final int countRenderBuilders;
     private Vec3d cameraPos;
 
@@ -43,7 +44,7 @@ public class ChunkRenderDispatcherLitematica
         //int threadLimitMemory = Math.max(1, (int)((double)Runtime.getRuntime().maxMemory() * 0.3D) / 10485760);
         //int threadLimitCPU = Math.max(1, MathHelper.clamp(Runtime.getRuntime().availableProcessors(), 1, threadLimitMemory / 5));
         //this.countRenderBuilders = MathHelper.clamp(threadLimitCPU * 10, 1, threadLimitMemory);
-        this.countRenderBuilders = 2;
+        this.countRenderBuilders = this.listWorkerThreads.isEmpty() ? 0 : 2;
         this.cameraPos = Vec3d.ZERO;
 
         /*
@@ -64,14 +65,17 @@ public class ChunkRenderDispatcherLitematica
 
         Litematica.logger.info("Using {} total BufferBuilder caches", this.countRenderBuilders + 1);
 
-        this.queueFreeRenderBuilders = Queues.newArrayBlockingQueue(this.countRenderBuilders);
+        this.queueFreeRenderBuilders = this.countRenderBuilders > 0
+                ? Queues.newArrayBlockingQueue(this.countRenderBuilders)
+                : Queues.newLinkedBlockingQueue();
 
         for (int i = 0; i < this.countRenderBuilders; ++i)
         {
             this.queueFreeRenderBuilders.add(new BufferBuilderCache());
         }
 
-        this.renderWorker = new ChunkRenderWorkerLitematica(this, new BufferBuilderCache());
+        this.renderWorkerBufferCache = new BufferBuilderCache();
+        this.renderWorker = new ChunkRenderWorkerLitematica(this, this.renderWorkerBufferCache);
     }
 
     public void setCameraPosition(Vec3d cameraPos)
@@ -92,9 +96,15 @@ public class ChunkRenderDispatcherLitematica
     public boolean runChunkUploads(long finishTimeNano)
     {
         boolean ranTasks = false;
+        int processed = 0;
 
         while (true)
         {
+            if (processed > 0 && finishTimeNano != Long.MAX_VALUE && System.nanoTime() - finishTimeNano >= 0L)
+            {
+                break;
+            }
+
             boolean processedTask = false;
 
             if (this.listWorkerThreads.isEmpty())
@@ -125,7 +135,12 @@ public class ChunkRenderDispatcherLitematica
                 }
             }
 
-            if (finishTimeNano == 0L || processedTask == false || finishTimeNano < System.nanoTime())
+            if (processedTask)
+            {
+                ++processed;
+            }
+
+            if (finishTimeNano == 0L || processedTask == false)
             {
                 break;
             }
@@ -200,6 +215,13 @@ public class ChunkRenderDispatcherLitematica
     public void stopChunkUpdates()
     {
         this.clearChunkUpdates();
+
+        if (this.countRenderBuilders <= 0)
+        {
+            this.runChunkUploads(Long.MAX_VALUE);
+            return;
+        }
+
         List<BufferBuilderCache> list = new ArrayList<>();
 
         while (list.size() != this.countRenderBuilders)
@@ -369,12 +391,25 @@ public class ChunkRenderDispatcherLitematica
             }
         }
 
-        this.queueFreeRenderBuilders.clear();
+        synchronized (this.queueChunkUploads)
+        {
+            this.queueChunkUploads.clear();
+        }
+
+        List<BufferBuilderCache> freeCaches = new ArrayList<>();
+        this.queueFreeRenderBuilders.drainTo(freeCaches);
+
+        for (BufferBuilderCache cache : freeCaches)
+        {
+            cache.clear();
+        }
+
+        this.renderWorkerBufferCache.clear();
     }
 
     public boolean hasNoFreeRenderBuilders()
     {
-        return this.queueFreeRenderBuilders.isEmpty();
+        return this.countRenderBuilders > 0 && this.queueFreeRenderBuilders.isEmpty();
     }
 
     public static class PendingUpload implements Comparable<ChunkRenderDispatcherLitematica.PendingUpload>

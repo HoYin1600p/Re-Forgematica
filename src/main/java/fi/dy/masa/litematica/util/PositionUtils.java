@@ -28,7 +28,18 @@ import java.util.function.BiConsumer;
 
 public class PositionUtils
 {
+    /**
+     * @deprecated Shared mutable comparator instance is not thread-safe.
+     * Instantiate {@code new BlockPosComparator()} per thread/task instead.
+     */
+    @Deprecated
     public static final BlockPosComparator BLOCK_POS_COMPARATOR = new BlockPosComparator();
+
+    /**
+     * @deprecated Shared mutable comparator instance is not thread-safe.
+     * Instantiate {@code new ChunkPosComparator()} per thread/task instead.
+     */
+    @Deprecated
     public static final ChunkPosComparator CHUNK_POS_COMPARATOR = new ChunkPosComparator();
 
     public static final Direction.Axis[] AXES_ALL = new Direction.Axis[] { Direction.Axis.X, Direction.Axis.Y, Direction.Axis.Z };
@@ -262,6 +273,11 @@ public class PositionUtils
     @Nullable
     public static IntBoundingBox clampBoxToWorldHeightRange(IntBoundingBox box, World world)
     {
+        if (box.minY > box.maxY)
+        {
+            return null;
+        }
+
         int minY = world.getBottomY();
         int maxY = world.getTopY() - 1;
 
@@ -432,6 +448,11 @@ public class PositionUtils
                                                          LayerRange range,
                                                          BiConsumer<ChunkPos, IntBoundingBox> consumer)
     {
+        if (range.getLayerMin() > range.getLayerMax())
+        {
+            return;
+        }
+
         for (Box box : boxes)
         {
             final int rangeMin = range.getLayerMin();

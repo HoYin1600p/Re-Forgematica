@@ -17,6 +17,7 @@ import fi.dy.masa.litematica.schematic.placement.SubRegionPlacement;
 import fi.dy.masa.litematica.schematic.placement.SubRegionPlacement.RequiredEnabled;
 import fi.dy.masa.litematica.schematic.projects.SchematicProject;
 import fi.dy.masa.litematica.selection.AreaSelection;
+import fi.dy.masa.litematica.selection.Box;
 import fi.dy.masa.litematica.selection.SelectionManager;
 import fi.dy.masa.litematica.tool.ToolMode;
 import fi.dy.masa.litematica.util.RayTraceUtils.RayTraceWrapper;
@@ -892,18 +893,149 @@ public class SchematicUtils
 
         if (area != null && area.getAllSubRegionBoxes().size() > 0)
         {
-            LitematicaSchematic schematic = LitematicaSchematic.createEmptySchematic(area, "");
+            if (mc.world == null)
+            {
+                return;
+            }
+
+            final AreaSelection areaSnapshot = area.copy();
+            final BlockPos origOrigin = areaSnapshot.getEffectiveOrigin();
+            final int dx = pos.getX() - origOrigin.getX();
+            final int dy = pos.getY() - origOrigin.getY();
+            final int dz = pos.getZ() - origOrigin.getZ();
+            int worldMinY = mc.world.getBottomY();
+            int worldMaxY = mc.world.getTopY() - 1;
+            final List<AreaMovePreflight.IntBox> srcBoxes = new ArrayList<>();
+            final List<AreaMovePreflight.IntBox> dstBoxes = new ArrayList<>();
+
+            for (Box box : areaSnapshot.getAllSubRegionBoxes())
+            {
+                if (box.getPos1() == null || box.getPos2() == null)
+                {
+                    continue;
+                }
+
+                AreaMovePreflight.IntBox srcBox = AreaMovePreflight.IntBox.proper(
+                        box.getPos1().getX(), box.getPos1().getY(), box.getPos1().getZ(),
+                        box.getPos2().getX(), box.getPos2().getY(), box.getPos2().getZ());
+                AreaMovePreflight.IntBox dstBox = srcBox.translated(dx, dy, dz);
+
+                if (dstBox.minY() < worldMinY || dstBox.maxY() > worldMaxY)
+                {
+                    InfoUtils.showGuiOrInGameMessage(MessageType.ERROR, "litematica.message.error.placement_paste_outside_world");
+                    return;
+                }
+
+                srcBoxes.add(srcBox);
+                dstBoxes.add(dstBox);
+            }
+
+            final ReplaceBehavior replaceBehavior = (ReplaceBehavior) Configs.Generic.PASTE_REPLACE_BEHAVIOR.getOptionListValue();
+
+            LitematicaSchematic schematic = LitematicaSchematic.createEmptySchematic(areaSnapshot, "");
+
+            if (schematic == null)
+            {
+                InfoUtils.showGuiOrInGameMessage(MessageType.ERROR, "litematica.message.error.schematic_save_failed", "");
+                return;
+            }
+
+            final boolean removeEntities = Configs.Generic.PASTE_IGNORE_ENTITIES.getBooleanValue() == false;
             LitematicaSchematic.SchematicSaveInfo info = new LitematicaSchematic.SchematicSaveInfo(false, false);
-            TaskSaveSchematic taskSave = new TaskSaveSchematic(schematic, area, info);
+            TaskSaveSchematic taskSave = new TaskSaveSchematic(schematic, areaSnapshot, info);
             taskSave.disableCompletionMessage();
             areaMovedTime = System.currentTimeMillis();
 
             taskSave.setCompletionListener(() ->
             {
+                if (mc.world == null)
+                {
+                    SchematicHolder.getInstance().removeSchematic(schematic);
+                    return;
+                }
+
+                // Check destination chunks plus 1-chunk margin (matching paste tasks'
+                // areSurroundingChunksLoaded(..., 1) requirement) for EVERY replace behavior.
+                for (AreaMovePreflight.IntBox dstBox : dstBoxes)
+                {
+                    int minCx = (dstBox.minX() >> 4) - 1;
+                    int maxCx = (dstBox.maxX() >> 4) + 1;
+                    int minCz = (dstBox.minZ() >> 4) - 1;
+                    int maxCz = (dstBox.maxZ() >> 4) + 1;
+
+                    for (int cx = minCx; cx <= maxCx; ++cx)
+                    {
+                        for (int cz = minCz; cz <= maxCz; ++cz)
+                        {
+                            if (WorldUtils.isClientChunkLoaded(mc.world, cx, cz) == false)
+                            {
+                                InfoUtils.showGuiOrInGameMessage(MessageType.ERROR,
+                                        "litematica.message.error.area_move.destination_unloaded", cx, cz);
+                                SchematicHolder.getInstance().removeSchematic(schematic);
+                                return;
+                            }
+                        }
+                    }
+                }
+
+                if (replaceBehavior == ReplaceBehavior.NONE)
+                {
+                    boolean replaceAll = replaceBehavior == ReplaceBehavior.ALL;
+                    boolean replaceWithNonAir = replaceBehavior == ReplaceBehavior.WITH_NON_AIR;
+                    BlockPos.Mutable dstMutable = new BlockPos.Mutable();
+
+                    for (String regionName : areaSnapshot.getAllSubRegionNames())
+                    {
+                        Box srcBoxObj = areaSnapshot.getSubRegionBox(regionName);
+                        LitematicaBlockStateContainer container = schematic.getSubRegionContainer(regionName);
+
+                        if (srcBoxObj == null || srcBoxObj.getPos1() == null || srcBoxObj.getPos2() == null || container == null)
+                        {
+                            continue;
+                        }
+
+                        int baseX = Math.min(srcBoxObj.getPos1().getX(), srcBoxObj.getPos2().getX()) + dx;
+                        int baseY = Math.min(srcBoxObj.getPos1().getY(), srcBoxObj.getPos2().getY()) + dy;
+                        int baseZ = Math.min(srcBoxObj.getPos1().getZ(), srcBoxObj.getPos2().getZ()) + dz;
+                        Vec3i size = container.getSize();
+
+                        for (int y = 0; y < size.getY(); ++y)
+                        {
+                            for (int z = 0; z < size.getZ(); ++z)
+                            {
+                                for (int x = 0; x < size.getX(); ++x)
+                                {
+                                    BlockState srcState = container.get(x, y, z);
+
+                                    if (srcState.isAir())
+                                    {
+                                        continue;
+                                    }
+
+                                    int dstX = baseX + x;
+                                    int dstY = baseY + y;
+                                    int dstZ = baseZ + z;
+                                    dstMutable.set(dstX, dstY, dstZ);
+                                    BlockState dstState = mc.world.getBlockState(dstMutable);
+                                    boolean insideSource = AreaMovePreflight.isInsideAnyBox(dstX, dstY, dstZ, srcBoxes);
+
+                                    if (AreaMovePreflight.isDestinationConflict(replaceAll, replaceWithNonAir, false, dstState.isAir(), insideSource))
+                                    {
+                                        InfoUtils.showGuiOrInGameMessage(MessageType.ERROR,
+                                                "litematica.message.error.area_move.destination_occupied", dstX, dstY, dstZ);
+                                        SchematicHolder.getInstance().removeSchematic(schematic);
+                                        return;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
                 SchematicPlacement placement = SchematicPlacement.createFor(schematic, pos, "-", true, true);
                 DataManager.getSchematicPlacementManager().addSchematicPlacement(placement, false);
 
-                TaskDeleteArea taskDelete = new TaskDeleteArea(area.getAllSubRegionBoxes(), true);
+                TaskDeleteArea taskDelete = new TaskDeleteArea(areaSnapshot.getAllSubRegionBoxes(), removeEntities);
                 taskDelete.disableCompletionMessage();
                 areaMovedTime = System.currentTimeMillis();
 
@@ -914,11 +1046,12 @@ public class SchematicUtils
 
                     if (mc.isIntegratedServerRunning())
                     {
-                        taskPaste = new TaskPasteSchematicPerChunkDirect(Collections.singletonList(placement), range, false);
+                        SchematicPlacement snapshot = DataManager.getSchematicPlacementManager().createDetachedSnapshot(placement);
+                        taskPaste = new TaskPasteSchematicPerChunkDirect(Collections.singletonList(snapshot), range, false, replaceBehavior);
                     }
                     else
                     {
-                        taskPaste = new TaskPasteSchematicPerChunkCommand(Collections.singletonList(placement), range, false);
+                        taskPaste = new TaskPasteSchematicPerChunkCommand(Collections.singletonList(placement), range, false, replaceBehavior, srcBoxes);
                     }
 
                     taskPaste.disableCompletionMessage();
@@ -953,6 +1086,13 @@ public class SchematicUtils
         if (area != null && area.getAllSubRegionBoxes().size() > 0)
         {
             LitematicaSchematic schematic = LitematicaSchematic.createEmptySchematic(area, mc.player.getName().getString());
+
+            if (schematic == null)
+            {
+                InfoUtils.showGuiOrInGameMessage(MessageType.ERROR, "litematica.message.error.schematic_save_failed", "");
+                return;
+            }
+
             LitematicaSchematic.SchematicSaveInfo info = new LitematicaSchematic.SchematicSaveInfo(false, false);
             TaskSaveSchematic taskSave = new TaskSaveSchematic(schematic, area, info);
             taskSave.disableCompletionMessage();

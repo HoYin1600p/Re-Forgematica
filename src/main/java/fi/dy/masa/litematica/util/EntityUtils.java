@@ -1,5 +1,6 @@
 package fi.dy.masa.litematica.util;
 
+import fi.dy.masa.litematica.Litematica;
 import fi.dy.masa.litematica.config.Configs;
 import fi.dy.masa.litematica.data.DataManager;
 import fi.dy.masa.litematica.schematic.placement.SchematicPlacement;
@@ -163,6 +164,19 @@ public class EntityUtils
         return null;
     }
 
+    public static final class EntityCreationResult
+    {
+        @Nullable
+        public final Entity entity;
+        public final boolean complete;
+
+        public EntityCreationResult(@Nullable Entity entity, boolean complete)
+        {
+            this.entity = entity;
+            this.complete = complete;
+        }
+    }
+
     /**
      * Note: This does NOT spawn any of the entities in the world!
      * @param nbt
@@ -172,36 +186,70 @@ public class EntityUtils
     @Nullable
     public static Entity createEntityAndPassengersFromNBT(NbtCompound nbt, World world)
     {
+        return createEntityAndPassengersWithStatus(nbt, world).entity;
+    }
+
+    /**
+     * Creates an entity and its passengers from NBT, reporting whether every nested passenger
+     * deserialized and attached cleanly.
+     */
+    public static EntityCreationResult createEntityAndPassengersWithStatus(NbtCompound nbt, World world)
+    {
         Entity entity = createEntityFromNBTSingle(nbt, world);
 
         if (entity == null)
         {
-            return null;
+            return new EntityCreationResult(null, false);
         }
-        else
+
+        boolean complete = true;
+
+        if (nbt.contains("Passengers", Constants.NBT.TAG_LIST))
         {
-            if (nbt.contains("Passengers", Constants.NBT.TAG_LIST))
+            NbtList taglist = nbt.getList("Passengers", Constants.NBT.TAG_COMPOUND);
+
+            for (int i = 0; i < taglist.size(); ++i)
             {
-                NbtList taglist = nbt.getList("Passengers", Constants.NBT.TAG_COMPOUND);
+                NbtCompound passengerTag = taglist.getCompound(i);
+                EntityCreationResult passengerResult = createEntityAndPassengersWithStatus(passengerTag, world);
 
-                for (int i = 0; i < taglist.size(); ++i)
+                if (passengerResult.complete == false)
                 {
-                    Entity passenger = createEntityAndPassengersFromNBT(taglist.getCompound(i), world);
+                    complete = false;
+                }
 
-                    if (passenger != null)
-                    {
-                        passenger.startRiding(entity, true);
-                    }
+                if (passengerResult.entity == null)
+                {
+                    Litematica.logger.warn("Failed to create passenger '{}' for vehicle {}",
+                                           passengerTag.getString("id"), entity.getType());
+                    complete = false;
+                    continue;
+                }
+
+                if (passengerResult.entity.startRiding(entity, true) == false)
+                {
+                    Litematica.logger.warn("Passenger '{}' ({}) failed to mount vehicle {}",
+                                           passengerTag.getString("id"), passengerResult.entity.getType(), entity.getType());
+                    complete = false;
                 }
             }
-
-            return entity;
         }
+
+        return new EntityCreationResult(entity, complete);
     }
 
-    public static void spawnEntityAndPassengersInWorld(Entity entity, World world)
+    public static boolean spawnEntityAndPassengersInWorld(Entity entity, World world)
     {
-        if (world.spawnEntity(entity) && entity.hasPassengers())
+        if (world.spawnEntity(entity) == false)
+        {
+            Litematica.logger.warn("Failed to spawn entity {} @ ({}, {}, {})",
+                                   entity.getType(), entity.getX(), entity.getY(), entity.getZ());
+            return false;
+        }
+
+        boolean allSuccess = true;
+
+        if (entity.hasPassengers())
         {
             for (Entity passenger : entity.getPassengerList())
             {
@@ -211,9 +259,15 @@ public class EntityUtils
                         entity.getZ(),
                         passenger.getYaw(), passenger.getPitch());
                 setEntityRotations(passenger, passenger.getYaw(), passenger.getPitch());
-                spawnEntityAndPassengersInWorld(passenger, world);
+
+                if (spawnEntityAndPassengersInWorld(passenger, world) == false)
+                {
+                    allSuccess = false;
+                }
             }
         }
+
+        return allSuccess;
     }
 
     public static void setEntityRotations(Entity entity, float yaw, float pitch)

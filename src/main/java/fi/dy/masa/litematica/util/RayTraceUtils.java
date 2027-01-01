@@ -51,6 +51,11 @@ public class RayTraceUtils
     @Nullable
     public static BlockPos getTargetedPosition(World world, Entity player, double maxDistance, boolean sneakToOffset)
     {
+        if (world == null || player == null)
+        {
+            return null;
+        }
+
         HitResult trace = getRayTraceFromEntity(world, player, false, maxDistance);
 
         if (trace.getType() != HitResult.Type.BLOCK)
@@ -73,6 +78,11 @@ public class RayTraceUtils
     @Nonnull
     public static RayTraceWrapper getWrappedRayTraceFromEntity(World world, Entity entity, double range)
     {
+        if (world == null || entity == null)
+        {
+            return new RayTraceWrapper();
+        }
+
         Vec3d eyesPos = entity.getCameraPosVec(1f);
         Vec3d rangedLookRot = entity.getRotationVec(1f).multiply(range);
         Vec3d lookEndPos = eyesPos.add(rangedLookRot);
@@ -85,78 +95,83 @@ public class RayTraceUtils
 
         clearTraceVars();
 
-        if (DataManager.getToolMode().getUsesSchematic() == false && area != null)
+        try
         {
-            for (Box box : area.getAllSubRegionBoxes())
+            if (DataManager.getToolMode().getUsesSchematic() == false && area != null)
             {
-                boolean hitCorner = false;
-                hitCorner |= traceToSelectionBoxCorner(box, Corner.CORNER_1, eyesPos, lookEndPos);
-                hitCorner |= traceToSelectionBoxCorner(box, Corner.CORNER_2, eyesPos, lookEndPos);
-
-                if (hitCorner == false)
+                for (Box box : area.getAllSubRegionBoxes())
                 {
-                    traceToSelectionBoxBody(box, eyesPos, lookEndPos);
+                    boolean hitCorner = false;
+                    hitCorner |= traceToSelectionBoxCorner(box, Corner.CORNER_1, eyesPos, lookEndPos);
+                    hitCorner |= traceToSelectionBoxCorner(box, Corner.CORNER_2, eyesPos, lookEndPos);
+
+                    if (hitCorner == false)
+                    {
+                        traceToSelectionBoxBody(box, eyesPos, lookEndPos);
+                    }
+                }
+
+                BlockPos origin = area.getExplicitOrigin();
+
+                if (origin != null)
+                {
+                    traceToOrigin(origin, eyesPos, lookEndPos, HitType.SELECTION_ORIGIN, null);
                 }
             }
 
-            BlockPos origin = area.getExplicitOrigin();
-
-            if (origin != null)
+            if (DataManager.getToolMode().getUsesSchematic())
             {
-                traceToOrigin(origin, eyesPos, lookEndPos, HitType.SELECTION_ORIGIN, null);
-            }
-        }
-
-        if (DataManager.getToolMode().getUsesSchematic())
-        {
-            for (SchematicPlacement placement : DataManager.getSchematicPlacementManager().getAllSchematicsPlacements())
-            {
-                if (placement.isEnabled())
+                for (SchematicPlacement placement : DataManager.getSchematicPlacementManager().getAllSchematicsPlacements())
                 {
-                    traceToPlacementBox(placement, eyesPos, lookEndPos);
-                    traceToOrigin(placement.getOrigin(), eyesPos, lookEndPos, HitType.PLACEMENT_ORIGIN, placement);
+                    if (placement.isEnabled())
+                    {
+                        traceToPlacementBox(placement, eyesPos, lookEndPos);
+                        traceToOrigin(placement.getOrigin(), eyesPos, lookEndPos, HitType.PLACEMENT_ORIGIN, placement);
+                    }
                 }
             }
-        }
 
-        double closestDistance = closestVanilla;
+            double closestDistance = closestVanilla;
 
-        if (closestBoxDistance >= 0 && (closestVanilla < 0 || closestBoxDistance <= closestVanilla))
-        {
-            closestDistance = closestBoxDistance;
-            wrapper = closestBox;
-        }
-
-        // Corners are preferred over box body hits, thus this being after the box check
-        if (closestCornerDistance >= 0 && (closestVanilla < 0 || closestCornerDistance <= closestVanilla))
-        {
-            closestDistance = closestCornerDistance;
-            wrapper = closestCorner;
-        }
-
-        // Origins are preferred over everything else
-        if (closestOriginDistance >= 0 && (closestVanilla < 0 || closestOriginDistance <= closestVanilla))
-        {
-            closestDistance = closestOriginDistance;
-
-            if (originType == HitType.PLACEMENT_ORIGIN)
+            if (closestBoxDistance >= 0 && (closestVanilla < 0 || closestBoxDistance <= closestVanilla))
             {
-                wrapper = closestOrigin;
+                closestDistance = closestBoxDistance;
+                wrapper = closestBox;
             }
-            else
+
+            // Corners are preferred over box body hits, thus this being after the box check
+            if (closestCornerDistance >= 0 && (closestVanilla < 0 || closestCornerDistance <= closestVanilla))
             {
-                wrapper = new RayTraceWrapper(RayTraceWrapper.HitType.SELECTION_ORIGIN);
+                closestDistance = closestCornerDistance;
+                wrapper = closestCorner;
             }
+
+            // Origins are preferred over everything else
+            if (closestOriginDistance >= 0 && (closestVanilla < 0 || closestOriginDistance <= closestVanilla))
+            {
+                closestDistance = closestOriginDistance;
+
+                if (originType == HitType.PLACEMENT_ORIGIN)
+                {
+                    wrapper = closestOrigin;
+                }
+                else
+                {
+                    wrapper = new RayTraceWrapper(RayTraceWrapper.HitType.SELECTION_ORIGIN);
+                }
+            }
+
+            if (wrapper == null || closestDistance < 0)
+            {
+                wrapper = new RayTraceWrapper();
+            }
+
+            return wrapper;
         }
-
-        clearTraceVars();
-
-        if (wrapper == null || closestDistance < 0)
+        finally
         {
-            wrapper = new RayTraceWrapper();
+            clearTraceVars();
         }
-
-        return wrapper;
     }
 
     private static void clearTraceVars()
@@ -167,6 +182,7 @@ public class RayTraceUtils
         closestBoxDistance = -1D;
         closestCornerDistance = -1D;
         closestOriginDistance = -1D;
+        originType = null;
     }
 
     private static boolean traceToSelectionBoxCorner(Box box, Corner corner, Vec3d start, Vec3d end)
@@ -290,7 +306,7 @@ public class RayTraceUtils
     @Nullable
     public static BlockHitResult traceToPositions(List<BlockPos> posList, Entity entity, double range)
     {
-        if (posList.isEmpty())
+        if (posList == null || posList.isEmpty() || entity == null)
         {
             return null;
         }
@@ -328,6 +344,11 @@ public class RayTraceUtils
     public static BlockHitResult traceToSchematicWorld(Entity entity, double range,
                                                        boolean respectRenderRange, boolean targetFluids)
     {
+        if (entity == null)
+        {
+            return null;
+        }
+
         boolean invert = Hotkeys.INVERT_GHOST_BLOCK_RENDER_STATE.getKeybind().isKeybindHeld();
 
         if (respectRenderRange &&
@@ -363,7 +384,35 @@ public class RayTraceUtils
                                                   double range, boolean respectRenderRange,
                                                   boolean targetFluids, boolean includeVerifier)
     {
-        HitResult traceClient = getRayTraceFromEntity(worldClient, entity, targetFluids, range);
+        return getGenericTrace(worldClient, entity, range, respectRenderRange, targetFluids, includeVerifier, true);
+    }
+
+    @Nullable
+    public static RayTraceWrapper getHudBlockTrace(World worldClient, Entity entity, double range)
+    {
+        return getHudBlockTrace(worldClient, entity, range, true, true, false);
+    }
+
+    @Nullable
+    public static RayTraceWrapper getHudBlockTrace(World worldClient, Entity entity,
+                                                   double range, boolean respectRenderRange,
+                                                   boolean targetFluids, boolean includeVerifier)
+    {
+        return getGenericTrace(worldClient, entity, range, respectRenderRange, targetFluids, includeVerifier, false);
+    }
+
+    @Nullable
+    private static RayTraceWrapper getGenericTrace(World worldClient, Entity entity,
+                                                   double range, boolean respectRenderRange,
+                                                   boolean targetFluids, boolean includeVerifier,
+                                                   boolean includeEntities)
+    {
+        if (worldClient == null || entity == null)
+        {
+            return null;
+        }
+
+        HitResult traceClient = getRayTraceFromEntity(worldClient, entity, targetFluids, includeEntities, range);
         HitResult traceSchematic = traceToSchematicWorld(entity, range, respectRenderRange, targetFluids);
         double distClosest = -1D;
         HitType type = HitType.MISS;
@@ -443,6 +492,11 @@ public class RayTraceUtils
                                                                        double maxRange,
                                                                        boolean requireVanillaBlockBehind)
     {
+        if (worldClient == null || entity == null)
+        {
+            return null;
+        }
+
         Vec3d eyesPos = entity.getCameraPosVec(1f);
         Vec3d rangedLookRot = entity.getRotationVec(1f).multiply(maxRange);
         Vec3d lookEndPos = eyesPos.add(rangedLookRot);
@@ -525,6 +579,11 @@ public class RayTraceUtils
                                                                               Entity entity,
                                                                               double maxRange)
     {
+        if (worldClient == null || entity == null)
+        {
+            return null;
+        }
+
         Vec3d eyesPos = entity.getCameraPosVec(1f);
         Vec3d rangedLookRot = entity.getRotationVec(1f).multiply(maxRange);
         Vec3d lookEndPos = eyesPos.add(rangedLookRot);
@@ -579,6 +638,17 @@ public class RayTraceUtils
     @Nonnull
     public static HitResult getRayTraceFromEntity(World world, Entity entity, boolean useLiquids, double range)
     {
+        return getRayTraceFromEntity(world, entity, useLiquids, true, range);
+    }
+
+    @Nonnull
+    public static HitResult getRayTraceFromEntity(World world, Entity entity, boolean useLiquids, boolean includeEntities, double range)
+    {
+        if (world == null || entity == null)
+        {
+            return BlockHitResult.createMissed(Vec3d.ZERO, Direction.UP, BlockPos.ORIGIN);
+        }
+
         Vec3d eyesPos = entity.getCameraPosVec(1f);
         Vec3d rangedLookRot = entity.getRotationVec(1f).multiply(range);
         Vec3d lookEndPos = eyesPos.add(rangedLookRot);
@@ -586,34 +656,37 @@ public class RayTraceUtils
 
         HitResult result = rayTraceBlocks(world, eyesPos, lookEndPos, fluidMode, false, false, false, 1000);
 
-        net.minecraft.util.math.Box bb = entity.getBoundingBox().expand(rangedLookRot.x, rangedLookRot.y, rangedLookRot.z).expand(1d, 1d, 1d);
-        List<Entity> list = world.getOtherEntities(entity, bb);
-
-        double closest = result != null && result.getType() == HitResult.Type.BLOCK ? eyesPos.distanceTo(result.getPos()) : Double.MAX_VALUE;
-        Entity targetEntity = null;
-        Optional<Vec3d> optional = Optional.empty();
-
-        for (int i = 0; i < list.size(); i++)
+        if (includeEntities)
         {
-            Entity entityTmp = list.get(i);
-            Optional<Vec3d> optionalTmp = entityTmp.getBoundingBox().raycast(eyesPos, lookEndPos);
+            net.minecraft.util.math.Box bb = entity.getBoundingBox().expand(rangedLookRot.x, rangedLookRot.y, rangedLookRot.z).expand(1d, 1d, 1d);
+            List<Entity> list = world.getOtherEntities(entity, bb);
 
-            if (optionalTmp.isPresent())
+            double closest = result != null && result.getType() == HitResult.Type.BLOCK ? eyesPos.distanceTo(result.getPos()) : Double.MAX_VALUE;
+            Entity targetEntity = null;
+            Optional<Vec3d> optional = Optional.empty();
+
+            for (int i = 0; i < list.size(); i++)
             {
-                double distance = eyesPos.distanceTo(optionalTmp.get());
+                Entity entityTmp = list.get(i);
+                Optional<Vec3d> optionalTmp = entityTmp.getBoundingBox().raycast(eyesPos, lookEndPos);
 
-                if (distance <= closest)
+                if (optionalTmp.isPresent())
                 {
-                    targetEntity = entityTmp;
-                    optional = optionalTmp;
-                    closest = distance;
+                    double distance = eyesPos.distanceTo(optionalTmp.get());
+
+                    if (distance <= closest)
+                    {
+                        targetEntity = entityTmp;
+                        optional = optionalTmp;
+                        closest = distance;
+                    }
                 }
             }
-        }
 
-        if (targetEntity != null)
-        {
-            result = new EntityHitResult(targetEntity, optional.get());
+            if (targetEntity != null)
+            {
+                result = new EntityHitResult(targetEntity, optional.get());
+            }
         }
 
         if (result == null || eyesPos.distanceTo(result.getPos()) > range)

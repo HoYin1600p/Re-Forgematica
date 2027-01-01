@@ -15,11 +15,11 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
-      - name: Set up JDK 20
+      - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
-          distribution: 'adopt'
-          java-version: 20
+          distribution: 'temurin'
+          java-version: '17'
       - name: Cache
         uses: actions/cache@v4
         with:
@@ -29,9 +29,13 @@ jobs:
             .gradle
           key: ${{ runner.os }}-gradle-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties', 'build.gradle') }}
       - uses: gradle/actions/wrapper-validation@v3
-      - run: |
+      - name: Build and test with Gradle
+        run: |
           chmod +x gradlew
-          ./gradlew build publishMod --stacktrace -Porg.gradle.parallel.threads=4
+          ./gradlew build --stacktrace --no-daemon --parallel --max-workers=4
+      - name: Publish mod
+        if: vars.ENABLE_MOD_PUBLISH == 'true'
+        run: ./gradlew publishMod -PenableModPublish=true --stacktrace --no-daemon --parallel --max-workers=4
         env:
           CURSEFORGE_TOKEN: ${{ secrets.CURSEFORGE_TOKEN }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

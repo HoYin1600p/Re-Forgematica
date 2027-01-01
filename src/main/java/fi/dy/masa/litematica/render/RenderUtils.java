@@ -618,7 +618,6 @@ public class RenderUtils
         double maxY = pos.getY() + offset.getY() + (axis == Direction.Axis.Y ? 1 : 0);
         double maxZ = pos.getZ() + offset.getZ() + (axis == Direction.Axis.Z ? 1 : 0);
 
-        //System.out.printf("pos: %s, axis: %s, ind: %d\n", pos, axis, cornerIndex);
         buffer.vertex(minX, minY, minZ).color(color.r, color.g, color.b, color.a).next();
         buffer.vertex(maxX, maxY, maxZ).color(color.r, color.g, color.b, color.a).next();
     }

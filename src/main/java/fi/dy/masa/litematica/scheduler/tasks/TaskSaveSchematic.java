@@ -1,6 +1,8 @@
 package fi.dy.masa.litematica.scheduler.tasks;
 
 import com.google.common.collect.ImmutableMap;
+import fi.dy.masa.litematica.Litematica;
+import fi.dy.masa.litematica.data.DataManager;
 import fi.dy.masa.litematica.data.SchematicHolder;
 import fi.dy.masa.litematica.render.infohud.InfoHud;
 import fi.dy.masa.litematica.schematic.LitematicaSchematic;
@@ -41,16 +43,20 @@ public class TaskSaveSchematic extends TaskProcessChunkBase
     {
         super("litematica.gui.label.task_name.save_schematic");
 
+        AreaSelection areaCopy = area != null ? area.copy() : null;
         this.dir = dir;
         this.fileName = fileName;
         this.schematic = schematic;
-        this.origin = area.getEffectiveOrigin();
-        this.subRegions = area.getAllSubRegions();
+        this.origin = areaCopy != null ? areaCopy.getEffectiveOrigin() : BlockPos.ORIGIN;
+        this.subRegions = areaCopy != null ? areaCopy.getAllSubRegions() : ImmutableMap.of();
         this.info = info;
         this.overrideFile = overrideFile;
-        this.fromSchematicWorld = info.fromSchematicWorld;
+        this.fromSchematicWorld = info != null && info.fromSchematicWorld;
 
-        this.addPerChunkBoxes(area.getAllSubRegionBoxes());
+        if (areaCopy != null)
+        {
+            this.addPerChunkBoxes(areaCopy.getAllSubRegionBoxes());
+        }
     }
 
     @Override
@@ -58,7 +64,18 @@ public class TaskSaveSchematic extends TaskProcessChunkBase
     {
         if (this.fromSchematicWorld)
         {
-            return this.schematicWorld != null && this.schematicWorld.getChunkManager().isChunkLoaded(pos.x, pos.z);
+            if (this.schematicWorld == null)
+            {
+                return false;
+            }
+
+            if (DataManager.getSchematicPlacementManager().hasEnabledPlacementTouchingChunk(pos) == false)
+            {
+                return true;
+            }
+
+            return this.schematicWorld.getChunkManager().isChunkLoaded(pos.x, pos.z) &&
+                   DataManager.getSchematicPlacementManager().hasPendingRebuildFor(pos) == false;
         }
         
         return this.areSurroundingChunksLoaded(pos, this.clientWorld, 0);
@@ -67,6 +84,12 @@ public class TaskSaveSchematic extends TaskProcessChunkBase
     @Override
     protected boolean processChunk(ChunkPos pos)
     {
+        if (this.fromSchematicWorld &&
+            DataManager.getSchematicPlacementManager().hasEnabledPlacementTouchingChunk(pos) == false)
+        {
+            return true;
+        }
+
         World world = this.fromSchematicWorld ? this.schematicWorld : this.world;
         ImmutableMap<String, IntBoundingBox> volumes = PositionUtils.getBoxesWithinChunk(pos.x, pos.z, this.subRegions);
         this.schematic.takeBlocksFromWorldWithinChunk(world, volumes, this.subRegions, this.info);
@@ -82,6 +105,13 @@ public class TaskSaveSchematic extends TaskProcessChunkBase
     @Override
     protected void onStop()
     {
+        if (this.finished && (this.isTaskWorldValid() == false || this.isCancelled()))
+        {
+            this.finished = false;
+            Litematica.logger.warn("Aborting schematic save '{}' because the task was cancelled or the world changed before saving completed",
+                                   this.fileName != null ? this.fileName : this.schematic.getMetadata().getName());
+        }
+
         if (this.finished)
         {
             long time = System.currentTimeMillis();
@@ -100,6 +130,7 @@ public class TaskSaveSchematic extends TaskProcessChunkBase
                 }
                 else
                 {
+                    this.finished = false;
                     InfoUtils.showGuiOrInGameMessage(MessageType.ERROR, "litematica.message.error.schematic_save_failed", this.fileName);
                 }
             }

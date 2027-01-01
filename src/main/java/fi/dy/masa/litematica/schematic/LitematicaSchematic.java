@@ -45,8 +45,12 @@ import net.minecraft.world.tick.OrderedTick;
 
 import javax.annotation.Nullable;
 import java.io.File;
-import java.io.FileOutputStream;
+import java.nio.file.FileAlreadyExistsException;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
 import java.util.*;
+import java.util.function.Consumer;
 
 public class LitematicaSchematic
 {
@@ -70,6 +74,7 @@ public class LitematicaSchematic
     private final SchematicMetadata metadata = new SchematicMetadata();
     private final SchematicConverter converter;
     private int totalBlocksReadFromWorld;
+    private boolean hasIncompleteRegions;
     @Nullable private final File schematicFile;
     private final FileType schematicType;
 
@@ -248,8 +253,17 @@ public class LitematicaSchematic
 
     public void takeEntityDataFromSchematicaSchematic(SchematicaSchematic schematic, String subRegionName)
     {
+        this.takeEntityDataFromSchematicaSchematic(schematic, subRegionName, false);
+    }
+
+    public void takeEntityDataFromSchematicaSchematic(SchematicaSchematic schematic, String subRegionName, boolean ignoreEntities)
+    {
         this.tileEntities.put(subRegionName, schematic.getTiles());
-        this.entities.put(subRegionName, schematic.getEntities());
+
+        if (ignoreEntities == false)
+        {
+            this.entities.put(subRegionName, schematic.getEntities());
+        }
     }
 
     public boolean placeToWorld(World world, SchematicPlacement schematicPlacement, boolean notifyNeighbors)
@@ -259,45 +273,62 @@ public class LitematicaSchematic
 
     public boolean placeToWorld(World world, SchematicPlacement schematicPlacement, boolean notifyNeighbors, boolean ignoreEntities)
     {
-        WorldUtils.setShouldPreventBlockUpdates(world, true);
-
-        ImmutableMap<String, SubRegionPlacement> relativePlacements = schematicPlacement.getEnabledRelativeSubRegionPlacements();
-        BlockPos origin = schematicPlacement.getOrigin();
-
-        for (String regionName : relativePlacements.keySet())
+        if (this.hasIncompleteRegions)
         {
-            SubRegionPlacement placement = relativePlacements.get(regionName);
+            Litematica.logger.warn("Refusing to place schematic '{}' because one or more regions failed to load completely", this.metadata.getName());
+            return false;
+        }
 
-            if (placement.isEnabled())
+        boolean prevPrevent = WorldUtils.shouldPreventBlockUpdates(world);
+        WorldUtils.setShouldPreventBlockUpdates(world, true);
+        boolean allSuccess = true;
+
+        try
+        {
+            ImmutableMap<String, SubRegionPlacement> relativePlacements = schematicPlacement.getEnabledRelativeSubRegionPlacements();
+            BlockPos origin = schematicPlacement.getOrigin();
+
+            for (String regionName : relativePlacements.keySet())
             {
-                BlockPos regionPos = placement.getPos();
-                BlockPos regionSize = this.subRegionSizes.get(regionName);
-                LitematicaBlockStateContainer container = this.blockContainers.get(regionName);
-                Map<BlockPos, NbtCompound> tileMap = this.tileEntities.get(regionName);
-                List<EntityInfo> entityList = this.entities.get(regionName);
-                Map<BlockPos, OrderedTick<Block>> scheduledBlockTicks = this.pendingBlockTicks.get(regionName);
-                Map<BlockPos, OrderedTick<Fluid>> scheduledFluidTicks = this.pendingFluidTicks.get(regionName);
+                SubRegionPlacement placement = relativePlacements.get(regionName);
 
-                if (regionPos != null && regionSize != null && container != null && tileMap != null)
+                if (placement.isEnabled())
                 {
-                    this.placeBlocksToWorld(world, origin, regionPos, regionSize, schematicPlacement, placement, container, tileMap, scheduledBlockTicks, scheduledFluidTicks, notifyNeighbors);
-                }
-                else
-                {
-                    Litematica.logger.warn("Invalid/missing schematic data in schematic '{}' for sub-region '{}'", this.metadata.getName(), regionName);
-                }
+                    BlockPos regionPos = placement.getPos();
+                    BlockPos regionSize = this.subRegionSizes.get(regionName);
+                    LitematicaBlockStateContainer container = this.blockContainers.get(regionName);
+                    Map<BlockPos, NbtCompound> tileMap = this.tileEntities.get(regionName);
+                    List<EntityInfo> entityList = this.entities.get(regionName);
+                    Map<BlockPos, OrderedTick<Block>> scheduledBlockTicks = this.pendingBlockTicks.get(regionName);
+                    Map<BlockPos, OrderedTick<Fluid>> scheduledFluidTicks = this.pendingFluidTicks.get(regionName);
 
-                if (ignoreEntities == false && schematicPlacement.ignoreEntities() == false &&
-                    placement.ignoreEntities() == false && entityList != null)
-                {
-                    this.placeEntitiesToWorld(world, origin, regionPos, regionSize, schematicPlacement, placement, entityList);
+                    if (regionPos != null && regionSize != null && container != null && tileMap != null)
+                    {
+                        if (this.placeBlocksToWorld(world, origin, regionPos, regionSize, schematicPlacement, placement, container, tileMap, scheduledBlockTicks, scheduledFluidTicks, notifyNeighbors) == false)
+                        {
+                            allSuccess = false;
+                        }
+                    }
+                    else
+                    {
+                        Litematica.logger.warn("Invalid/missing schematic data in schematic '{}' for sub-region '{}'", this.metadata.getName(), regionName);
+                        allSuccess = false;
+                    }
+
+                    if (ignoreEntities == false && schematicPlacement.ignoreEntities() == false &&
+                        placement.ignoreEntities() == false && entityList != null)
+                    {
+                        this.placeEntitiesToWorld(world, origin, regionPos, regionSize, schematicPlacement, placement, entityList);
+                    }
                 }
             }
         }
+        finally
+        {
+            WorldUtils.setShouldPreventBlockUpdates(world, prevPrevent);
+        }
 
-        WorldUtils.setShouldPreventBlockUpdates(world, false);
-
-        return true;
+        return allSuccess;
     }
 
     private boolean placeBlocksToWorld(World world, BlockPos origin, BlockPos regionPos, BlockPos regionSize,
@@ -329,6 +360,7 @@ public class LitematicaSchematic
         final boolean ignoreInventories = Configs.Generic.PASTE_IGNORE_INVENTORY.getBooleanValue();
         BlockPos.Mutable posMutable = new BlockPos.Mutable();
         ReplaceBehavior replace = (ReplaceBehavior) Configs.Generic.PASTE_REPLACE_BEHAVIOR.getOptionListValue();
+        boolean allSuccess = true;
 
         final BlockRotation rotationCombined = schematicPlacement.getRotation().rotate(placement.getRotation());
         final BlockMirror mirrorMain = schematicPlacement.getMirror();
@@ -411,7 +443,18 @@ public class LitematicaSchematic
                         world.setBlockState(pos, barrier, 0x14);
                     }
 
-                    if (world.setBlockState(pos, state, 0x12) && teNBT != null)
+                    boolean setOk = world.setBlockState(pos, state, 0x12);
+                    BlockState resulting = world.getBlockState(pos);
+                    boolean inWorldHeight = pos.getY() >= world.getBottomY() && pos.getY() < world.getTopY();
+
+                    if (SchematicPlacementBounds.isBlockWriteFailure(setOk, state.isAir(), resulting.isAir(), inWorldHeight, resulting == state))
+                    {
+                        Litematica.logger.warn("Failed to place block {} @ {}", state, pos);
+                        allSuccess = false;
+                        continue;
+                    }
+
+                    if (teNBT != null && state.hasBlockEntity() && state.getBlock() != Blocks.MOVING_PISTON)
                     {
                         BlockEntity te = world.getBlockEntity(pos);
 
@@ -439,7 +482,13 @@ public class LitematicaSchematic
                             catch (Exception e)
                             {
                                 Litematica.logger.warn("Failed to load TileEntity data for {} @ {}", state, pos);
+                                allSuccess = false;
                             }
+                        }
+                        else
+                        {
+                            Litematica.logger.warn("Missing expected BlockEntity for {} @ {}", state, pos);
+                            allSuccess = false;
                         }
                     }
                 }
@@ -494,7 +543,7 @@ public class LitematicaSchematic
         }
         */
 
-        return true;
+        return allSuccess;
     }
 
     private void placeEntitiesToWorld(World world, BlockPos origin, BlockPos regionPos, BlockPos regionSize, SchematicPlacement schematicPlacement, SubRegionPlacement placement, List<EntityInfo> entityList)
@@ -1018,8 +1067,10 @@ public class LitematicaSchematic
         this.tileEntities.clear();
         this.entities.clear();
         this.pendingBlockTicks.clear();
+        this.pendingFluidTicks.clear();
         this.subRegionPositions.clear();
         this.subRegionSizes.clear();
+        this.hasIncompleteRegions = false;
         //this.metadata.clearModifiedSinceSaved();
 
         if (nbt.contains("Version", Constants.NBT.TAG_INT))
@@ -1030,7 +1081,34 @@ public class LitematicaSchematic
             if (version >= 1 && version <= SCHEMATIC_VERSION)
             {
                 this.metadata.readFromNBT(nbt.getCompound("Metadata"));
-                this.readSubRegionsFromNBT(nbt.getCompound("Regions"), version, minecraftDataVersion);
+
+                boolean hasRegionsTag = nbt.contains("Regions", Constants.NBT.TAG_COMPOUND);
+
+                if (hasRegionsTag)
+                {
+                    this.readSubRegionsFromNBT(nbt.getCompound("Regions"), version, minecraftDataVersion);
+                }
+
+                if (version >= 4 && hasRegionsTag == false)
+                {
+                    Litematica.logger.warn("Schematic '{}' (version {}) is missing the 'Regions' compound tag", this.metadata.getName(), version);
+                    this.hasIncompleteRegions = true;
+                }
+
+                int expectedRegions = this.metadata.getRegionCount();
+                int decodedRegions = this.subRegionPositions.size();
+
+                if (expectedRegions > 0 && decodedRegions < expectedRegions)
+                {
+                    Litematica.logger.warn("Schematic '{}' region count mismatch: metadata expects {}, decoded {}",
+                            this.metadata.getName(), expectedRegions, decodedRegions);
+                    this.hasIncompleteRegions = true;
+                }
+                else if (expectedRegions > 0 && decodedRegions > expectedRegions)
+                {
+                    Litematica.logger.warn("Schematic '{}' has more decoded regions ({}) than metadata expects ({}); keeping schematic usable",
+                            this.metadata.getName(), decodedRegions, expectedRegions);
+                }
 
                 return true;
             }
@@ -1060,6 +1138,13 @@ public class LitematicaSchematic
 
                 if (regionPos != null && regionSize != null)
                 {
+                    if (regionSize.getX() == 0 || regionSize.getY() == 0 || regionSize.getZ() == 0)
+                    {
+                        Litematica.logger.warn("Rejecting schematic region '{}' with zero raw dimension: {}", regionName, regionSize);
+                        this.hasIncompleteRegions = true;
+                        continue;
+                    }
+
                     this.subRegionPositions.put(regionName, regionPos);
                     this.subRegionSizes.put(regionName, regionSize);
 
@@ -1105,14 +1190,33 @@ public class LitematicaSchematic
 
                         LitematicaBlockStateContainer container = LitematicaBlockStateContainer.createFrom(palette, blockStateArr, size);
 
-                        if (minecraftDataVersion < MINECRAFT_DATA_VERSION)
+                        if (container != null)
                         {
-                            this.postProcessContainerIfNeeded(palette, container, tiles);
-                        }
+                            if (minecraftDataVersion < MINECRAFT_DATA_VERSION)
+                            {
+                                this.postProcessContainerIfNeeded(palette, container, tiles);
+                            }
 
-                        this.blockContainers.put(regionName, container);
+                            this.blockContainers.put(regionName, container);
+                        }
+                        else
+                        {
+                            this.hasIncompleteRegions = true;
+                        }
+                    }
+                    else
+                    {
+                        this.hasIncompleteRegions = true;
                     }
                 }
+                else
+                {
+                    this.hasIncompleteRegions = true;
+                }
+            }
+            else
+            {
+                this.hasIncompleteRegions = true;
             }
         }
     }
@@ -1706,7 +1810,30 @@ public class LitematicaSchematic
         return tileMap;
     }
 
-    public boolean writeToFile(File dir, String fileNameIn, boolean override)
+    public boolean hasIncompleteRegions()
+    {
+        return this.hasIncompleteRegions;
+    }
+
+    public static boolean updatePreviewImageInFile(File dir, String fileNameIn, int[] pixels)
+    {
+        return patchMetadataInFile(dir, fileNameIn, metadata ->
+        {
+            metadata.putIntArray("PreviewImageData", pixels);
+            metadata.putLong("TimeModified", System.currentTimeMillis());
+        });
+    }
+
+    public static boolean updateNameInFile(File dir, String fileNameIn, String newName)
+    {
+        return patchMetadataInFile(dir, fileNameIn, metadata ->
+        {
+            metadata.putString("Name", newName);
+            metadata.putLong("TimeModified", System.currentTimeMillis());
+        });
+    }
+
+    private static boolean patchMetadataInFile(File dir, String fileNameIn, Consumer<NbtCompound> metadataUpdater)
     {
         String fileName = fileNameIn;
 
@@ -1719,23 +1846,83 @@ public class LitematicaSchematic
 
         try
         {
+            Path targetPath = fileSchematic.toPath();
+            NbtCompound nbt = readNbtFromFile(fileSchematic);
+
+            if (nbt == null || nbt.contains("Version", Constants.NBT.TAG_INT) == false)
+            {
+                InfoUtils.showGuiOrInGameMessage(MessageType.ERROR, "litematica.error.schematic_rename.read_failed");
+                return false;
+            }
+
+            NbtCompound metadata = nbt.getCompound("Metadata");
+            metadataUpdater.accept(metadata);
+            nbt.put("Metadata", metadata);
+
+            AtomicFileWriter.writeReplacing(targetPath, out -> NbtIo.writeCompressed(nbt, out));
+            return true;
+        }
+        catch (Exception e)
+        {
+            InfoUtils.showGuiOrInGameMessage(MessageType.ERROR, "litematica.error.schematic_write_to_file_failed.exception", fileSchematic.getAbsolutePath());
+            Litematica.logger.error(StringUtils.translate("litematica.error.schematic_write_to_file_failed.exception", fileSchematic.getAbsolutePath()), e);
+            Litematica.logger.error(e.getMessage());
+        }
+
+        return false;
+    }
+
+    public boolean writeToFile(File dir, String fileNameIn, boolean override)
+    {
+        String fileName = fileNameIn;
+
+        if (fileName.endsWith(FILE_EXTENSION) == false)
+        {
+            fileName = fileName + FILE_EXTENSION;
+        }
+
+        File fileSchematic = new File(dir, fileName);
+
+        if (this.hasIncompleteRegions)
+        {
+            String msg = String.format("Refusing to write schematic '%s' because one or more regions failed to load completely", fileSchematic.getName());
+            InfoUtils.showGuiOrInGameMessage(MessageType.ERROR, "%s", msg);
+            Litematica.logger.error(msg);
+            return false;
+        }
+
+        try
+        {
+            Path targetPath = fileSchematic.toPath();
+
             if (dir.exists() == false && dir.mkdirs() == false)
             {
                 InfoUtils.showGuiOrInGameMessage(MessageType.ERROR, "litematica.error.schematic_write_to_file_failed.directory_creation_failed", dir.getAbsolutePath());
                 return false;
             }
 
-            if (override == false && fileSchematic.exists())
+            if (override == false && Files.exists(targetPath, LinkOption.NOFOLLOW_LINKS))
             {
                 InfoUtils.showGuiOrInGameMessage(MessageType.ERROR, "litematica.error.schematic_write_to_file_failed.exists", fileSchematic.getAbsolutePath());
                 return false;
             }
 
-            FileOutputStream os = new FileOutputStream(fileSchematic);
-            NbtIo.writeCompressed(this.writeToNBT(), os);
-            os.close();
+            NbtCompound nbt = this.writeToNBT();
+
+            if (override)
+            {
+                AtomicFileWriter.writeReplacing(targetPath, out -> NbtIo.writeCompressed(nbt, out));
+            }
+            else
+            {
+                AtomicFileWriter.writeNewOnly(targetPath, out -> NbtIo.writeCompressed(nbt, out));
+            }
 
             return true;
+        }
+        catch (FileAlreadyExistsException e)
+        {
+            InfoUtils.showGuiOrInGameMessage(MessageType.ERROR, "litematica.error.schematic_write_to_file_failed.exists", fileSchematic.getAbsolutePath());
         }
         catch (Exception e)
         {

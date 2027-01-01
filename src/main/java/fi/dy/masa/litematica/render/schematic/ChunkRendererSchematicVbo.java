@@ -44,6 +44,8 @@ public class ChunkRendererSchematicVbo
     protected final Set<BlockEntity> setBlockEntities = new HashSet<>();
     protected final BlockPos.Mutable position;
     protected final BlockPos.Mutable chunkRelativePos;
+    private final BlockPos.Mutable scratchPos = new BlockPos.Mutable();
+    private OverlayType[] scratchAdjTypes;
 
     protected final Map<RenderLayer, VertexBuffer> vertexBufferBlocks;
     protected final Map<OverlayRenderType, VertexBuffer> vertexBufferOverlay;
@@ -55,8 +57,8 @@ public class ChunkRendererSchematicVbo
     protected boolean hasOverlay = false;
     private boolean ignoreClientWorldFluids;
 
-    protected ChunkCacheSchematic schematicWorldView;
-    protected ChunkCacheSchematic clientWorldView;
+    protected volatile ChunkCacheSchematic schematicWorldView;
+    protected volatile ChunkCacheSchematic clientWorldView;
 
     protected ChunkRenderTaskSchematic compileTask;
     protected ChunkRenderDataSchematic chunkRenderData;
@@ -149,6 +151,11 @@ public class ChunkRendererSchematicVbo
     {
         Entity entity = EntityUtils.getCameraEntity();
 
+        if (entity == null)
+        {
+            return 0.0D;
+        }
+
         double x = this.position.getX() + 8.0D - entity.getX();
         double y = this.position.getY() + 8.0D - entity.getY();
         double z = this.position.getZ() + 8.0D - entity.getZ();
@@ -160,6 +167,8 @@ public class ChunkRendererSchematicVbo
     {
         this.clear();
         this.world = null;
+        this.schematicWorldView = null;
+        this.clientWorldView = null;
 
         this.vertexBufferBlocks.values().forEach(VertexBuffer::close);
         this.vertexBufferOverlay.values().forEach(VertexBuffer::close);
@@ -167,11 +176,17 @@ public class ChunkRendererSchematicVbo
 
     public void resortTransparency(ChunkRenderTaskSchematic task)
     {
+        Vec3d cameraPos = task.getCameraPosSupplier().get();
+
+        if (cameraPos == null)
+        {
+            return;
+        }
+
         RenderLayer layerTranslucent = RenderLayer.getTranslucent();
         ChunkRenderDataSchematic data = task.getChunkRenderData();
         BufferBuilderCache buffers = task.getBufferCache();
         BufferBuilder.State bufferState = data.getBlockBufferState(layerTranslucent);
-        Vec3d cameraPos = task.getCameraPosSupplier().get();
         float x = (float) cameraPos.x - this.position.getX();
         float y = (float) cameraPos.y - this.position.getY();
         float z = (float) cameraPos.z - this.position.getZ();
@@ -225,107 +240,138 @@ public class ChunkRendererSchematicVbo
             task.getLock().unlock();
         }
 
-        Set<BlockEntity> tileEntities = new HashSet<>();
-        BlockPos posChunk = this.position;
-        LayerRange range = DataManager.getRenderLayerRange();
+        WorldSchematic world = this.world;
+        ChunkCacheSchematic schematicView = this.schematicWorldView;
+        ChunkCacheSchematic clientView = this.clientWorldView;
 
-        this.existingOverlays.clear();
-        this.hasOverlay = false;
-
-        synchronized (this.boxes)
+        try
         {
-            if (this.boxes.isEmpty() == false &&
-                (this.schematicWorldView.isEmpty() == false || this.clientWorldView.isEmpty() == false) &&
-                 range.intersects(new SubChunkPos(posChunk.getX() >> 4, posChunk.getY() >> 4, posChunk.getZ() >> 4)))
+            if (world == null)
             {
-                ++schematicRenderChunksUpdated;
+                return;
+            }
 
-                Vec3d cameraPos = task.getCameraPosSupplier().get();
-                float x = (float) cameraPos.x - this.position.getX();
-                float y = (float) cameraPos.y - this.position.getY();
-                float z = (float) cameraPos.z - this.position.getZ();
-                Set<RenderLayer> usedLayers = new HashSet<>();
-                BufferBuilderCache buffers = task.getBufferCache();
-                MatrixStack matrices = new MatrixStack();
+            Vec3d cameraPos = task.getCameraPosSupplier().get();
 
-                for (IntBoundingBox box : this.boxes)
+            if (cameraPos == null)
+            {
+                return;
+            }
+
+            Set<BlockEntity> tileEntities = new HashSet<>();
+            BlockPos posChunk = this.position;
+            LayerRange range = DataManager.getRenderLayerRange();
+
+            this.existingOverlays.clear();
+            this.hasOverlay = false;
+
+            synchronized (this.boxes)
+            {
+                if (this.boxes.isEmpty() == false &&
+                    schematicView != null && clientView != null &&
+                    (schematicView.isEmpty() == false || clientView.isEmpty() == false) &&
+                     range.intersects(new SubChunkPos(posChunk.getX() >> 4, posChunk.getY() >> 4, posChunk.getZ() >> 4)))
                 {
-                    box = range.getClampedRenderBoundingBox(box);
+                    ++schematicRenderChunksUpdated;
 
-                    // The rendered layer(s) don't intersect this sub-volume
-                    if (box == null)
+                    float x = (float) cameraPos.x - this.position.getX();
+                    float y = (float) cameraPos.y - this.position.getY();
+                    float z = (float) cameraPos.z - this.position.getZ();
+                    Set<RenderLayer> usedLayers = new HashSet<>();
+                    BufferBuilderCache buffers = task.getBufferCache();
+                    MatrixStack matrices = new MatrixStack();
+
+                    for (IntBoundingBox box : this.boxes)
                     {
-                        continue;
-                    }
+                        box = range.getClampedRenderBoundingBox(box);
 
-                    BlockPos posFrom = new BlockPos(box.minX, box.minY, box.minZ);
-                    BlockPos posTo   = new BlockPos(box.maxX, box.maxY, box.maxZ);
-
-                    for (BlockPos posMutable : BlockPos.Mutable.iterate(posFrom, posTo))
-                    {
-                        matrices.push();
-                        matrices.translate(posMutable.getX() & 0xF, posMutable.getY() & 0xF, posMutable.getZ() & 0xF);
-
-                        this.renderBlocksAndOverlay(posMutable, data, tileEntities, usedLayers, matrices, buffers);
-
-                        matrices.pop();
-                    }
-                }
-
-                for (RenderLayer layerTmp : RenderLayer.getBlockLayers())
-                {
-                    if (usedLayers.contains(layerTmp))
-                    {
-                        data.setBlockLayerUsed(layerTmp);
-                    }
-
-                    if (data.isBlockLayerStarted(layerTmp))
-                    {
-                        this.postRenderBlocks(layerTmp, x, y, z, buffers.getBlockBufferByLayer(layerTmp), data);
-                    }
-                }
-
-                if (this.hasOverlay)
-                {
-                    //if (GuiBase.isCtrlDown()) System.out.printf("postRenderOverlays\n");
-                    for (OverlayRenderType type : this.existingOverlays)
-                    {
-                        if (data.isOverlayTypeStarted(type))
+                        // The rendered layer(s) don't intersect this sub-volume
+                        if (box == null)
                         {
-                            data.setOverlayTypeUsed(type);
-                            this.postRenderOverlay(type, x, y, z, buffers.getOverlayBuffer(type), data);
+                            continue;
+                        }
+
+                        BlockPos posFrom = new BlockPos(box.minX, box.minY, box.minZ);
+                        BlockPos posTo   = new BlockPos(box.maxX, box.maxY, box.maxZ);
+
+                        for (BlockPos posMutable : BlockPos.Mutable.iterate(posFrom, posTo))
+                        {
+                            matrices.push();
+                            matrices.translate(posMutable.getX() & 0xF, posMutable.getY() & 0xF, posMutable.getZ() & 0xF);
+
+                            this.renderBlocksAndOverlay(posMutable, schematicView, clientView, data, tileEntities, usedLayers, matrices, buffers);
+
+                            matrices.pop();
+                        }
+                    }
+
+                    for (RenderLayer layerTmp : RenderLayer.getBlockLayers())
+                    {
+                        if (usedLayers.contains(layerTmp))
+                        {
+                            data.setBlockLayerUsed(layerTmp);
+                        }
+
+                        if (data.isBlockLayerStarted(layerTmp))
+                        {
+                            this.postRenderBlocks(layerTmp, x, y, z, buffers.getBlockBufferByLayer(layerTmp), data);
+                        }
+                    }
+
+                    if (this.hasOverlay)
+                    {
+                        //if (GuiBase.isCtrlDown()) System.out.printf("postRenderOverlays\n");
+                        for (OverlayRenderType type : this.existingOverlays)
+                        {
+                            if (data.isOverlayTypeStarted(type))
+                            {
+                                data.setOverlayTypeUsed(type);
+                                this.postRenderOverlay(type, x, y, z, buffers.getOverlayBuffer(type), data);
+                            }
                         }
                     }
                 }
             }
-        }
 
-        this.chunkRenderLock.lock();
+            this.chunkRenderLock.lock();
 
-        try
-        {
-            Set<BlockEntity> set = Sets.newHashSet(tileEntities);
-            Set<BlockEntity> set1 = Sets.newHashSet(this.setBlockEntities);
-            set.removeAll(this.setBlockEntities);
-            set1.removeAll(tileEntities);
-            this.setBlockEntities.clear();
-            this.setBlockEntities.addAll(tileEntities);
-            this.worldRenderer.updateBlockEntities(set1, set);
+            try
+            {
+                Set<BlockEntity> set = Sets.newHashSet(tileEntities);
+                Set<BlockEntity> set1 = Sets.newHashSet(this.setBlockEntities);
+                set.removeAll(this.setBlockEntities);
+                set1.removeAll(tileEntities);
+                this.setBlockEntities.clear();
+                this.setBlockEntities.addAll(tileEntities);
+                this.worldRenderer.updateBlockEntities(set1, set);
+            }
+            finally
+            {
+                this.chunkRenderLock.unlock();
+            }
+
+            data.setTimeBuilt(world.getTime());
         }
         finally
         {
-            this.chunkRenderLock.unlock();
+            if (this.schematicWorldView == schematicView)
+            {
+                this.schematicWorldView = null;
+            }
+
+            if (this.clientWorldView == clientView)
+            {
+                this.clientWorldView = null;
+            }
         }
-
-
-        data.setTimeBuilt(this.world.getTime());
     }
 
-    protected void renderBlocksAndOverlay(BlockPos pos, ChunkRenderDataSchematic data, Set<BlockEntity> tileEntities,
+    protected void renderBlocksAndOverlay(BlockPos pos, ChunkCacheSchematic schematicView, ChunkCacheSchematic clientView,
+            ChunkRenderDataSchematic data, Set<BlockEntity> tileEntities,
             Set<RenderLayer> usedLayers, MatrixStack matrices, BufferBuilderCache buffers)
     {
-        BlockState stateSchematic = this.schematicWorldView.getBlockState(pos);
-        BlockState stateClient    = this.clientWorldView.getBlockState(pos);
+        BlockState stateSchematic = schematicView.getBlockState(pos);
+        BlockState stateClient    = clientView.getBlockState(pos);
         boolean clientHasAir = stateClient.isAir();
         boolean schematicHasAir = stateSchematic.isAir();
         boolean missing = false;
@@ -342,7 +388,7 @@ public class ChunkRendererSchematicVbo
         {
             if (stateSchematic.hasBlockEntity())
             {
-                this.addBlockEntity(pos, data, tileEntities);
+                this.addBlockEntity(pos, schematicView, data, tileEntities);
             }
 
             boolean translucent = Configs.Visuals.RENDER_BLOCKS_AS_TRANSLUCENT.getBooleanValue();
@@ -360,7 +406,7 @@ public class ChunkRendererSchematicVbo
                     this.preRenderBlocks(bufferSchematic, layer);
                 }
 
-                if (this.worldRenderer.renderFluid(this.schematicWorldView, fluidState, pos, bufferSchematic))
+                if (this.worldRenderer.renderFluid(schematicView, fluidState, pos, bufferSchematic))
                 {
                     usedLayers.add(layer);
                 }
@@ -377,7 +423,7 @@ public class ChunkRendererSchematicVbo
                     this.preRenderBlocks(bufferSchematic, layer);
                 }
 
-                if (this.worldRenderer.renderBlock(this.schematicWorldView, stateSchematic, pos, matrices, bufferSchematic))
+                if (this.worldRenderer.renderBlock(schematicView, stateSchematic, pos, matrices, bufferSchematic))
                 {
                     usedLayers.add(layer);
                 }
@@ -397,14 +443,14 @@ public class ChunkRendererSchematicVbo
 
             if (this.overlayColor != null)
             {
-                this.renderOverlay(type, pos, stateSchematic, missing, data, buffers);
+                this.renderOverlay(type, pos, schematicView, clientView, stateSchematic, missing, data, buffers);
             }
         }
     }
 
-    protected void renderOverlay(OverlayType type, BlockPos pos, BlockState stateSchematic, boolean missing, ChunkRenderDataSchematic data, BufferBuilderCache buffers)
+    protected void renderOverlay(OverlayType type, BlockPos pos, ChunkCacheSchematic schematicView, ChunkCacheSchematic clientView,
+            BlockState stateSchematic, boolean missing, ChunkRenderDataSchematic data, BufferBuilderCache buffers)
     {
-        RenderSystem.setShader(GameRenderer::getPositionColorShader);
         BlockPos.Mutable relPos = this.getChunkRelativePosition(pos);
 
         if (Configs.Visuals.SCHEMATIC_OVERLAY_ENABLE_SIDES.getBooleanValue())
@@ -419,14 +465,14 @@ public class ChunkRendererSchematicVbo
 
             if (Configs.Visuals.OVERLAY_REDUCED_INNER_SIDES.getBooleanValue())
             {
-                BlockPos.Mutable posMutable = new BlockPos.Mutable();
+                BlockPos.Mutable posMutable = this.scratchPos;
 
                 for (int i = 0; i < 6; ++i)
                 {
                     Direction side = fi.dy.masa.malilib.util.PositionUtils.ALL_DIRECTIONS[i];
                     posMutable.set(pos.getX() + side.getOffsetX(), pos.getY() + side.getOffsetY(), pos.getZ() + side.getOffsetZ());
-                    BlockState adjStateSchematic = this.schematicWorldView.getBlockState(posMutable);
-                    BlockState adjStateClient    = this.clientWorldView.getBlockState(posMutable);
+                    BlockState adjStateSchematic = schematicView.getBlockState(posMutable);
+                    BlockState adjStateClient    = clientView.getBlockState(posMutable);
 
                     OverlayType typeAdj = this.getOverlayType(adjStateSchematic, adjStateClient);
 
@@ -436,7 +482,7 @@ public class ChunkRendererSchematicVbo
                         BakedModel bakedModel = this.worldRenderer.getModelForState(stateSchematic);
 
                         if (type.getRenderPriority() > typeAdj.getRenderPriority() ||
-                            Block.isFaceFullSquare(stateSchematic.getCollisionShape(this.schematicWorldView, pos), side) == false)
+                            Block.isFaceFullSquare(stateSchematic.getCollisionShape(schematicView, pos), side) == false)
                         {
                             RenderUtils.drawBlockModelQuadOverlayBatched(bakedModel, stateSchematic, relPos, side, this.overlayColor, 0, bufferOverlayQuads);
                         }
@@ -479,8 +525,13 @@ public class ChunkRendererSchematicVbo
 
             if (Configs.Visuals.OVERLAY_REDUCED_INNER_SIDES.getBooleanValue())
             {
-                OverlayType[][][] adjTypes = new OverlayType[3][3][3];
-                BlockPos.Mutable posMutable = new BlockPos.Mutable();
+                if (this.scratchAdjTypes == null)
+                {
+                    this.scratchAdjTypes = new OverlayType[27];
+                }
+
+                OverlayType[] adjTypes = this.scratchAdjTypes;
+                BlockPos.Mutable posMutable = this.scratchPos;
 
                 for (int y = 0; y <= 2; ++y)
                 {
@@ -488,16 +539,18 @@ public class ChunkRendererSchematicVbo
                     {
                         for (int x = 0; x <= 2; ++x)
                         {
+                            int idx = (y * 3 + z) * 3 + x;
+
                             if (x != 1 || y != 1 || z != 1)
                             {
                                 posMutable.set(pos.getX() + x - 1, pos.getY() + y - 1, pos.getZ() + z - 1);
-                                BlockState adjStateSchematic = this.schematicWorldView.getBlockState(posMutable);
-                                BlockState adjStateClient    = this.clientWorldView.getBlockState(posMutable);
-                                adjTypes[x][y][z] = this.getOverlayType(adjStateSchematic, adjStateClient);
+                                BlockState adjStateSchematic = schematicView.getBlockState(posMutable);
+                                BlockState adjStateClient    = clientView.getBlockState(posMutable);
+                                adjTypes[idx] = this.getOverlayType(adjStateSchematic, adjStateClient);
                             }
                             else
                             {
-                                adjTypes[x][y][z] = type;
+                                adjTypes[idx] = type;
                             }
                         }
                     }
@@ -544,7 +597,7 @@ public class ChunkRendererSchematicVbo
         return this.chunkRelativePos.set(pos.getX() & 0xF, pos.getY() & 0xF, pos.getZ() & 0xF);
     }
 
-    protected void renderOverlayReducedEdges(BlockPos pos, OverlayType[][][] adjTypes, OverlayType typeSelf, BufferBuilder bufferOverlayOutlines)
+    protected void renderOverlayReducedEdges(BlockPos pos, OverlayType[] adjTypes, OverlayType typeSelf, BufferBuilder bufferOverlayOutlines)
     {
         OverlayType[] neighborTypes = new OverlayType[4];
         Vec3i[] neighborPositions = new Vec3i[4];
@@ -562,7 +615,8 @@ public class ChunkRendererSchematicVbo
                 for (int i = 0; i < 4; ++i)
                 {
                     Vec3i offset = offsets[i];
-                    OverlayType type = adjTypes[offset.getX() + 1][offset.getY() + 1][offset.getZ() + 1];
+                    int idx = ((offset.getY() + 1) * 3 + (offset.getZ() + 1)) * 3 + (offset.getX() + 1);
+                    OverlayType type = adjTypes[idx];
 
                     // type NONE
                     if (type == OverlayType.NONE)
@@ -694,9 +748,9 @@ public class ChunkRendererSchematicVbo
         return overlayColor;
     }
 
-    private void addBlockEntity(BlockPos pos, ChunkRenderDataSchematic chunkRenderData, Set<BlockEntity> blockEntities)
+    private void addBlockEntity(BlockPos pos, ChunkCacheSchematic schematicView, ChunkRenderDataSchematic chunkRenderData, Set<BlockEntity> blockEntities)
     {
-        BlockEntity te = this.schematicWorldView.getBlockEntity(pos, WorldChunk.CreationType.CHECK);
+        BlockEntity te = schematicView.getBlockEntity(pos, WorldChunk.CreationType.CHECK);
 
         if (te != null)
         {
@@ -832,7 +886,29 @@ public class ChunkRendererSchematicVbo
     public void clear()
     {
         this.finishCompileTask();
+
+        this.chunkRenderLock.lock();
+
+        try
+        {
+            if (this.setBlockEntities.isEmpty() == false)
+            {
+                if (this.worldRenderer != null)
+                {
+                    this.worldRenderer.updateBlockEntities(this.setBlockEntities, Collections.emptySet());
+                }
+
+                this.setBlockEntities.clear();
+            }
+        }
+        finally
+        {
+            this.chunkRenderLock.unlock();
+        }
+
         this.chunkRenderData = ChunkRenderDataSchematic.EMPTY;
+        this.schematicWorldView = null;
+        this.clientWorldView = null;
         //this.needsUpdate = true;
     }
 
@@ -868,8 +944,18 @@ public class ChunkRendererSchematicVbo
         synchronized (this.boxes)
         {
             this.ignoreClientWorldFluids = Configs.Visuals.IGNORE_EXISTING_FLUIDS.getBooleanValue();
+            WorldSchematic worldSchematic = this.world;
             ClientWorld worldClient = MinecraftClient.getInstance().world;
-            this.schematicWorldView = new ChunkCacheSchematic(this.world, worldClient, this.position, 2);
+
+            if (worldSchematic == null || worldClient == null)
+            {
+                this.schematicWorldView = null;
+                this.clientWorldView = null;
+                this.boxes.clear();
+                return;
+            }
+
+            this.schematicWorldView = new ChunkCacheSchematic(worldSchematic, worldClient, this.position, 2);
             this.clientWorldView    = new ChunkCacheSchematic(worldClient, worldClient, this.position, 2);
 
             BlockPos pos = this.position;

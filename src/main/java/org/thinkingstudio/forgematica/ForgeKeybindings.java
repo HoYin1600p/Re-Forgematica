@@ -5,10 +5,10 @@ import fi.dy.masa.malilib.gui.GuiBase;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.option.KeyBinding;
 import net.minecraft.client.util.InputUtil;
-import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.client.ClientRegistry;
-import net.minecraftforge.client.event.InputEvent;
 import net.minecraftforge.client.settings.KeyConflictContext;
+import net.minecraftforge.common.MinecraftForge;
+import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 
 public class ForgeKeybindings
@@ -35,8 +35,13 @@ public class ForgeKeybindings
     }
 
     @SubscribeEvent
-    public static void onKeyInput(InputEvent.KeyInputEvent event)
+    public static void onClientTick(TickEvent.ClientTickEvent event)
     {
+        if (event.phase != TickEvent.Phase.END)
+        {
+            return;
+        }
+
         MinecraftClient mc = MinecraftClient.getInstance();
 
         while (OPEN_MENU.wasPressed())

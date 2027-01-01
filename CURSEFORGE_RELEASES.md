@@ -7,7 +7,6 @@ Rules for future updates:
 - Write for the CurseForge project and release pages first.
 - Do not include build paths, Gradle metadata, hashes, or internal engineering notes in the release copy.
 - Keep the user-facing release text clean and ready to paste.
-- If Codex needs internal notes for a release, put them in a clearly separate `Internal Notes` subsection.
 
 ## Short Summary
 

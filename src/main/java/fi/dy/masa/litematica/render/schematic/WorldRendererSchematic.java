@@ -1,10 +1,12 @@
 package fi.dy.masa.litematica.render.schematic;
 
 import com.mojang.blaze3d.systems.RenderSystem;
+import fi.dy.masa.litematica.Litematica;
 import fi.dy.masa.litematica.config.Configs;
 import fi.dy.masa.litematica.config.Hotkeys;
 import fi.dy.masa.litematica.data.DataManager;
 import fi.dy.masa.litematica.render.schematic.ChunkRendererSchematicVbo.OverlayRenderType;
+import fi.dy.masa.litematica.world.ChunkManagerSchematic;
 import fi.dy.masa.litematica.world.ChunkSchematic;
 import fi.dy.masa.litematica.world.WorldSchematic;
 import fi.dy.masa.malilib.util.LayerRange;
@@ -22,6 +24,8 @@ import net.minecraft.client.render.entity.EntityRenderDispatcher;
 import net.minecraft.client.render.model.BakedModel;
 import net.minecraft.client.util.math.MatrixStack;
 import net.minecraft.entity.Entity;
+import net.minecraft.entity.EntityType;
+import net.minecraft.fluid.Fluid;
 import net.minecraft.fluid.FluidState;
 import net.minecraft.util.crash.CrashException;
 import net.minecraft.util.crash.CrashReport;
@@ -32,6 +36,7 @@ import net.minecraft.world.BlockRenderView;
 
 import javax.annotation.Nullable;
 import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
 
 public class WorldRendererSchematic
 {
@@ -40,6 +45,8 @@ public class WorldRendererSchematic
     private final BlockRenderManager blockRenderManager;
     private final BlockModelRendererSchematic blockModelRenderer;
     private final Set<BlockEntity> blockEntities = new HashSet<>();
+    private final Set<Fluid> loggedFluidErrors = ConcurrentHashMap.newKeySet();
+    private final Set<EntityType<?>> loggedEntityErrors = ConcurrentHashMap.newKeySet();
     private final List<ChunkRendererSchematicVbo> renderInfos = new ArrayList<>(1024);
     private final BufferBuilderStorage bufferBuilders;
     private Set<ChunkRendererSchematicVbo> chunksToUpdate = new LinkedHashSet<>();
@@ -56,6 +63,7 @@ public class WorldRendererSchematic
     private double lastCameraZ = Double.MIN_VALUE;
     private float lastCameraPitch = Float.MIN_VALUE;
     private float lastCameraYaw = Float.MIN_VALUE;
+    private Matrix4f lastProjectionMatrix;
     private ChunkRenderDispatcherLitematica renderDispatcher;
     private final IChunkRendererFactory renderChunkFactory;
     //private ShaderGroup entityOutlineShader;
@@ -70,7 +78,7 @@ public class WorldRendererSchematic
     private double lastTranslucentSortX;
     private double lastTranslucentSortY;
     private double lastTranslucentSortZ;
-    private boolean displayListEntitiesDirty = true;
+    private volatile boolean displayListEntitiesDirty = true;
 
     public WorldRendererSchematic(MinecraftClient mc)
     {
@@ -143,19 +151,21 @@ public class WorldRendererSchematic
             this.chunksToUpdate.clear();
             this.renderInfos.clear();
 
+            if (this.renderDispatcher != null)
+            {
+                this.renderDispatcher.stopChunkUpdates();
+            }
+
             if (this.chunkRendererDispatcher != null)
             {
                 this.chunkRendererDispatcher.delete();
                 this.chunkRendererDispatcher = null;
             }
 
-            if (this.renderDispatcher != null)
+            synchronized (this.blockEntities)
             {
-                this.renderDispatcher.stopWorkerThreads();
+                this.blockEntities.clear();
             }
-
-            this.renderDispatcher = null;
-            this.blockEntities.clear();
         }
     }
 
@@ -171,12 +181,12 @@ public class WorldRendererSchematic
             this.displayListEntitiesDirty = true;
             this.renderDistanceChunks = this.mc.options.viewDistance;
 
+            this.stopChunkUpdates();
+
             if (this.chunkRendererDispatcher != null)
             {
                 this.chunkRendererDispatcher.delete();
             }
-
-            this.stopChunkUpdates();
 
             synchronized (this.blockEntities)
             {
@@ -192,6 +202,19 @@ public class WorldRendererSchematic
                 this.chunkRendererDispatcher.updateCameraPosition(entity.getX(), entity.getZ());
             }
 
+            ChunkManagerSchematic chunkProvider = this.world.getChunkProvider();
+
+            if (chunkProvider != null)
+            {
+                for (SubChunkPos subChunk : DataManager.getSchematicPlacementManager().getAllTouchedSubChunks())
+                {
+                    if (subChunk != null && chunkProvider.isChunkLoaded(subChunk.getX(), subChunk.getZ()))
+                    {
+                        this.chunkRendererDispatcher.scheduleChunkRender(subChunk.getX(), subChunk.getY(), subChunk.getZ(), false);
+                    }
+                }
+            }
+
             this.renderEntitiesStartupCounter = 2;
         }
     }
@@ -199,11 +222,25 @@ public class WorldRendererSchematic
     protected void stopChunkUpdates()
     {
         this.chunksToUpdate.clear();
-        this.renderDispatcher.stopChunkUpdates();
+
+        if (this.renderDispatcher != null)
+        {
+            this.renderDispatcher.stopChunkUpdates();
+        }
     }
 
     public void setupTerrain(Camera camera, Frustum frustum, int frameCount, boolean playerSpectator)
     {
+        this.setupTerrain(camera, frustum, frameCount, playerSpectator, Long.MAX_VALUE);
+    }
+
+    public void setupTerrain(Camera camera, Frustum frustum, int frameCount, boolean playerSpectator, long finishTimeNano)
+    {
+        if (this.world == null || camera == null || frustum == null)
+        {
+            return;
+        }
+
         this.world.getProfiler().push("setup_terrain");
 
         if (this.chunkRendererDispatcher == null || this.mc.options.viewDistance != this.renderDistanceChunks)
@@ -216,6 +253,12 @@ public class WorldRendererSchematic
         if (entity == null)
         {
             entity = this.mc.player;
+        }
+
+        if (entity == null || this.chunkRendererDispatcher == null || this.renderDispatcher == null)
+        {
+            this.world.getProfiler().pop();
+            return;
         }
 
         //camera.update(this.world, entity, this.mc.options.perspective > 0, this.mc.options.perspective == 2, this.mc.getTickDelta());
@@ -253,6 +296,8 @@ public class WorldRendererSchematic
         double cameraX = cameraPos.x;
         double cameraY = cameraPos.y;
         double cameraZ = cameraPos.z;
+        float cameraPitch = camera.getPitch();
+        float cameraYaw = camera.getYaw();
 
         this.renderDispatcher.setCameraPosition(cameraPos);
 
@@ -264,17 +309,26 @@ public class WorldRendererSchematic
         SubChunkPos viewSubChunk = new SubChunkPos(centerChunkX, viewPos.getY() >> 4, centerChunkZ);
         BlockPos viewPosSubChunk = new BlockPos(viewSubChunk.getX() << 4, viewSubChunk.getY() << 4, viewSubChunk.getZ() << 4);
 
-        this.displayListEntitiesDirty = this.displayListEntitiesDirty || this.chunksToUpdate.isEmpty() == false ||
-                entityX != this.lastCameraX ||
-                entityY != this.lastCameraY ||
-                entityZ != this.lastCameraZ ||
-                entity.getPitch() != this.lastCameraPitch ||
-                entity.getYaw() != this.lastCameraYaw;
+        Matrix4f projMatrix = RenderSystem.getProjectionMatrix();
+        boolean projectionChanged = projMatrix != null &&
+                (this.lastProjectionMatrix == null || this.lastProjectionMatrix.equals(projMatrix) == false);
+
+        if (projectionChanged)
+        {
+            this.lastProjectionMatrix = projMatrix.copy();
+        }
+
+        this.displayListEntitiesDirty = this.displayListEntitiesDirty || projectionChanged || this.chunksToUpdate.isEmpty() == false ||
+                cameraX != this.lastCameraX ||
+                cameraY != this.lastCameraY ||
+                cameraZ != this.lastCameraZ ||
+                cameraPitch != this.lastCameraPitch ||
+                cameraYaw != this.lastCameraYaw;
         this.lastCameraX = cameraX;
         this.lastCameraY = cameraY;
         this.lastCameraZ = cameraZ;
-        this.lastCameraPitch = camera.getPitch();
-        this.lastCameraYaw = camera.getYaw();
+        this.lastCameraPitch = cameraPitch;
+        this.lastCameraYaw = cameraYaw;
 
         this.world.getProfiler().swap("update");
 
@@ -342,15 +396,20 @@ public class WorldRendererSchematic
                 {
                     this.chunksToUpdate.add(chunkRendererTmp);
                 }
-                else
+                else if (finishTimeNano == Long.MAX_VALUE || System.nanoTime() - finishTimeNano < 0L)
                 {
                     //if (GuiBase.isCtrlDown()) System.out.printf("====== update now\n");
                     this.world.getProfiler().push("build_near");
 
                     this.renderDispatcher.updateChunkNow(chunkRendererTmp);
                     chunkRendererTmp.clearNeedsUpdate();
+                    set.remove(chunkRendererTmp);
 
                     this.world.getProfiler().pop();
+                }
+                else
+                {
+                    this.chunksToUpdate.add(chunkRendererTmp);
                 }
             }
         }
@@ -363,6 +422,11 @@ public class WorldRendererSchematic
 
     public void updateChunks(long finishTimeNano)
     {
+        if (this.renderDispatcher == null)
+        {
+            return;
+        }
+
         this.mc.getProfiler().push("litematica_run_chunk_uploads");
         this.displayListEntitiesDirty |= this.renderDispatcher.runChunkUploads(finishTimeNano);
 
@@ -371,9 +435,15 @@ public class WorldRendererSchematic
         if (this.chunksToUpdate.isEmpty() == false)
         {
             Iterator<ChunkRendererSchematicVbo> iterator = this.chunksToUpdate.iterator();
+            int processed = 0;
 
             while (iterator.hasNext())
             {
+                if (processed > 0 && finishTimeNano != Long.MAX_VALUE && System.nanoTime() - finishTimeNano >= 0L)
+                {
+                    break;
+                }
+
                 ChunkRendererSchematicVbo renderChunk = iterator.next();
                 boolean flag;
 
@@ -397,12 +467,7 @@ public class WorldRendererSchematic
 
                 renderChunk.clearNeedsUpdate();
                 iterator.remove();
-                long i = finishTimeNano - System.nanoTime();
-
-                if (i < 0L)
-                {
-                    break;
-                }
+                ++processed;
             }
         }
 
@@ -411,6 +476,11 @@ public class WorldRendererSchematic
 
     public int renderBlockLayer(RenderLayer renderLayer, MatrixStack matrices, Camera camera, Matrix4f projMatrix)
     {
+        if (this.world == null || camera == null)
+        {
+            return 0;
+        }
+
         this.world.getProfiler().push("render_block_layer_" + renderLayer.toString());
 
         boolean isTranslucent = renderLayer == RenderLayer.getTranslucent();
@@ -441,7 +511,10 @@ public class WorldRendererSchematic
                     if ((chunkRenderer.getChunkRenderData().isBlockLayerStarted(renderLayer) ||
                         (chunkRenderer.getChunkRenderData() != ChunkRenderDataSchematic.EMPTY && chunkRenderer.hasOverlay())) && i++ < 15)
                     {
-                        this.renderDispatcher.updateTransparencyLater(chunkRenderer);
+                        if (this.renderDispatcher != null)
+                        {
+                            this.renderDispatcher.updateTransparencyLater(chunkRenderer);
+                        }
                     }
                 }
             }
@@ -460,6 +533,14 @@ public class WorldRendererSchematic
 
         Shader shader = RenderSystem.getShader();
         BufferRenderer.unbindAll();
+
+        if (shader == null)
+        {
+            renderLayer.endDrawing();
+            this.world.getProfiler().pop();
+            this.world.getProfiler().pop();
+            return 0;
+        }
 
         boolean renderAsTranslucent = Configs.Visuals.RENDER_BLOCKS_AS_TRANSLUCENT.getBooleanValue();
 
@@ -528,6 +609,11 @@ public class WorldRendererSchematic
 
     public void renderBlockOverlays(MatrixStack matrices, Camera camera, Matrix4f projMatrix)
     {
+        if (this.world == null || camera == null)
+        {
+            return;
+        }
+
         this.renderBlockOverlay(OverlayRenderType.OUTLINE, matrices, camera, projMatrix);
         this.renderBlockOverlay(OverlayRenderType.QUAD, matrices, camera, projMatrix);
     }
@@ -578,6 +664,15 @@ public class WorldRendererSchematic
 
         Shader shader = RenderSystem.getShader();
         BufferRenderer.unbindAll();
+
+        if (shader == null)
+        {
+            renderLayer.endDrawing();
+            RenderSystem.setShader(() -> originalShader);
+            RenderSystem.disableBlend();
+            this.world.getProfiler().pop();
+            return;
+        }
 
         for (int i = this.renderInfos.size() - 1; i >= 0; --i)
         {
@@ -635,7 +730,26 @@ public class WorldRendererSchematic
 
     public boolean renderFluid(BlockRenderView world, FluidState state, BlockPos pos, BufferBuilder bufferBuilderIn)
     {
-        return this.blockRenderManager.renderFluid(pos, world, bufferBuilderIn, state.getBlockState(), state);
+        if (state == null)
+        {
+            return false;
+        }
+
+        try
+        {
+            return this.blockRenderManager.renderFluid(pos, world, bufferBuilderIn, state.getBlockState(), state);
+        }
+        catch (Exception | LinkageError t)
+        {
+            Fluid fluid = state.getFluid();
+
+            if (fluid != null && this.loggedFluidErrors.add(fluid))
+            {
+                Litematica.logger.warn("Failed to render schematic fluid {} at {}", fluid, pos, t);
+            }
+
+            return false;
+        }
     }
 
     public BakedModel getModelForState(BlockState state)
@@ -648,8 +762,23 @@ public class WorldRendererSchematic
         return this.blockRenderManager.getModel(state);
     }
 
+    private static MatrixStack copyMatrixStack(MatrixStack source)
+    {
+        MatrixStack copy = new MatrixStack();
+        MatrixStack.Entry sourceEntry = source.peek();
+        MatrixStack.Entry copyEntry = copy.peek();
+        copyEntry.getPositionMatrix().load(sourceEntry.getPositionMatrix());
+        copyEntry.getNormalMatrix().load(sourceEntry.getNormalMatrix());
+        return copy;
+    }
+
     public void renderEntities(Camera camera, Frustum frustum, MatrixStack matrices, float partialTicks)
     {
+        if (this.world == null || camera == null || frustum == null)
+        {
+            return;
+        }
+
         if (this.renderEntitiesStartupCounter > 0)
         {
             --this.renderEntitiesStartupCounter;
@@ -681,13 +810,21 @@ public class WorldRendererSchematic
             {
                 BlockPos pos = chunkRenderer.getOrigin();
                 ChunkSchematic chunk = this.world.getChunk(pos.getX() >> 4, pos.getZ() >> 4);
+
+                if (chunk == null)
+                {
+                    continue;
+                }
+
                 List<Entity> list = chunk.getEntityListForSectionIfExists(pos.getY() >> 4);
 
-                if (list.isEmpty() == false)
+                if (list != null && list.isEmpty() == false)
                 {
                     for (Entity entityTmp : list)
                     {
-                        if (layerRange.isPositionWithinRange((int) entityTmp.getX(), (int) entityTmp.getY(), (int) entityTmp.getZ()) == false)
+                        if (layerRange.isPositionWithinRange(MathHelper.floor(entityTmp.getX()),
+                                                             MathHelper.floor(entityTmp.getY()),
+                                                             MathHelper.floor(entityTmp.getZ())) == false)
                         {
                             continue;
                         }
@@ -700,8 +837,21 @@ public class WorldRendererSchematic
                             double y = entityTmp.getY() - cameraY;
                             double z = entityTmp.getZ() - cameraZ;
 
-                            this.entityRenderDispatcher.render(entityTmp, x, y, z, entityTmp.getYaw(), 1.0f, matrices, entityVertexConsumers, this.entityRenderDispatcher.getLight(entityTmp, partialTicks));
-                            ++this.countEntitiesRendered;
+                            try
+                            {
+                                MatrixStack entityMatrices = copyMatrixStack(matrices);
+                                this.entityRenderDispatcher.render(entityTmp, x, y, z, entityTmp.getYaw(), 1.0f, entityMatrices, entityVertexConsumers, this.entityRenderDispatcher.getLight(entityTmp, partialTicks));
+                                ++this.countEntitiesRendered;
+                            }
+                            catch (Exception e)
+                            {
+                                EntityType<?> type = entityTmp.getType();
+
+                                if (type != null && this.loggedEntityErrors.add(type))
+                                {
+                                    Litematica.logger.warn("Failed to render schematic entity {} at {}", type, entityTmp.getBlockPos(), e);
+                                }
+                            }
                         }
                     }
                 }
@@ -727,12 +877,10 @@ public class WorldRendererSchematic
                             try
                             {
                                 BlockPos pos = te.getPos();
-                                matrices.push();
-                                matrices.translate(pos.getX() - cameraX, pos.getY() - cameraY, pos.getZ() - cameraZ);
+                                MatrixStack teMatrices = copyMatrixStack(matrices);
+                                teMatrices.translate(pos.getX() - cameraX, pos.getY() - cameraY, pos.getZ() - cameraZ);
 
-                                renderer.render(te, partialTicks, matrices, entityVertexConsumers);
-
-                                matrices.pop();
+                                renderer.render(te, partialTicks, teMatrices, entityVertexConsumers);
                             }
                             catch (Exception ignore)
                             {
@@ -749,12 +897,10 @@ public class WorldRendererSchematic
                     try
                     {
                         BlockPos pos = te.getPos();
-                        matrices.push();
-                        matrices.translate(pos.getX() - cameraX, pos.getY() - cameraY, pos.getZ() - cameraZ);
+                        MatrixStack teMatrices = copyMatrixStack(matrices);
+                        teMatrices.translate(pos.getX() - cameraX, pos.getY() - cameraY, pos.getZ() - cameraZ);
 
-                        renderer.render(te, partialTicks, matrices, entityVertexConsumers);
-
-                        matrices.pop();
+                        renderer.render(te, partialTicks, teMatrices, entityVertexConsumers);
                     }
                     catch (Exception ignore)
                     {
@@ -801,7 +947,8 @@ public class WorldRendererSchematic
 
     public void scheduleChunkRenders(int chunkX, int chunkY, int chunkZ)
     {
-        if (Configs.Visuals.ENABLE_RENDERING.getBooleanValue() &&
+        if (this.chunkRendererDispatcher != null &&
+            Configs.Visuals.ENABLE_RENDERING.getBooleanValue() &&
             Configs.Visuals.ENABLE_SCHEMATIC_RENDERING.getBooleanValue())
         {
             this.chunkRendererDispatcher.scheduleChunkRender(chunkX, chunkY, chunkZ, false);

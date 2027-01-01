@@ -170,9 +170,17 @@ public class GuiSchematicSave extends GuiSchematicSaveBase implements ICompletio
                         boolean fromSchematicWorld = this.gui.checkboxSaveFromSchematicWorld.isChecked();
                         LitematicaSchematic.SchematicSaveInfo info = new LitematicaSchematic.SchematicSaveInfo(visibleOnly, ignoreEntities, fromSchematicWorld);
                         LitematicaSchematic schematic = LitematicaSchematic.createEmptySchematic(area, author);
+
+                        if (schematic == null)
+                        {
+                            this.gui.addMessage(MessageType.ERROR, "litematica.message.error.schematic_save_failed", fileName);
+                            return;
+                        }
+
                         TaskSaveSchematic task = new TaskSaveSchematic(dir, fileName, schematic, area, info, overwrite);
                         task.setCompletionListener(this.gui);
-                        TaskScheduler.getServerInstanceIfExistsOrClient().scheduleTask(task, 10);
+                        TaskScheduler scheduler = fromSchematicWorld ? TaskScheduler.getInstanceClient() : TaskScheduler.getServerInstanceIfExistsOrClient();
+                        scheduler.scheduleTask(task, 10);
                         this.gui.addMessage(MessageType.INFO, "litematica.message.schematic_save_task_created");
                     }
                     else

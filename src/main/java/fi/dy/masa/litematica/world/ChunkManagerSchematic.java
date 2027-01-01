@@ -1,5 +1,6 @@
 package fi.dy.masa.litematica.world;
 
+import fi.dy.masa.litematica.Litematica;
 import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import net.minecraft.util.math.ChunkPos;
@@ -10,6 +11,7 @@ import net.minecraft.world.chunk.light.LightingProvider;
 
 import javax.annotation.Nullable;
 import java.util.ArrayList;
+import java.util.List;
 import java.util.function.BooleanSupplier;
 
 public class ChunkManagerSchematic extends ChunkManager
@@ -22,8 +24,8 @@ public class ChunkManagerSchematic extends ChunkManager
     public ChunkManagerSchematic(WorldSchematic world)
     {
         this.world = world;
-        this.blankChunk = new ChunkSchematic(world, new ChunkPos(0, 0));
-        this.lightingProvider = new LightingProvider(this, true, world.getDimension().hasSkyLight());
+        this.blankChunk = new ChunkSchematic(world, new ChunkPos(0, 0), true);
+        this.lightingProvider = new FakeLightingProvider(this);
     }
 
     @Override
@@ -98,18 +100,42 @@ public class ChunkManagerSchematic extends ChunkManager
 
     public void unloadAllChunks()
     {
-        for (ChunkSchematic chunk : new ArrayList<>(this.loadedChunks.values()))
+        if (this.loadedChunks.isEmpty())
         {
-            this.clearChunk(chunk);
+            return;
         }
 
+        List<ChunkSchematic> chunks = new ArrayList<>(this.loadedChunks.values());
         this.loadedChunks.clear();
+
+        for (ChunkSchematic chunk : chunks)
+        {
+            if (chunk != null)
+            {
+                this.clearChunk(chunk);
+            }
+        }
     }
 
     private void clearChunk(ChunkSchematic chunk)
     {
-        this.world.unloadedEntities(chunk.getEntityCount());
-        chunk.clear();
+        try
+        {
+            this.world.unloadedEntities(chunk.getEntityCount());
+        }
+        catch (Exception e)
+        {
+            Litematica.logger.warn("Failed to update entity count while unloading schematic chunk {}", chunk.getPos(), e);
+        }
+
+        try
+        {
+            chunk.clear();
+        }
+        catch (Exception e)
+        {
+            Litematica.logger.warn("Failed to clear schematic chunk {}", chunk.getPos(), e);
+        }
     }
 
     @Override

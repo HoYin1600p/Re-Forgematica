@@ -6,13 +6,19 @@ This fork focuses on survival building workflows on Forge servers, especially Ea
 
 ## Latest Patch
 
-### 1.0.4
+### Unreleased
 
-- Made the backend identity packet channel optional so clients can still join servers without Re-Forgematica installed.
-- Servers with Re-Forgematica installed can still send stable backend IDs for placement storage scoping.
-- Servers without Re-Forgematica fall back to client-side command-based scoping.
-- Improved proxy/server reconnect persistence so loaded schematics stay scoped to the correct backend after commands such as `/test` and `/usatest`.
-- Prevented reconnect timing from falling back to `forgematica_default.json` while the client is between worlds.
+- Hardened backend server storage scoping: dedicated-server identity packets are used first when present, with configured transfer-command fallback (e.g., `/lobby`, `/survival`), isolated Singleplayer/Open-to-LAN storage, conditional one-time unscoped-to-scoped copying for the first eligible backend, and Singleplayer legacy `_server_<uuid>_` recovery.
+- Hardened native printer and Easy Place: exact-NBT placement matching (clean empty shulkers allowed, filled/renamed/enchanted stacks protected), eye-centered reach, two-pass inventory-first scanning, rotation spoof safeguards with vehicle deferral, interval budget enforcement on rejected interactions, `250 ms` Easy Place rejection cooldown, and `hasPendingSpoof()` coordination.
+- Hardened optional Quark and Sophisticated Backpacks integrations: accurate stairs and hoppers rotation mapping with 1 confirmation clear (or up to 3 delayed failure retries); safe free-slot pre-checks before over-stacked swaps, complementary `ITEM_BACKPACK` context and UUID ownership checks on auto-close, a `10 s` structural missing-item cache, and a decoupled FIFO content-request queue.
+- Hardened world, file, and render safety: temporary-file schematic writes with atomic replace where supported (and guarded fallbacks elsewhere), layer-clamped direct paste with entity/tick rebasing, side-effect-free `.mcfunction` export, dedicated-server loading without MaFgLib (`displayTest = "IGNORE_ALL_VERSION"`), and a `50 ms` per-frame cooperative processing budget for single-threaded chunk uploads when `renderThreadNoTimeout` is enabled.
+
+### 1.0.5
+
+- Fixed a client crash when rebuilding schematic previews that contain Powah cables.
+- Cleared schematic-world block entities when preview chunks are unloaded or replaced so modded block entities can release their client-side state.
+- Removed existing schematic block entities before installing replacements to help prevent duplicate lifecycle registration during preview rebuilds.
+- Cleared all loaded schematic chunks before discarding the schematic world.
 
 ## Changes In This Fork
 
@@ -36,10 +42,11 @@ When Easy Place needs a block that is not already in the player inventory, the m
 - Open carried backpacks while Easy Place is trying to pick the required block.
 - Search the opened backpack container for the requested placement item.
 - Match the required item using block/item identity and NBT where needed.
-- Pull the required block into a hotbar slot.
+- Pull the required block into a hotbar slot after running a safe free-slot pre-check before over-stacked swaps.
 - Swap the displaced hotbar item back into the backpack where possible.
-- Retry patiently while backpack contents sync from the server.
-- Fall back through all carried backpacks if cached contents are stale or incomplete.
+- Use complementary `ITEM_BACKPACK` container context and backpack UUID ownership checks before auto-closing an opened backpack: explicit mismatches are rejected, auto-close is refused when neither can be verified, a matching UUID alone is accepted if context is unavailable, and verified context alone is accepted if the handler UUID is unavailable.
+- Cache structural missing-item lookups for `10 s` (invalidating no-space entries when a free slot appears) and drain content sync requests through a decoupled FIFO queue (`250 ms` pacing).
+- Retry patiently while backpack contents sync from the server, falling back through all carried backpacks if cached contents are stale or incomplete.
 - Suppress repeated Easy Place prevention warnings while a backpack transfer is still pending.
 
 There is also a Generic config option, `sophisticatedBackpacksAvoidSwappingTools`, enabled by default. When enabled, Re-Forgematica avoids using the currently held tool or damageable item as the hotbar slot to swap into the backpack. It prefers an empty, block, non-tool, or pick-blockable hotbar slot instead.
@@ -50,9 +57,9 @@ Sophisticated Backpacks is optional. If it is not installed, this integration is
 
 Re-Forgematica adds optional Easy Place integration for [Quark](https://github.com/VazkiiMods/Quark)'s Rotation Lock feature.
 
-On multiplayer Forge servers where Quark is installed on both client and server, Easy Place can temporarily send Quark a rotation-lock profile matching the schematic block state before placing the block. After the placement packet is sent, the lock is cleared immediately and then cleared a second time two client ticks later as a safety fallback.
+On multiplayer Forge servers where Quark is installed on both client and server, Easy Place can temporarily send Quark a rotation-lock profile matching the schematic block state before placing the block, including accurate stairs and hoppers mapping alongside common facing, axis, slab, and vertical slab cases. After the placement packet is sent, the lock is cleared immediately; when that immediate send succeeds, 1 confirmation clear is scheduled two client ticks later on the same server session, and when it fails, up to 3 delayed failure retries are attempted on subsequent two-tick intervals.
 
-This helps Easy Place respect orientation for blocks supported by Quark's rotation-lock logic, including common facing, axis, slab, stair, and vertical slab cases.
+This helps Easy Place respect orientation for blocks supported by Quark's rotation-lock logic and reduces the risk of leaving the player stuck in a locked orientation state.
 
 Quark is optional. Re-Forgematica does not bundle Quark, does not compile against Quark, and uses runtime reflection so the mod still loads normally without Quark.
 
@@ -64,6 +71,8 @@ The existing Litematica Easy Place protocols are preserved:
 - Carpet-compatible v2 handling is left unchanged.
 - Multiplayer without Carpet still keeps the existing slab-only behavior.
 - Quark rotation lock is only attempted when the active Easy Place protocol is `Slabs only` or `None`, so it does not compete with Carpet or v3 placement handling.
+- Placement item selection uses exact-NBT matching: clean empty shulker boxes are allowed for plain targets, while filled, renamed, or enchanted stacks are protected from accidental placement.
+- Easy Place returns handled results with a `250 ms` rejection cooldown to prevent duplicate vanilla click fallthrough, and defers safely while the native printer has an active deferred rotation spoof (`hasPendingSpoof()`).
 
 ### Native Schematic Printer
 
@@ -77,7 +86,9 @@ Printer controls and settings are available in the mod config:
 - `printerActivation`: hold key, default unbound, to print while held.
 - `printerToggle`: toggle key, default unbound, to turn printer mode on and off.
 
-The printer only scans blocks inside the current rendered layer range, so rendering one layer at a time also limits what the printer will place. It uses the existing creative pick-block path in creative mode and the existing inventory selection path in survival mode, including Sophisticated Backpacks item pulls when that integration is available.
+The printer only scans blocks inside the current rendered layer range, using eye-centered reach and a two-pass scan: Pass 1 checks inventory-ready blocks first without opening backpacks, and Pass 2 handles remaining candidates that require backpack pulls (deduplicated per scan with a rotating fairness cursor). It uses the existing creative pick-block path in creative mode and exact-NBT inventory selection in survival mode (clean empty shulkers allowed; filled, renamed, or enchanted stacks protected), including Sophisticated Backpacks item pulls when that integration is available.
+
+Rotation spoofing safeguards resend/restore player rotation cleanly, defer sneak/look-dependent placements while riding a vehicle, and enforce the `printerInterval` budget even when an interaction is rejected. Easy Place checks `SchematicPrinter.hasPendingSpoof()` to help prevent collisions with an active deferred rotation spoof.
 
 Placement handling has been hardened for common schematic edge cases:
 
@@ -100,34 +111,33 @@ When Re-Forgematica is also installed on backend servers, each backend sends a s
 
 The Generic tab includes these options:
 
-- `serverStorageScopeFromCommands`: enables command-based backend scoping.
-- `serverStorageScopeCommands`: comma-separated backend transfer command names.
+- `serverStorageScopeFromCommands`: enables backend storage scoping (`true` by default). When enabled, dedicated-server identity packets are used first when present, with configured transfer-command fallback when no identity packet is sent. Singleplayer and Open-to-LAN worlds remain completely isolated.
+- `serverStorageScopeCommands`: comma-separated backend transfer command names (configurable per network). For example, if configured with `lobby, survival`, sending `/lobby` or `/survival` scopes the saved loaded-schematic data to that backend name. Existing default command entries are retained for backward compatibility with older installs.
 - `serverStorageScopeInitial`: optional initial backend scope to use before any transfer command has been captured.
 
-The default command list is:
+On first connection to an eligible scoped backend, Re-Forgematica performs a conditional, one-time copy of unscoped placement files into the active backend scope — keeping the originals intact and skipping a new migration when completion markers or `_server_` files already exist, or when transferring from an already-loaded unscoped world (while allowing an interrupted migration to resume on its originally recorded backend). Singleplayer also recovers legacy `_server_<uuid>_` files if any were previously created, keeping Singleplayer and multiplayer placements separated.
 
-```text
-millennium, vaulthalla, eon, century, asgard, pog, lobby, omega, echo, vault
-```
+If your network always logs players into a known server first, set `serverStorageScopeInitial` to that server alias, for example `lobby`. If it is left empty, Re-Forgematica stays unscoped until a server identity packet or configured transfer command is received.
 
-With that list, sending `/millennium`, `/lobby`, `/omega`, and the other configured commands scopes the saved loaded-schematic data to that backend name. Normal single-player and direct multiplayer clients are unaffected unless one of the configured commands is sent.
+During proxy transfers, command aliases are treated as pending transfer hints instead of immediate storage loads. Re-Forgematica saves the current backend first, promotes the pending alias during `onGameJoin` pre-join, loads placement data afterward, and allows a subsequently received authoritative dedicated-server identity packet to supersede that alias and reload. If the client briefly lacks a server/world name during reconnect, the last known scoped server and dimension are reused to help prevent placement storage from falling back to the default JSON file.
 
-If your network always logs players into a known server first, set `serverStorageScopeInitial` to that server alias, for example `lobby`. If it is left empty, Re-Forgematica starts unscoped until a configured transfer command is sent.
+### Server Transfer, World, File, and Render Safety
 
-During proxy transfers, command aliases are treated as pending transfer hints instead of immediate storage loads. This lets Re-Forgematica save the current backend first, wait for the next world to load, and then apply either the pending command alias or the server-provided backend identity. If the client briefly lacks a server/world name during reconnect, the last known scoped server and dimension are reused so placement storage does not fall back to the default JSON file.
-
-### Server Transfer Hardening
-
-Re-Forgematica includes lifecycle hardening for server transfers where the client world can briefly be missing or replaced:
+Re-Forgematica includes lifecycle hardening for server transfers, schematic files, pasting, and rendering:
 
 - Saves current placement data immediately before a configured server transfer command is sent.
-- Promotes the pending backend scope after the new world loads, unless the destination server provides its own backend identity packet.
+- Promotes the pending backend scope during `onGameJoin` pre-join before loading placement data; a subsequently received authoritative dedicated-server identity packet can supersede that alias and reload.
 - Keeps active scoped storage away from the default JSON file during reconnect timing gaps.
 - Recreates the schematic world if the client reconnects before it is available.
 - Reloads placement data after transfer recovery.
 - Adds null guards around schematic rendering, material lists, ray tracing, and placement helpers while the transfer is in progress.
+- Uses temporary-file writes with atomic replace where supported (and guarded fallbacks elsewhere) when saving schematics to reduce the risk of partial or corrupted files.
+- Clamps direct paste operations to the active render layer range and rebases pasted entity/tick positions accurately.
+- Keeps `.mcfunction` export side-effect-free (does not mutate the live world while writing function files).
+- Allows dedicated servers to load the jar without MaFgLib (`displayTest = "IGNORE_ALL_VERSION"`).
+- Applies a `50 ms` per-frame cooperative processing budget for single-threaded chunk uploads while `renderThreadNoTimeout` is enabled (`true` by default) to limit accumulated work and help prevent multi-second client freezes (not a hard cap on a single slow task).
 
-This prevents loaded schematics from rendering on the wrong backend and avoids crashes or lost renders while moving between servers.
+This helps prevent loaded schematics from rendering on the wrong backend and reduces the risk of crashes, lost renders, or world/file corruption while building or moving between servers.
 
 ## Compatibility Notes
 

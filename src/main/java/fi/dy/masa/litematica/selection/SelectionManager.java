@@ -57,6 +57,11 @@ public class SelectionManager
         return this.mode;
     }
 
+    public void setSelectionMode(SelectionMode mode)
+    {
+        this.mode = mode != null ? mode : SelectionMode.SIMPLE;
+    }
+
     public void switchSelectionMode()
     {
         if (DataManager.getSchematicProjectsManager().hasProjectOpen())

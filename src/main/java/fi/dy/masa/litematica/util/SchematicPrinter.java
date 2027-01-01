@@ -4,168 +4,116 @@ import fi.dy.masa.litematica.config.Configs;
 import fi.dy.masa.litematica.config.Hotkeys;
 import fi.dy.masa.litematica.data.DataManager;
 import fi.dy.masa.litematica.materials.MaterialCache;
+import fi.dy.masa.litematica.util.PrinterPlacementMath.LookAngles;
+import fi.dy.masa.litematica.util.PrinterPlacementPlanner.PlacementPlan;
+import fi.dy.masa.litematica.util.PrinterPlacementPlanner.PlacementTarget;
+import fi.dy.masa.litematica.util.PrinterSpoofState.RestoreAngles;
+import fi.dy.masa.litematica.util.PrinterSpoofState.Route;
+import fi.dy.masa.litematica.util.PrinterSpoofState.StepResult;
 import fi.dy.masa.litematica.world.SchematicWorldHandler;
 import fi.dy.masa.litematica.world.WorldSchematic;
 import fi.dy.masa.malilib.hotkeys.IKeybind;
-import net.minecraft.block.*;
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-import net.minecraft.block.enums.BlockHalf;
-import net.minecraft.block.enums.DoubleBlockHalf;
+import net.minecraft.block.BlockState;
+import net.minecraft.block.ShapeContext;
+import net.minecraft.block.SlabBlock;
 import net.minecraft.block.enums.SlabType;
 import net.minecraft.client.MinecraftClient;
-import net.minecraft.item.BlockItem;
+import net.minecraft.item.Item;
 import net.minecraft.item.ItemPlacementContext;
 import net.minecraft.item.ItemStack;
 import net.minecraft.item.ItemUsageContext;
+import net.minecraft.nbt.NbtCompound;
 import net.minecraft.network.packet.c2s.play.ClientCommandC2SPacket;
 import net.minecraft.network.packet.c2s.play.PlayerMoveC2SPacket;
-import net.minecraft.state.property.Properties;
-import net.minecraft.state.property.Property;
+import net.minecraft.util.ActionResult;
 import net.minecraft.util.Hand;
 import net.minecraft.util.hit.BlockHitResult;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Direction;
 import net.minecraft.util.math.Vec3d;
 
+import javax.annotation.Nullable;
 import java.util.ArrayList;
-import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Set;
 
 public class SchematicPrinter
 {
-    private static final Set<String> IGNORED_PLACEMENT_MATCH_PROPERTY_NAMES = Set.of(
-            "enabled",
-            "extended",
-            "lit",
-            "locked",
-            "powered",
-            "triggered"
-    );
-
+    private static final PrinterPositionCache POSITION_CACHE = new PrinterPositionCache();
+    private static final PrinterSpoofState SPOOF_STATE = new PrinterSpoofState();
     private static int ticksUntilNextPlacement;
+    private static long printerTickCounter;
+    private static long lastServerJoinGeneration = Long.MIN_VALUE;
+    @Nullable private static PendingSpoof pendingSpoof;
+
+    private enum AttemptOutcome
+    {
+        SKIPPED,
+        NEEDS_BACKPACK_PULL,
+        CONSUMED_TICK_BUDGET
+    }
+
+    public static boolean hasPendingSpoof()
+    {
+        return pendingSpoof != null || SPOOF_STATE.isWaiting();
+    }
+
+    public static void resetSessionState()
+    {
+        long currentGeneration = NetworkServerStorageScope.getServerJoinGeneration();
+
+        if (SPOOF_STATE.consumeRestoreNeeded(currentGeneration))
+        {
+            MinecraftClient mc = MinecraftClient.getInstance();
+            restoreCurrentLookPacket(mc);
+        }
+
+        SPOOF_STATE.clear();
+        pendingSpoof = null;
+        POSITION_CACHE.reset();
+        ticksUntilNextPlacement = 0;
+        printerTickCounter = 0L;
+        lastServerJoinGeneration = currentGeneration;
+    }
 
     public static void tick(MinecraftClient mc)
     {
-        if (mc.player == null || mc.world == null)
+        long currentGeneration = NetworkServerStorageScope.getServerJoinGeneration();
+
+        if (currentGeneration != lastServerJoinGeneration)
         {
+            SPOOF_STATE.clear();
+            pendingSpoof = null;
+            resetSessionState();
+        }
+
+        if (mc == null || mc.player == null || mc.world == null ||
+            mc.interactionManager == null || mc.player.networkHandler == null)
+        {
+            clearPendingSpoof(mc, currentGeneration);
             ticksUntilNextPlacement = 0;
             return;
         }
 
-        if (isActive() == false)
+        if (isActive() == false || mc.player.isSpectator())
         {
+            clearPendingSpoof(mc, currentGeneration);
             ticksUntilNextPlacement = 0;
             return;
         }
 
-        if (mc.currentScreen != null || mc.interactionManager == null)
+        if (mc.currentScreen != null || SophisticatedBackpacksCompat.hasPendingTransfer())
         {
+            clearPendingSpoof(mc, currentGeneration);
             return;
         }
 
-        if (SophisticatedBackpacksCompat.hasPendingTransfer())
+        ++printerTickCounter;
+
+        if (pendingSpoof != null || SPOOF_STATE.isWaiting())
         {
+            tickPendingSpoof(mc, currentGeneration);
             return;
         }
 
@@ -175,14 +123,203 @@ public class SchematicPrinter
             return;
         }
 
-        if (tryPlaceOne(mc))
+        if (WorldUtils.easyPlaceIsTooFast())
         {
-            ticksUntilNextPlacement = Math.max(1, Configs.Generic.PRINTER_INTERVAL.getIntegerValue());
+            return;
+        }
+
+        if (tryPlaceOne(mc, currentGeneration))
+        {
+            if (pendingSpoof == null)
+            {
+                ticksUntilNextPlacement = Math.max(1, Configs.Generic.PRINTER_INTERVAL.getIntegerValue());
+            }
         }
         else
         {
             ticksUntilNextPlacement = 1;
         }
+    }
+
+    private static void clearPendingSpoof(@Nullable MinecraftClient mc, long currentGeneration)
+    {
+        pendingSpoof = null;
+
+        if (SPOOF_STATE.consumeRestoreNeeded(currentGeneration))
+        {
+            restoreCurrentLookPacket(mc);
+        }
+    }
+
+    private static void restoreCurrentLookPacket(@Nullable MinecraftClient mc)
+    {
+        if (mc != null && mc.player != null && mc.player.networkHandler != null)
+        {
+            RestoreAngles current = PrinterSpoofState.computeRestoreAngles(mc.player.getYaw(), mc.player.getPitch());
+            sendRotation(mc, current.yaw(), current.pitch());
+        }
+    }
+
+    private static void tickPendingSpoof(MinecraftClient mc, long currentGeneration)
+    {
+        PendingSpoof spoof = pendingSpoof;
+
+        if (spoof == null)
+        {
+            clearPendingSpoof(mc, currentGeneration);
+            return;
+        }
+
+        boolean cooldownBlocked = WorldUtils.easyPlaceIsTooFast();
+        Hand hand = resolveValidPendingSpoofHand(mc, spoof);
+        boolean targetValid = hand != null;
+        StepResult step = SPOOF_STATE.tickWaiting(
+                mc.player.getYaw(),
+                mc.player.getPitch(),
+                currentGeneration,
+                mc.player.hasVehicle(),
+                targetValid,
+                cooldownBlocked
+        );
+
+        if (step == StepResult.WAIT_MORE)
+        {
+            if (SPOOF_STATE.shouldResendSpoof())
+            {
+                sendRotation(mc, SPOOF_STATE.getTargetYaw(), SPOOF_STATE.getTargetPitch());
+            }
+
+            return;
+        }
+
+        pendingSpoof = null;
+        int interval = Math.max(1, Configs.Generic.PRINTER_INTERVAL.getIntegerValue());
+
+        if (step != StepResult.READY || hand == null)
+        {
+            if (SPOOF_STATE.consumeRestoreNeeded(currentGeneration))
+            {
+                restoreCurrentLookPacket(mc);
+            }
+
+            POSITION_CACHE.recordFailure(spoof.targetPos.getX(), spoof.targetPos.getY(), spoof.targetPos.getZ(), printerTickCounter, interval);
+            ticksUntilNextPlacement = 1;
+            return;
+        }
+
+        ActionResult result = finishSpoofedPlacement(mc, hand, spoof, currentGeneration);
+        boolean accepted = result != null && result.isAccepted();
+
+        if (accepted)
+        {
+            POSITION_CACHE.recordPlaced(spoof.targetPos.getX(), spoof.targetPos.getY(), spoof.targetPos.getZ(), printerTickCounter, interval);
+        }
+        else
+        {
+            POSITION_CACHE.recordFailure(spoof.targetPos.getX(), spoof.targetPos.getY(), spoof.targetPos.getZ(), printerTickCounter, interval);
+        }
+
+        ticksUntilNextPlacement = interval;
+    }
+
+    @Nullable
+    private static Hand resolveValidPendingSpoofHand(MinecraftClient mc, PendingSpoof spoof)
+    {
+        WorldSchematic currentSchematicWorld = SchematicWorldHandler.getSchematicWorld();
+
+        if (currentSchematicWorld == null || currentSchematicWorld != spoof.schematicWorld)
+        {
+            return null;
+        }
+
+        if (currentSchematicWorld.getBlockState(spoof.targetPos) != spoof.stateSchematic)
+        {
+            return null;
+        }
+
+        if (DataManager.getRenderLayerRange().isPositionWithinRange(spoof.targetPos) == false)
+        {
+            return null;
+        }
+
+        BlockState stateClient = mc.world.getBlockState(spoof.targetPos);
+
+        if (spoof.stateSchematic == stateClient)
+        {
+            return null;
+        }
+
+        double maxReach = Configs.Generic.PRINTER_RANGE.getDoubleValue();
+        Vec3d eyePos = mc.player.getEyePos();
+        Vec3d physicalPoint = spoof.plan.physicalHitPos;
+
+        if (PrinterPlacementMath.isWithinReach(
+                eyePos.x, eyePos.y, eyePos.z,
+                physicalPoint.x, physicalPoint.y, physicalPoint.z,
+                maxReach) == false)
+        {
+            return null;
+        }
+
+        Hand hand = InventoryUtils.getPrinterUsedHandForItem(mc.player, spoof.stack);
+
+        if (hand == null)
+        {
+            return null;
+        }
+
+        ItemPlacementContext ctx = new ItemPlacementContext(new ItemUsageContext(mc.player, hand, spoof.plan.hitResult));
+
+        if (ctx.getBlockPos().equals(spoof.targetPos) == false)
+        {
+            return null;
+        }
+
+        if (spoof.plan.sneak && mc.player.hasVehicle())
+        {
+            return null;
+        }
+
+        boolean feasible = spoof.stateSchematic.canPlaceAt(mc.world, spoof.targetPos) &&
+                           PrinterPlacementPlanner.canReplaceTarget(mc, hand, spoof.targetPos) &&
+                           PrinterPlacementPlanner.hasMultiBlockClearance(mc, hand, spoof.targetPos, spoof.stateSchematic) &&
+                           mc.world.canPlace(spoof.stateSchematic, spoof.targetPos, ShapeContext.of(mc.player));
+        return feasible ? hand : null;
+    }
+
+    private static ActionResult finishSpoofedPlacement(MinecraftClient mc, Hand hand, PendingSpoof spoof, long currentGeneration)
+    {
+        RestoreAngles currentLook = PrinterSpoofState.computeRestoreAngles(mc.player.getYaw(), mc.player.getPitch());
+        boolean allowSneak = spoof.plan.sneak && mc.player.hasVehicle() == false;
+        boolean appliedSneak = false;
+        LookAngles targetRotation = spoof.plan.rotation;
+        ActionResult result = ActionResult.FAIL;
+
+        try
+        {
+            if (targetRotation != null)
+            {
+                mc.player.setYaw(targetRotation.yaw());
+                mc.player.setPitch(targetRotation.pitch());
+                sendRotation(mc, targetRotation.yaw(), targetRotation.pitch());
+            }
+
+            appliedSneak = applySneakState(mc, allowSneak);
+            result = WorldUtils.interactBlockWithOptionalQuarkRotationLock(mc, hand, spoof.plan.hitResult, spoof.stateSchematic, spoof.protocol);
+        }
+        finally
+        {
+            restoreSneakState(mc, appliedSneak);
+            mc.player.setYaw(currentLook.yaw());
+            mc.player.setPitch(currentLook.pitch());
+
+            if (SPOOF_STATE.consumeRestoreNeeded(currentGeneration))
+            {
+                sendRotation(mc, currentLook.yaw(), currentLook.pitch());
+            }
+        }
+
+        return result;
     }
 
     private static boolean isActive()
@@ -196,7 +333,7 @@ public class SchematicPrinter
         return activationKeybind.getKeys().isEmpty() == false && activationKeybind.isKeybindHeld();
     }
 
-    private static boolean tryPlaceOne(MinecraftClient mc)
+    private static boolean tryPlaceOne(MinecraftClient mc, long currentGeneration)
     {
         WorldSchematic schematicWorld = SchematicWorldHandler.getSchematicWorld();
 
@@ -205,67 +342,78 @@ public class SchematicPrinter
             return false;
         }
 
-        for (BlockPos pos : getReachablePositions(mc))
+        POSITION_CACHE.pruneExpired(printerTickCounter);
+        List<BlockPos> candidates = PrinterPlacementPlanner.getReachablePositions(mc, POSITION_CACHE, printerTickCounter);
+
+        if (candidates.isEmpty())
         {
-            if (tryPlaceAt(mc, schematicWorld, pos))
+            return false;
+        }
+
+        List<BackpackCandidate> backpackCandidates = new ArrayList<>();
+
+        // Pass 1: inventory-ready blocks only (zero backpack opens).
+        for (BlockPos pos : candidates)
+        {
+            AttemptResult result = tryPlaceAt(mc, schematicWorld, pos, false, currentGeneration);
+
+            if (result.outcome == AttemptOutcome.CONSUMED_TICK_BUDGET)
             {
+                return true;
+            }
+
+            if (result.outcome == AttemptOutcome.NEEDS_BACKPACK_PULL && result.stack != null)
+            {
+                backpackCandidates.add(new BackpackCandidate(pos, result.stack));
+            }
+        }
+
+        // Pass 2: fair rotating cursor across candidates requiring backpack pulls,
+        // deduplicated by (Item, NbtCompound) per scan.
+        int backpackCount = backpackCandidates.size();
+
+        if (backpackCount == 0)
+        {
+            return false;
+        }
+
+        Set<ItemStackKey> attemptedItems = new HashSet<>();
+        int start = POSITION_CACHE.getBackpackScanCursor(backpackCount);
+
+        for (int offset = 0; offset < backpackCount; ++offset)
+        {
+            BackpackCandidate candidate = backpackCandidates.get((start + offset) % backpackCount);
+            NbtCompound nbt = candidate.stack.hasNbt() && candidate.stack.getNbt() != null
+                    ? candidate.stack.getNbt().copy()
+                    : null;
+            ItemStackKey key = new ItemStackKey(candidate.stack.getItem(), nbt);
+
+            if (attemptedItems.add(key) == false)
+            {
+                continue;
+            }
+
+            AttemptResult result = tryPlaceAt(mc, schematicWorld, candidate.pos, true, currentGeneration);
+
+            if (result.outcome == AttemptOutcome.CONSUMED_TICK_BUDGET)
+            {
+                POSITION_CACHE.advanceBackpackScanCursor(offset + 1, backpackCount);
                 return true;
             }
         }
 
+        POSITION_CACHE.advanceBackpackScanCursor(1, backpackCount);
         return false;
     }
 
-    private static List<BlockPos> getReachablePositions(MinecraftClient mc)
+    private static AttemptResult tryPlaceAt(MinecraftClient mc, WorldSchematic schematicWorld, BlockPos pos,
+                                            boolean allowBackpackPull, long currentGeneration)
     {
-        double range = Configs.Generic.PRINTER_RANGE.getDoubleValue();
-        double rangeSquared = range * range;
-        int maxReach = (int) Math.ceil(range);
-        BlockPos playerPos = mc.player.getBlockPos();
-        Vec3d eyePos = mc.player.getEyePos();
-        List<BlockPos> positions = new ArrayList<>();
-
-        for (int y = -maxReach; y <= maxReach; ++y)
-        {
-            for (int x = -maxReach; x <= maxReach; ++x)
-            {
-                for (int z = -maxReach; z <= maxReach; ++z)
-                {
-                    BlockPos pos = playerPos.add(x, y, z);
-
-                    if (DataManager.getRenderLayerRange().isPositionWithinRange(pos) == false)
-                    {
-                        continue;
-                    }
-
-                    Vec3d center = Vec3d.ofCenter(pos);
-
-                    if (eyePos.squaredDistanceTo(center) > rangeSquared)
-                    {
-                        continue;
-                    }
-
-                    if (mc.player.getPos().squaredDistanceTo(center) <= 1.0D || eyePos.squaredDistanceTo(center) <= 1.0D)
-                    {
-                        continue;
-                    }
-
-                    positions.add(pos.toImmutable());
-                }
-            }
-        }
-
-        positions.sort(Comparator.comparingDouble(pos -> mc.player.getPos().squaredDistanceTo(Vec3d.ofCenter(pos))));
-        return positions;
-    }
-
-    private static boolean tryPlaceAt(MinecraftClient mc, WorldSchematic schematicWorld, BlockPos pos)
-    {
-        PlacementTarget target = getPlacementTarget(schematicWorld, pos);
+        PlacementTarget target = PrinterPlacementPlanner.resolvePlacementTarget(schematicWorld, pos);
 
         if (target == null)
         {
-            return false;
+            return AttemptResult.SKIPPED;
         }
 
         BlockState stateSchematic = target.state;
@@ -273,204 +421,222 @@ public class SchematicPrinter
 
         if (stateSchematic.isAir() || stateSchematic == stateClient)
         {
-            return false;
+            return AttemptResult.SKIPPED;
         }
 
         ItemStack stack = MaterialCache.getInstance().getRequiredBuildItemForState(stateSchematic, schematicWorld, target.pos);
 
         if (stack.isEmpty())
         {
-            return false;
+            return AttemptResult.SKIPPED;
         }
 
-        boolean placeSecondSlab = canPlaceSecondSlab(stateSchematic, stateClient);
+        boolean placeSecondSlab = PrinterPlacementPlanner.canPlaceSecondSlab(stateSchematic, stateClient);
 
         if (stateSchematic.canPlaceAt(mc.world, target.pos) == false && placeSecondSlab == false)
         {
-            return false;
+            return AttemptResult.SKIPPED;
         }
 
-        if (canReplaceTarget(mc, target.pos) == false && placeSecondSlab == false)
+        if (PrinterPlacementPlanner.canReplaceTarget(mc, Hand.MAIN_HAND, target.pos) == false && placeSecondSlab == false)
         {
-            return false;
+            return AttemptResult.SKIPPED;
         }
 
-        InventoryUtils.schematicWorldPickBlock(stack, target.pos, schematicWorld, mc);
-
-        if (SophisticatedBackpacksCompat.hasPendingTransfer())
+        if (placeSecondSlab == false && PrinterPlacementPlanner.hasMultiBlockClearance(mc, Hand.MAIN_HAND, target.pos, stateSchematic) == false)
         {
-            return true;
+            return AttemptResult.SKIPPED;
         }
 
-        Hand hand = EntityUtils.getUsedHandForItem(mc.player, stack);
+        if (placeSecondSlab == false && mc.world.canPlace(stateSchematic, target.pos, ShapeContext.of(mc.player)) == false)
+        {
+            return AttemptResult.SKIPPED;
+        }
+
+        int interval = Math.max(1, Configs.Generic.PRINTER_INTERVAL.getIntegerValue());
+        PrinterItemRequestResult itemResult = InventoryUtils.trySelectItemForPrinter(stack, mc, allowBackpackPull);
+
+        if (itemResult == PrinterItemRequestResult.PENDING_TRANSFER ||
+            itemResult == PrinterItemRequestResult.REQUESTED_PICK)
+        {
+            POSITION_CACHE.recordAttempt(target.pos.getX(), target.pos.getY(), target.pos.getZ(), printerTickCounter, interval);
+            return AttemptResult.CONSUMED_TICK_BUDGET;
+        }
+
+        if (itemResult == PrinterItemRequestResult.MISSING_OR_COOLDOWN && allowBackpackPull == false)
+        {
+            return AttemptResult.needsBackpackPull(stack);
+        }
+
+        if (itemResult != PrinterItemRequestResult.AVAILABLE_IN_HAND)
+        {
+            POSITION_CACHE.recordFailure(target.pos.getX(), target.pos.getY(), target.pos.getZ(), printerTickCounter, interval);
+            return AttemptResult.SKIPPED;
+        }
+
+        Hand hand = InventoryUtils.getPrinterUsedHandForItem(mc.player, stack);
 
         if (hand == null)
         {
-            return false;
+            POSITION_CACHE.recordFailure(target.pos.getX(), target.pos.getY(), target.pos.getZ(), printerTickCounter, interval);
+            return AttemptResult.SKIPPED;
         }
 
         EasyPlaceProtocol protocol = PlacementHandler.getEffectiveProtocolVersion();
         Direction side = WorldUtils.applyPlacementFacing(stateSchematic, Direction.UP, stateClient);
-        Vec3d hitPos = getHitPos(target.pos, stateSchematic, protocol);
-        PlacementPlan placementPlan = getPlacementPlan(mc, stateSchematic, stack, hand, target.pos, hitPos, side);
+        Vec3d hitPos = PrinterPlacementPlanner.getHitPos(target.pos, stateSchematic, protocol);
+        PlacementPlan placementPlan = PrinterPlacementPlanner.createPlacementPlan(
+                mc, stateSchematic, stack, hand, target.pos, hitPos, side, placeSecondSlab);
 
-        interactWithPlacementPlan(mc, hand, placementPlan, stateSchematic, protocol);
-
-        if (placeSecondSlab)
+        if (placementPlan == null)
         {
-            BlockState updatedClientState = mc.world.getBlockState(target.pos);
+            POSITION_CACHE.recordFailure(target.pos.getX(), target.pos.getY(), target.pos.getZ(), printerTickCounter, interval);
+            return AttemptResult.SKIPPED;
+        }
 
-            if (updatedClientState.getBlock() instanceof SlabBlock &&
-                updatedClientState.get(SlabBlock.TYPE) != SlabType.DOUBLE)
+        if (placementPlan.sneak && mc.player.hasVehicle())
+        {
+            POSITION_CACHE.recordFailure(target.pos.getX(), target.pos.getY(), target.pos.getZ(), printerTickCounter, interval);
+            return AttemptResult.SKIPPED;
+        }
+
+        boolean needsRotationSpoof = placementPlan.rotation != null;
+        boolean usesProtocolFacing = (protocol == EasyPlaceProtocol.V3 || protocol == EasyPlaceProtocol.V2);
+        boolean readsLookDirection = PrinterPlacementPlanner.readsPlayerLookDirection(stateSchematic);
+        boolean inVehicle = mc.player.hasVehicle();
+
+        if (PrinterSpoofState.shouldDeferWhileRiding(needsRotationSpoof, usesProtocolFacing, readsLookDirection, inVehicle))
+        {
+            POSITION_CACHE.recordFailure(target.pos.getX(), target.pos.getY(), target.pos.getZ(), printerTickCounter, interval);
+            return AttemptResult.SKIPPED;
+        }
+
+        Route route = PrinterSpoofState.chooseRoute(needsRotationSpoof, usesProtocolFacing, readsLookDirection, inVehicle);
+
+        if (route == Route.DEFERRED_HEAD_YAW)
+        {
+            float cameraYaw = mc.player.getYaw();
+            float cameraPitch = mc.player.getPitch();
+            sendRotation(mc, placementPlan.rotation.yaw(), placementPlan.rotation.pitch());
+            SPOOF_STATE.beginDeferred(
+                    placementPlan.rotation.yaw(),
+                    placementPlan.rotation.pitch(),
+                    cameraYaw,
+                    cameraPitch,
+                    currentGeneration
+            );
+            pendingSpoof = new PendingSpoof(
+                    schematicWorld,
+                    target.pos.toImmutable(),
+                    stateSchematic,
+                    stack.copy(),
+                    placementPlan,
+                    protocol
+            );
+            return AttemptResult.CONSUMED_TICK_BUDGET;
+        }
+
+        ActionResult result = interactWithPlacementPlan(mc, hand, placementPlan, stateSchematic, protocol);
+        boolean accepted = result != null && result.isAccepted();
+
+        if (accepted)
+        {
+            if (placeSecondSlab)
             {
-                Direction secondSide = WorldUtils.applyPlacementFacing(stateSchematic, Direction.UP, updatedClientState);
-                BlockHitResult secondHitResult = new BlockHitResult(hitPos, secondSide, target.pos, false);
-
-                interactWithPlacementPlan(mc, hand, new PlacementPlan(secondHitResult, placementPlan.rotation, placementPlan.sneak), stateSchematic, protocol);
+                tryPlaceSecondSlab(mc, hand, target.pos, stateSchematic, hitPos, protocol);
             }
+
+            POSITION_CACHE.recordPlaced(target.pos.getX(), target.pos.getY(), target.pos.getZ(), printerTickCounter, interval);
         }
-
-        return true;
-    }
-
-    private static PlacementTarget getPlacementTarget(WorldSchematic schematicWorld, BlockPos pos)
-    {
-        BlockState state = schematicWorld.getBlockState(pos);
-
-        if (isLowerHalfOfDoubleBlock(state))
+        else
         {
-            return null;
+            POSITION_CACHE.recordFailure(target.pos.getX(), target.pos.getY(), target.pos.getZ(), printerTickCounter, interval);
         }
 
-        if (isUpperHalfOfDoubleBlock(state))
+        // Rejected interactions still sent a packet and must consume the placement interval budget.
+        return PrinterSpoofState.shouldConsumeInterval(true, accepted)
+                ? AttemptResult.CONSUMED_TICK_BUDGET
+                : AttemptResult.SKIPPED;
+    }
+
+    private static void tryPlaceSecondSlab(MinecraftClient mc, Hand hand, BlockPos targetPos,
+                                           BlockState stateSchematic, Vec3d hitPos, EasyPlaceProtocol protocol)
+    {
+        BlockState updatedClientState = mc.world.getBlockState(targetPos);
+
+        if (updatedClientState.getBlock() instanceof SlabBlock &&
+            updatedClientState.get(SlabBlock.TYPE) != SlabType.DOUBLE)
         {
-            BlockPos lowerPos = pos.down();
-            BlockState lowerState = schematicWorld.getBlockState(lowerPos);
-
-            if (usesLowerPlacementAnchor(state) && isMatchingLowerHalf(state, lowerState))
-            {
-                return new PlacementTarget(lowerPos, lowerState);
-            }
+            Direction secondSide = WorldUtils.applyPlacementFacing(stateSchematic, Direction.UP, updatedClientState);
+            BlockHitResult secondHitResult = new BlockHitResult(hitPos, secondSide, targetPos, false);
+            WorldUtils.interactBlockWithOptionalQuarkRotationLock(mc, hand, secondHitResult, stateSchematic, protocol);
         }
-
-        return new PlacementTarget(pos, state);
     }
 
-    private static boolean isLowerHalfOfDoubleBlock(BlockState state)
+    private static void sendRotation(MinecraftClient mc, float yaw, float pitch)
     {
-        return state.contains(DoorBlock.HALF) && state.get(DoorBlock.HALF) == DoubleBlockHalf.LOWER;
-    }
-
-    private static boolean isUpperHalfOfDoubleBlock(BlockState state)
-    {
-        return state.contains(DoorBlock.HALF) && state.get(DoorBlock.HALF) == DoubleBlockHalf.UPPER;
-    }
-
-    private static boolean usesLowerPlacementAnchor(BlockState state)
-    {
-        return state.getBlock() instanceof DoorBlock || state.getBlock() instanceof TallPlantBlock;
-    }
-
-    private static boolean isMatchingLowerHalf(BlockState upperState, BlockState lowerState)
-    {
-        return lowerState.getBlock() == upperState.getBlock() &&
-               lowerState.contains(DoorBlock.HALF) &&
-               lowerState.get(DoorBlock.HALF) == DoubleBlockHalf.LOWER;
-    }
-
-    private static boolean canReplaceTarget(MinecraftClient mc, BlockPos pos)
-    {
-        BlockHitResult hitResult = new BlockHitResult(Vec3d.ofCenter(pos), Direction.UP, pos, false);
-        ItemPlacementContext ctx = new ItemPlacementContext(new ItemUsageContext(mc.player, Hand.MAIN_HAND, hitResult));
-
-        return mc.world.getBlockState(pos).canReplace(ctx);
-    }
-
-    private static boolean canPlaceSecondSlab(BlockState stateSchematic, BlockState stateClient)
-    {
-        return stateSchematic.getBlock() instanceof SlabBlock &&
-               stateSchematic.get(SlabBlock.TYPE) == SlabType.DOUBLE &&
-               stateClient.getBlock() instanceof SlabBlock &&
-               stateClient.get(SlabBlock.TYPE) != SlabType.DOUBLE &&
-               stateSchematic.getBlock() == stateClient.getBlock();
-    }
-
-    private static Vec3d getHitPos(BlockPos pos, BlockState stateSchematic, EasyPlaceProtocol protocol)
-    {
-        Vec3d hitPos = Vec3d.ofCenter(pos);
-
-        if (protocol == EasyPlaceProtocol.V3)
+        if (mc.player != null && mc.player.networkHandler != null)
         {
-            hitPos = WorldUtils.applyPlacementProtocolV3(pos, stateSchematic, hitPos);
+            mc.player.networkHandler.sendPacket(new PlayerMoveC2SPacket.Full(
+                    mc.player.getX(),
+                    mc.player.getY(),
+                    mc.player.getZ(),
+                    yaw,
+                    pitch,
+                    mc.player.isOnGround()
+            ));
         }
-        else if (protocol == EasyPlaceProtocol.V2)
-        {
-            hitPos = WorldUtils.applyCarpetProtocolHitVec(pos, stateSchematic, hitPos);
-        }
-        else if (protocol == EasyPlaceProtocol.SLAB_ONLY)
-        {
-            hitPos = WorldUtils.applyBlockSlabProtocol(pos, stateSchematic, hitPos);
-        }
-
-        return WorldUtils.applyBlockSlabProtocol(pos, stateSchematic, hitPos);
     }
 
-    private static void sendRotation(MinecraftClient mc, LookRotation rotation)
+    private static ActionResult interactWithPlacementPlan(MinecraftClient mc, Hand hand, PlacementPlan placementPlan,
+                                                          BlockState stateSchematic, EasyPlaceProtocol protocol)
     {
-        mc.player.networkHandler.sendPacket(new PlayerMoveC2SPacket.Full(
-                mc.player.getX(),
-                mc.player.getY(),
-                mc.player.getZ(),
-                rotation.yaw,
-                rotation.pitch,
-                mc.player.isOnGround()
-        ));
-    }
+        boolean allowSneak = placementPlan.sneak && mc.player.hasVehicle() == false;
 
-    private static void interactWithPlacementPlan(MinecraftClient mc, Hand hand, PlacementPlan placementPlan,
-                                                  BlockState stateSchematic, EasyPlaceProtocol protocol)
-    {
         if (placementPlan.rotation == null)
         {
-            boolean appliedSneak = applySneakState(mc, placementPlan.sneak);
+            boolean appliedSneak = applySneakState(mc, allowSneak);
 
             try
             {
-                WorldUtils.interactBlockWithOptionalQuarkRotationLock(mc, hand, placementPlan.hitResult, stateSchematic, protocol);
+                return WorldUtils.interactBlockWithOptionalQuarkRotationLock(mc, hand, placementPlan.hitResult, stateSchematic, protocol);
             }
             finally
             {
                 restoreSneakState(mc, appliedSneak);
             }
-
-            return;
         }
 
-        float originalYaw = mc.player.getYaw();
-        float originalPitch = mc.player.getPitch();
+        RestoreAngles currentLook = PrinterSpoofState.computeRestoreAngles(mc.player.getYaw(), mc.player.getPitch());
         boolean appliedSneak = false;
+        boolean sentSpoofedRotation = false;
+        LookAngles targetRotation = placementPlan.rotation;
 
         try
         {
-            // Some blocks compute placement state from the local player rotation inside interactBlock.
-            // Keep the simulated rotation active until the actual placement interaction has returned.
-            mc.player.setYaw(placementPlan.rotation.yaw);
-            mc.player.setPitch(placementPlan.rotation.pitch);
-            appliedSneak = applySneakState(mc, placementPlan.sneak);
-            sendRotation(mc, placementPlan.rotation);
-            WorldUtils.interactBlockWithOptionalQuarkRotationLock(mc, hand, placementPlan.hitResult, stateSchematic, protocol);
+            mc.player.setYaw(targetRotation.yaw());
+            mc.player.setPitch(targetRotation.pitch());
+            appliedSneak = applySneakState(mc, allowSneak);
+            sendRotation(mc, targetRotation.yaw(), targetRotation.pitch());
+            sentSpoofedRotation = true;
+            return WorldUtils.interactBlockWithOptionalQuarkRotationLock(mc, hand, placementPlan.hitResult, stateSchematic, protocol);
         }
         finally
         {
             restoreSneakState(mc, appliedSneak);
-            mc.player.setYaw(originalYaw);
-            mc.player.setPitch(originalPitch);
+            mc.player.setYaw(currentLook.yaw());
+            mc.player.setPitch(currentLook.pitch());
+
+            if (sentSpoofedRotation)
+            {
+                sendRotation(mc, currentLook.yaw(), currentLook.pitch());
+            }
         }
     }
 
     private static boolean applySneakState(MinecraftClient mc, boolean sneak)
     {
-        if (sneak && mc.player.isSneaking() == false)
+        if (sneak && mc.player.hasVehicle() == false && mc.player.isSneaking() == false && mc.player.networkHandler != null)
         {
             mc.player.setSneaking(true);
             mc.player.networkHandler.sendPacket(new ClientCommandC2SPacket(mc.player, ClientCommandC2SPacket.Mode.PRESS_SHIFT_KEY));
@@ -482,500 +648,63 @@ public class SchematicPrinter
 
     private static void restoreSneakState(MinecraftClient mc, boolean appliedSneak)
     {
-        if (appliedSneak && mc.player.input.sneaking == false)
+        if (appliedSneak && mc.player != null && (mc.player.input == null || mc.player.input.sneaking == false))
         {
             mc.player.setSneaking(false);
-            mc.player.networkHandler.sendPacket(new ClientCommandC2SPacket(mc.player, ClientCommandC2SPacket.Mode.RELEASE_SHIFT_KEY));
-        }
-    }
 
-    private static PlacementPlan getPlacementPlan(MinecraftClient mc, BlockState state, ItemStack stack, Hand hand,
-                                                  BlockPos pos, Vec3d hitPos, Direction fallbackSide)
-    {
-        PlacementPlan directPlan = getDirectPlacementPlan(state, pos, hitPos, fallbackSide);
-
-        if (directPlan != null)
-        {
-            return directPlan;
-        }
-
-        PlacementPlan simulatedPlan = getSimulatedPlacementPlan(mc, state, stack, hand, pos, hitPos, fallbackSide);
-
-        if (simulatedPlan != null)
-        {
-            return simulatedPlan;
-        }
-
-        Direction lookDirection = getPlacementLookDirection(state);
-        LookRotation rotation = lookDirection != null ? LookRotation.fromDirection(lookDirection) : null;
-        return new PlacementPlan(new BlockHitResult(hitPos, fallbackSide, pos, false), rotation, false);
-    }
-
-    private static PlacementPlan getDirectPlacementPlan(BlockState state, BlockPos pos, Vec3d hitPos, Direction fallbackSide)
-    {
-        Direction supportFace = getRequiredSupportFace(state);
-
-        if (supportFace != null)
-        {
-            BlockHitResult hitResult = getSupportFaceHitResult(pos, supportFace);
-            return new PlacementPlan(hitResult, LookRotation.fromDirection(supportFace.getOpposite()), true);
-        }
-
-        Direction redstoneLookDirection = getRedstonePlacementLookDirection(state);
-
-        if (redstoneLookDirection != null)
-        {
-            // Accurate-placement protocol data in hitPos is the primary state override.
-            // Rotation is kept as a fallback for protocol modes that cannot encode full state.
-            BlockHitResult hitResult = new BlockHitResult(hitPos, fallbackSide, pos, false);
-            return new PlacementPlan(hitResult, LookRotation.fromDirection(redstoneLookDirection), false);
-        }
-
-        PlacementPlan rotationPropertyPlan = getRotationPropertyPlacementPlan(state, pos, hitPos);
-
-        if (rotationPropertyPlan != null)
-        {
-            return rotationPropertyPlan;
-        }
-
-        return null;
-    }
-
-    private static PlacementPlan getRotationPropertyPlacementPlan(BlockState state, BlockPos pos, Vec3d hitPos)
-    {
-        if (state.contains(Properties.ROTATION) == false)
-        {
-            return null;
-        }
-
-        int rotation = state.get(Properties.ROTATION);
-        String className = state.getBlock().getClass().getSimpleName();
-
-        if (className.equals("BannerBlock") || className.equals("SignBlock") || className.equals("StandingSignBlock"))
-        {
-            rotation = (rotation + 8) & 15;
-        }
-
-        BlockHitResult hitResult = getStandingRotationHitResult(pos, hitPos);
-        return new PlacementPlan(hitResult, LookRotation.fromYaw(getYawForRotation(rotation)), true);
-    }
-
-    private static float getYawForRotation(int rotation)
-    {
-        int normalized = rotation & 15;
-        int distanceToZero = normalized > 8 ? 16 - normalized : normalized;
-        float sign = normalized > 8 ? -1.0F : 1.0F;
-
-        return Math.round(distanceToZero / 8.0F * 180.0F * sign);
-    }
-
-    private static BlockHitResult getStandingRotationHitResult(BlockPos pos, Vec3d encodedHitPos)
-    {
-        BlockPos supportPos = pos.down();
-        Vec3d supportHitPos = new Vec3d(encodedHitPos.x, pos.getY(), encodedHitPos.z);
-
-        return new BlockHitResult(supportHitPos, Direction.UP, supportPos, false);
-    }
-
-    private static Direction getRequiredSupportFace(BlockState state)
-    {
-        Direction wallMountSupportFace = getWallMountSupportFace(state);
-
-        if (wallMountSupportFace != null)
-        {
-            return wallMountSupportFace;
-        }
-
-        if (isWallAttachedBlock(state))
-        {
-            return getHorizontalSupportFace(state);
-        }
-
-        return null;
-    }
-
-    private static Direction getWallMountSupportFace(BlockState state)
-    {
-        if (state.contains(Properties.WALL_MOUNT_LOCATION) == false)
-        {
-            return null;
-        }
-
-        String location = state.get(Properties.WALL_MOUNT_LOCATION).toString().toLowerCase(Locale.ROOT);
-
-        if (location.contains("floor"))
-        {
-            return Direction.UP;
-        }
-
-        if (location.contains("ceiling"))
-        {
-            return Direction.DOWN;
-        }
-
-        if (location.contains("wall"))
-        {
-            return getHorizontalSupportFace(state);
-        }
-
-        return null;
-    }
-
-    private static boolean isWallAttachedBlock(BlockState state)
-    {
-        Block block = state.getBlock();
-        String className = block.getClass().getSimpleName();
-
-        return block instanceof LadderBlock ||
-               block instanceof WallBannerBlock ||
-               block instanceof WallSignBlock ||
-               block instanceof WallSkullBlock ||
-               block instanceof WallTorchBlock ||
-               (className.startsWith("Wall") || className.contains("WallTorch")) &&
-               (state.contains(Properties.HORIZONTAL_FACING) || state.contains(Properties.FACING));
-    }
-
-    private static Direction getHorizontalSupportFace(BlockState state)
-    {
-        if (state.contains(Properties.HORIZONTAL_FACING))
-        {
-            return state.get(Properties.HORIZONTAL_FACING);
-        }
-
-        if (state.contains(Properties.FACING))
-        {
-            Direction direction = state.get(Properties.FACING);
-            return direction.getAxis().isHorizontal() ? direction : null;
-        }
-
-        return null;
-    }
-
-    private static Direction getRedstonePlacementLookDirection(BlockState state)
-    {
-        if (isDirectionalRedstoneBlock(state) == false)
-        {
-            return null;
-        }
-
-        if (state.getBlock() instanceof ObserverBlock && state.contains(Properties.FACING))
-        {
-            return state.get(Properties.FACING);
-        }
-
-        return getPlacementLookDirection(state);
-    }
-
-    private static boolean isDirectionalRedstoneBlock(BlockState state)
-    {
-        Block block = state.getBlock();
-        String className = block.getClass().getSimpleName();
-
-        return block instanceof ObserverBlock ||
-               block instanceof RepeaterBlock ||
-               block instanceof ComparatorBlock ||
-               className.equals("DispenserBlock") ||
-               className.equals("DropperBlock") ||
-               className.equals("PistonBlock") ||
-               className.equals("StickyPistonBlock");
-    }
-
-    private static PlacementPlan getSimulatedPlacementPlan(MinecraftClient mc, BlockState targetState, ItemStack stack,
-                                                           Hand hand, BlockPos pos, Vec3d hitPos, Direction fallbackSide)
-    {
-        if ((stack.getItem() instanceof BlockItem) == false || targetState.getProperties().isEmpty())
-        {
-            return null;
-        }
-
-        BlockItem blockItem = (BlockItem) stack.getItem();
-        PlacementPlan bestPlan = null;
-        int bestScore = 0;
-        float originalYaw = mc.player.getYaw();
-        float originalPitch = mc.player.getPitch();
-        boolean originalSneaking = mc.player.isSneaking();
-
-        try
-        {
-            for (HitResultCandidate hitResultCandidate : getHitResultCandidates(targetState, pos, hitPos, fallbackSide))
+            if (mc.player.networkHandler != null)
             {
-                for (LookRotation rotation : LookRotation.CANDIDATES)
-                {
-                    mc.player.setYaw(rotation.yaw);
-                    mc.player.setPitch(rotation.pitch);
-                    mc.player.setSneaking(originalSneaking || hitResultCandidate.sneak);
-
-                    ItemPlacementContext ctx = new ItemPlacementContext(new ItemUsageContext(mc.player, hand, hitResultCandidate.hitResult));
-                    BlockState resultState = blockItem.getBlock().getPlacementState(ctx);
-                    int score = getPlacementMatchScore(targetState, resultState);
-
-                    if (score > bestScore)
-                    {
-                        bestScore = score;
-                        bestPlan = new PlacementPlan(hitResultCandidate.hitResult, rotation, hitResultCandidate.sneak);
-                    }
-                }
+                mc.player.networkHandler.sendPacket(new ClientCommandC2SPacket(mc.player, ClientCommandC2SPacket.Mode.RELEASE_SHIFT_KEY));
             }
         }
-        finally
-        {
-            mc.player.setYaw(originalYaw);
-            mc.player.setPitch(originalPitch);
-            mc.player.setSneaking(originalSneaking);
-        }
-
-        return bestScore > 1 ? bestPlan : null;
     }
 
-    private static List<HitResultCandidate> getHitResultCandidates(BlockState state, BlockPos pos, Vec3d hitPos, Direction fallbackSide)
+    private static final class AttemptResult
     {
-        List<HitResultCandidate> hitResults = new ArrayList<>();
-        List<Direction> sides = getSideCandidates(state, fallbackSide);
+        static final AttemptResult SKIPPED = new AttemptResult(AttemptOutcome.SKIPPED, null);
+        static final AttemptResult CONSUMED_TICK_BUDGET = new AttemptResult(AttemptOutcome.CONSUMED_TICK_BUDGET, null);
 
-        for (Direction side : sides)
+        final AttemptOutcome outcome;
+        @Nullable final ItemStack stack;
+
+        private AttemptResult(AttemptOutcome outcome, @Nullable ItemStack stack)
         {
-            addHitResult(hitResults, new BlockHitResult(hitPos, side, pos, false), false);
+            this.outcome = outcome;
+            this.stack = stack;
         }
 
-        return hitResults;
-    }
-
-    private static BlockHitResult getSupportFaceHitResult(BlockPos pos, Direction side)
-    {
-        BlockPos supportPos = pos.offset(side.getOpposite());
-        Vec3d supportHitPos = Vec3d.ofCenter(supportPos).add(
-                side.getOffsetX() * 0.5D,
-                side.getOffsetY() * 0.5D,
-                side.getOffsetZ() * 0.5D
-        );
-
-        return new BlockHitResult(supportHitPos, side, supportPos, false);
-    }
-
-    private static void addHitResult(List<HitResultCandidate> hitResults, BlockHitResult hitResult, boolean sneak)
-    {
-        for (HitResultCandidate existing : hitResults)
+        static AttemptResult needsBackpackPull(ItemStack stack)
         {
-            if (existing.hitResult.getBlockPos().equals(hitResult.getBlockPos()) &&
-                existing.hitResult.getSide() == hitResult.getSide())
-            {
-                return;
-            }
-        }
-
-        hitResults.add(new HitResultCandidate(hitResult, sneak));
-    }
-
-    private static List<Direction> getSideCandidates(BlockState state, Direction fallbackSide)
-    {
-        List<Direction> sides = new ArrayList<>();
-
-        if (state.contains(Properties.FACING))
-        {
-            addSideCandidate(sides, state.get(Properties.FACING));
-        }
-
-        if (state.contains(Properties.HORIZONTAL_FACING))
-        {
-            Direction direction = state.get(Properties.HORIZONTAL_FACING);
-            addSideCandidate(sides, direction);
-            addSideCandidate(sides, direction.getOpposite());
-        }
-
-        addSideCandidate(sides, fallbackSide);
-
-        for (Direction direction : Direction.values())
-        {
-            addSideCandidate(sides, direction);
-        }
-
-        return sides;
-    }
-
-    private static void addSideCandidate(List<Direction> sides, Direction side)
-    {
-        if (sides.contains(side) == false)
-        {
-            sides.add(side);
+            return new AttemptResult(AttemptOutcome.NEEDS_BACKPACK_PULL, stack);
         }
     }
 
-    private static int getPlacementMatchScore(BlockState targetState, BlockState resultState)
+    private record BackpackCandidate(BlockPos pos, ItemStack stack)
     {
-        if (resultState == null || resultState.getBlock() != targetState.getBlock())
-        {
-            return 0;
-        }
-
-        if (resultState.equals(targetState))
-        {
-            return 1000 + targetState.getProperties().size();
-        }
-
-        int score = 1;
-
-        for (Property<?> property : targetState.getProperties())
-        {
-            if (IGNORED_PLACEMENT_MATCH_PROPERTY_NAMES.contains(property.getName()))
-            {
-                continue;
-            }
-
-            if (resultState.contains(property))
-            {
-                if (propertyValuesEqual(targetState, resultState, property))
-                {
-                    ++score;
-                }
-                else
-                {
-                    score -= 2;
-                }
-            }
-        }
-
-        return score;
     }
 
-    private static <T extends Comparable<T>> boolean propertyValuesEqual(BlockState targetState, BlockState resultState, Property<T> property)
+    private record ItemStackKey(Item item, @Nullable NbtCompound nbt)
     {
-        return targetState.get(property).equals(resultState.get(property));
     }
 
-    private static Direction getPlacementLookDirection(BlockState state)
+    private static final class PendingSpoof
     {
-        if (state.contains(Properties.HORIZONTAL_FACING))
+        final WorldSchematic schematicWorld;
+        final BlockPos targetPos;
+        final BlockState stateSchematic;
+        final ItemStack stack;
+        final PlacementPlan plan;
+        final EasyPlaceProtocol protocol;
+
+        PendingSpoof(WorldSchematic schematicWorld, BlockPos targetPos, BlockState stateSchematic,
+                     ItemStack stack, PlacementPlan plan, EasyPlaceProtocol protocol)
         {
-            Direction direction = state.get(Properties.HORIZONTAL_FACING);
-
-            if (state.getBlock() instanceof StairsBlock)
-            {
-                return direction;
-            }
-
-            return direction.getOpposite();
-        }
-
-        if (state.contains(Properties.FACING))
-        {
-            if (state.getBlock() instanceof ObserverBlock)
-            {
-                return state.get(Properties.FACING);
-            }
-
-            return state.get(Properties.FACING).getOpposite();
-        }
-
-        if (state.contains(Properties.AXIS))
-        {
-            return getDirectionForAxis(state.get(Properties.AXIS));
-        }
-
-        if (state.contains(Properties.BLOCK_HALF))
-        {
-            return state.get(Properties.BLOCK_HALF) == BlockHalf.TOP ? Direction.DOWN : Direction.UP;
-        }
-
-        return null;
-    }
-
-    private static Direction getDirectionForAxis(Direction.Axis axis)
-    {
-        switch (axis)
-        {
-            case X:
-                return Direction.EAST;
-            case Y:
-                return Direction.UP;
-            case Z:
-                return Direction.SOUTH;
-        }
-
-        return Direction.SOUTH;
-    }
-
-    private static class LookRotation
-    {
-        private static final List<LookRotation> CANDIDATES = List.of(
-                fromDirection(Direction.SOUTH),
-                fromDirection(Direction.WEST),
-                fromDirection(Direction.NORTH),
-                fromDirection(Direction.EAST),
-                fromDirection(Direction.UP),
-                fromDirection(Direction.DOWN)
-        );
-
-        private final float yaw;
-        private final float pitch;
-
-        private LookRotation(float yaw, float pitch)
-        {
-            this.yaw = yaw;
-            this.pitch = pitch;
-        }
-
-        private static LookRotation fromDirection(Direction direction)
-        {
-            switch (direction)
-            {
-                case DOWN:
-                    return new LookRotation(0.0F, 90.0F);
-                case UP:
-                    return new LookRotation(0.0F, -90.0F);
-                case NORTH:
-                    return new LookRotation(180.0F, 0.0F);
-                case SOUTH:
-                    return new LookRotation(0.0F, 0.0F);
-                case WEST:
-                    return new LookRotation(90.0F, 0.0F);
-                case EAST:
-                    return new LookRotation(-90.0F, 0.0F);
-            }
-
-            return new LookRotation(0.0F, 0.0F);
-        }
-
-        private static LookRotation fromYaw(float yaw)
-        {
-            return new LookRotation(yaw, 0.0F);
-        }
-    }
-
-    private static class PlacementPlan
-    {
-        private final BlockHitResult hitResult;
-        private final LookRotation rotation;
-        private final boolean sneak;
-
-        private PlacementPlan(BlockHitResult hitResult, LookRotation rotation, boolean sneak)
-        {
-            this.hitResult = hitResult;
-            this.rotation = rotation;
-            this.sneak = sneak;
-        }
-    }
-
-    private static class HitResultCandidate
-    {
-        private final BlockHitResult hitResult;
-        private final boolean sneak;
-
-        private HitResultCandidate(BlockHitResult hitResult, boolean sneak)
-        {
-            this.hitResult = hitResult;
-            this.sneak = sneak;
-        }
-    }
-
-    private static class PlacementTarget
-    {
-        private final BlockPos pos;
-        private final BlockState state;
-
-        private PlacementTarget(BlockPos pos, BlockState state)
-        {
-            this.pos = pos;
-            this.state = state;
+            this.schematicWorld = schematicWorld;
+            this.targetPos = targetPos;
+            this.stateSchematic = stateSchematic;
+            this.stack = stack;
+            this.plan = plan;
+            this.protocol = protocol;
         }
     }
 }

@@ -12,6 +12,7 @@ import fi.dy.masa.litematica.data.SchematicHolder;
 import fi.dy.masa.litematica.render.LitematicaRenderer;
 import fi.dy.masa.litematica.render.OverlayRenderer;
 import fi.dy.masa.litematica.render.infohud.StatusInfoRenderer;
+import fi.dy.masa.litematica.render.schematic.WorldRendererSchematic;
 import fi.dy.masa.litematica.scheduler.TaskScheduler;
 import fi.dy.masa.litematica.scheduler.tasks.TaskPasteSchematicPerChunkBase;
 import fi.dy.masa.litematica.scheduler.tasks.TaskPasteSchematicPerChunkCommand;
@@ -19,6 +20,7 @@ import fi.dy.masa.litematica.scheduler.tasks.TaskPasteSchematicPerChunkDirect;
 import fi.dy.masa.litematica.scheduler.tasks.TaskPasteSchematicSetblockToMcfunction;
 import fi.dy.masa.litematica.schematic.LitematicaSchematic;
 import fi.dy.masa.litematica.schematic.placement.SubRegionPlacement.RequiredEnabled;
+import fi.dy.masa.litematica.schematic.verifier.SchematicVerifier;
 import fi.dy.masa.litematica.util.EntityUtils;
 import fi.dy.masa.litematica.util.PositionUtils;
 import fi.dy.masa.litematica.util.*;
@@ -31,6 +33,7 @@ import fi.dy.masa.malilib.config.options.ConfigHotkey;
 import fi.dy.masa.malilib.gui.GuiBase;
 import fi.dy.masa.malilib.gui.GuiConfirmAction;
 import fi.dy.masa.malilib.gui.Message.MessageType;
+import fi.dy.masa.malilib.gui.interfaces.IMessageConsumer;
 import fi.dy.masa.malilib.interfaces.IConfirmationListener;
 import fi.dy.masa.malilib.util.*;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
@@ -54,58 +57,102 @@ public class SchematicPlacementManager
     private final ArrayListMultimap<ChunkPos, SchematicPlacement> schematicsTouchingChunk = ArrayListMultimap.create();
     private final ArrayListMultimap<SubChunkPos, PlacementPart> touchedVolumesInSubChunk = ArrayListMultimap.create();
     private final Long2ObjectOpenHashMap<Set<SubChunkPos>> touchedSubChunksInChunks = new Long2ObjectOpenHashMap<>();
-    private final Set<ChunkPos> chunksToRebuild = new HashSet<>();
-    private final Set<ChunkPos> chunkRebuildQueue = new HashSet<>();
+    private final Object chunkQueueLock = new Object();
+    private final Set<ChunkPos> chunksToRebuild = new LinkedHashSet<>();
+    private final Set<ChunkPos> chunkRebuildQueue = new LinkedHashSet<>();
     private final LongOpenHashSet chunksToUnload = new LongOpenHashSet();
     private final Set<ChunkPos> chunksPreChange = new HashSet<>();
     private final List<SubChunkPos> visibleSubChunks = new ArrayList<>();
     private SubChunkPos lastVisibleSubChunksSortPos = new SubChunkPos(0, 0, 0);
     private boolean visibleSubChunksNeedsUpdate;
+    private boolean suppressPlacementUpdates;
 
     @Nullable
     private SchematicPlacement selectedPlacement;
 
     public boolean hasPendingRebuilds()
     {
-        return this.chunksToRebuild.isEmpty() == false;
+        synchronized (this.chunkQueueLock)
+        {
+            return this.chunksToRebuild.isEmpty() == false;
+        }
     }
 
     public boolean hasPendingRebuildFor(ChunkPos pos)
     {
-        return this.chunksToRebuild.contains(pos);
+        synchronized (this.chunkQueueLock)
+        {
+            return this.chunksToRebuild.contains(pos);
+        }
+    }
+
+    public boolean hasEnabledPlacementTouchingChunk(ChunkPos pos)
+    {
+        return pos != null && this.schematicsTouchingChunk.containsKey(pos);
     }
 
     public void setVisibleSubChunksNeedsUpdate()
     {
         this.visibleSubChunksNeedsUpdate = true;
+
+        LitematicaRenderer renderer = LitematicaRenderer.getInstance();
+
+        if (renderer != null)
+        {
+            WorldRendererSchematic worldRenderer = renderer.getWorldRenderer();
+
+            if (worldRenderer != null)
+            {
+                worldRenderer.markNeedsUpdate();
+            }
+        }
     }
 
     public void processQueuedChunks()
     {
-        if (this.chunksToUnload.isEmpty() == false)
+        long[] toUnload = null;
+
+        synchronized (this.chunkQueueLock)
+        {
+            if (this.chunksToUnload.isEmpty() == false)
+            {
+                toUnload = this.chunksToUnload.toLongArray();
+                this.chunksToUnload.clear();
+            }
+        }
+
+        if (toUnload != null)
         {
             WorldSchematic worldSchematic = SchematicWorldHandler.getSchematicWorld();
 
             if (worldSchematic != null)
             {
-                for (long posLong : this.chunksToUnload)
+                for (long posLong : toUnload)
                 {
                     this.unloadSchematicChunk(worldSchematic, ChunkPos.getPackedX(posLong), ChunkPos.getPackedZ(posLong));
                 }
             }
-
-            this.chunksToUnload.clear();
         }
 
-        //System.out.printf("processQueuedChunks, size: %d\n", this.chunksToRebuild.size());
-        if (this.chunkRebuildQueue.isEmpty() == false)
+        boolean hasQueuedRebuilds;
+
+        synchronized (this.chunkQueueLock)
+        {
+            hasQueuedRebuilds = this.chunkRebuildQueue.isEmpty() == false;
+        }
+
+        if (hasQueuedRebuilds)
         {
             ClientWorld worldClient = MinecraftClient.getInstance().world;
 
             if (worldClient == null)
             {
-                this.chunksToRebuild.clear();
-                this.chunkRebuildQueue.clear();
+                synchronized (this.chunkQueueLock)
+                {
+                    this.chunksToRebuild.clear();
+                    this.chunkRebuildQueue.clear();
+                }
+
                 return;
             }
 
@@ -116,21 +163,39 @@ public class SchematicPlacementManager
                 return;
             }
 
-            Iterator<ChunkPos> queueIterator = this.chunkRebuildQueue.iterator();
+            boolean processedAny = false;
 
-            while (queueIterator.hasNext())
+            while (true)
             {
                 if ((System.nanoTime() - DataManager.getClientTickStartTime()) >= 50000000L)
                 {
                     break;
                 }
 
-                ChunkPos pos = queueIterator.next();
+                ChunkPos pos;
+
+                synchronized (this.chunkQueueLock)
+                {
+                    Iterator<ChunkPos> queueIterator = this.chunkRebuildQueue.iterator();
+
+                    if (queueIterator.hasNext() == false)
+                    {
+                        break;
+                    }
+
+                    pos = queueIterator.next();
+                    queueIterator.remove();
+                }
+
+                processedAny = true;
 
                 if (this.schematicsTouchingChunk.containsKey(pos) == false)
                 {
-                    queueIterator.remove();
-                    this.chunksToRebuild.remove(pos);
+                    synchronized (this.chunkQueueLock)
+                    {
+                        this.chunksToRebuild.remove(pos);
+                    }
+
                     continue;
                 }
 
@@ -163,27 +228,40 @@ public class SchematicPlacementManager
                         worldSchematic.scheduleChunkRenders(pos.x, pos.z);
                     }
 
-                    this.chunksToRebuild.remove(pos);
+                    synchronized (this.chunkQueueLock)
+                    {
+                        this.chunksToRebuild.remove(pos);
+                    }
                 }
-
-                queueIterator.remove();
             }
 
-            LitematicaRenderer.getInstance().getWorldRenderer().markNeedsUpdate();
+            if (processedAny)
+            {
+                LitematicaRenderer.getInstance().getWorldRenderer().markNeedsUpdate();
+            }
         }
     }
 
     public void onClientChunkLoad(int chunkX, int chunkZ)
     {
         ChunkPos pos = new ChunkPos(chunkX, chunkZ);
-        this.chunkRebuildQueue.add(pos);
+
+        synchronized (this.chunkQueueLock)
+        {
+            this.chunkRebuildQueue.add(pos);
+        }
     }
 
     public void onClientChunkUnload(int chunkX, int chunkZ)
     {
         if (Configs.Generic.LOAD_ENTIRE_SCHEMATICS.getBooleanValue() == false)
         {
-            this.chunksToUnload.add(ChunkPos.toLong(chunkX, chunkZ));
+            long posLong = ChunkPos.toLong(chunkX, chunkZ);
+
+            synchronized (this.chunkQueueLock)
+            {
+                this.chunksToUnload.add(posLong);
+            }
         }
     }
 
@@ -194,7 +272,7 @@ public class SchematicPlacementManager
             //System.out.printf("unloading chunk at %d, %d\n", chunkX, chunkZ);
             worldSchematic.getChunkProvider().unloadChunk(chunkX, chunkZ);
             worldSchematic.scheduleChunkRenders(chunkX, chunkZ);
-            this.visibleSubChunksNeedsUpdate = true;
+            this.setVisibleSubChunksNeedsUpdate();
         }
     }
 
@@ -350,6 +428,7 @@ public class SchematicPlacementManager
 
         if (ret)
         {
+            SchematicVerifier.removeForPlacement(placement);
             placement.onRemoved();
 
             if (update)
@@ -428,7 +507,12 @@ public class SchematicPlacementManager
                     this.updateTouchedBoxesInChunk(pos);
                 }
 
-                this.chunksToUnload.remove(pos.toLong());
+                long posLong = pos.toLong();
+
+                synchronized (this.chunkQueueLock)
+                {
+                    this.chunksToUnload.remove(posLong);
+                }
             }
 
             this.markChunksForRebuild(placement);
@@ -451,7 +535,13 @@ public class SchematicPlacementManager
 
                 if (this.schematicsTouchingChunk.containsKey(pos) == false)
                 {
-                    this.chunksToUnload.add(pos.toLong());
+                    long posLong = pos.toLong();
+
+                    synchronized (this.chunkQueueLock)
+                    {
+                        this.chunksToUnload.add(posLong);
+                    }
+
                     it.remove();
                 }
             }
@@ -462,12 +552,22 @@ public class SchematicPlacementManager
 
     void onPrePlacementChange(SchematicPlacement placement)
     {
+        if (this.suppressPlacementUpdates)
+        {
+            return;
+        }
+
         this.chunksPreChange.clear();
         this.chunksPreChange.addAll(placement.getTouchedChunks());
     }
 
     void onPostPlacementChange(SchematicPlacement placement)
     {
+        if (this.suppressPlacementUpdates)
+        {
+            return;
+        }
+
         Set<ChunkPos> chunksPost = placement.getTouchedChunks();
         Set<ChunkPos> toRebuild = new HashSet<>(chunksPost);
 
@@ -483,7 +583,12 @@ public class SchematicPlacementManager
             if (this.schematicsTouchingChunk.containsKey(pos) == false)
             {
                 //System.out.printf("unloading: %s\n", pos);
-                this.chunksToUnload.add(pos.toLong());
+                long posLong = pos.toLong();
+
+                synchronized (this.chunkQueueLock)
+                {
+                    this.chunksToUnload.add(posLong);
+                }
             }
             else
             {
@@ -536,8 +641,8 @@ public class SchematicPlacementManager
                     for (Map.Entry<String, IntBoundingBox> entry : boxMap.entrySet())
                     {
                         IntBoundingBox bbOrig = entry.getValue();
-                        final int startCY = (bbOrig.minY >> 4);
-                        final int endCY = (bbOrig.maxY >> 4);
+                        final int startCY = Math.max(minChunkY, bbOrig.minY >> 4);
+                        final int endCY = Math.min(maxChunkY - 1, bbOrig.maxY >> 4);
 
                         for (int cy = startCY; cy <= endCY; ++cy)
                         {
@@ -583,14 +688,20 @@ public class SchematicPlacementManager
     void markChunksForRebuild(Collection<ChunkPos> chunks)
     {
         //System.out.printf("rebuilding %d chunks: %s\n", chunks.size(), chunks);
-        this.chunksToRebuild.addAll(chunks);
-        this.chunkRebuildQueue.addAll(chunks);
+        synchronized (this.chunkQueueLock)
+        {
+            this.chunksToRebuild.addAll(chunks);
+            this.chunkRebuildQueue.addAll(chunks);
+        }
     }
 
     public void markChunkForRebuild(ChunkPos pos)
     {
-        this.chunksToRebuild.add(pos);
-        this.chunkRebuildQueue.add(pos);
+        synchronized (this.chunkQueueLock)
+        {
+            this.chunksToRebuild.add(pos);
+            this.chunkRebuildQueue.add(pos);
+        }
     }
 
     private void onPlacementModified(SchematicPlacement placement)
@@ -748,18 +859,20 @@ public class SchematicPlacementManager
     {
         private final SchematicPlacement schematicPlacement;
         private final boolean changedBlocksOnly;
+        private final LayerRange layerRange;
 
-        public PasteToCommandsListener(SchematicPlacement schematicPlacement, boolean changedBlocksOnly)
+        public PasteToCommandsListener(SchematicPlacement schematicPlacement, boolean changedBlocksOnly, @Nullable LayerRange layerRange)
         {
             this.schematicPlacement = schematicPlacement;
             this.changedBlocksOnly = changedBlocksOnly;
+            this.layerRange = TaskPasteSchematicPerChunkBase.copyLayerRange(layerRange);
         }
 
         @Override
         public boolean onActionConfirmed()
         {
-            LayerRange range = DataManager.getRenderLayerRange();
-            TaskPasteSchematicSetblockToMcfunction task = new TaskPasteSchematicSetblockToMcfunction(Collections.singletonList(this.schematicPlacement), range, this.changedBlocksOnly);
+            TaskPasteSchematicSetblockToMcfunction task = new TaskPasteSchematicSetblockToMcfunction(
+                    Collections.singletonList(this.schematicPlacement), this.layerRange, this.changedBlocksOnly);
             TaskScheduler.getInstanceClient().scheduleTask(task, 1);
             return true;
         }
@@ -773,10 +886,103 @@ public class SchematicPlacementManager
 
     public void pastePlacementToWorld(final SchematicPlacement schematicPlacement, boolean changedBlocksOnly, boolean printMessage, MinecraftClient mc)
     {
+        this.pastePlacementToWorld(schematicPlacement, changedBlocksOnly, printMessage, DataManager.getRenderLayerRange(), mc);
+    }
+
+    public void pastePlacementToWorld(final SchematicPlacement schematicPlacement, boolean changedBlocksOnly, boolean printMessage, @Nullable LayerRange range, MinecraftClient mc)
+    {
+        SchematicPlacementBounds.PasteOperationMode mode = SchematicPlacementBounds.resolvePasteMode(
+                Configs.Generic.PASTE_TO_MCFUNCTION.getBooleanValue(),
+                mc.isIntegratedServerRunning());
+        this.pastePlacementToWorld(schematicPlacement, changedBlocksOnly, printMessage, range, mode, mc);
+    }
+
+    private static final IMessageConsumer NOOP_MESSAGE_CONSUMER = new IMessageConsumer()
+    {
+        @Override
+        public void addMessage(MessageType type, String messageKey, Object... args) {}
+
+        @Override
+        public void addMessage(MessageType type, int lifeTime, String messageKey, Object... args) {}
+    };
+
+    public SchematicPlacement createDetachedSnapshot(SchematicPlacement source)
+    {
+        SchematicPlacement copy = SchematicPlacement.createTemporary(source.getSchematic(), source.getOrigin());
+        copy.setName(source.getName());
+
+        boolean prevSuppress = this.suppressPlacementUpdates;
+        this.suppressPlacementUpdates = true;
+
+        try
+        {
+            if (source.getRotation() != net.minecraft.util.BlockRotation.NONE)
+            {
+                copy.setRotation(source.getRotation(), NOOP_MESSAGE_CONSUMER);
+            }
+
+            if (source.getMirror() != net.minecraft.util.BlockMirror.NONE)
+            {
+                copy.setMirror(source.getMirror(), NOOP_MESSAGE_CONSUMER);
+            }
+
+            if (source.ignoreEntities() != copy.ignoreEntities())
+            {
+                copy.toggleIgnoreEntities(NOOP_MESSAGE_CONSUMER);
+            }
+
+            if (source.isEnabled() != copy.isEnabled())
+            {
+                copy.setEnabled(source.isEnabled());
+            }
+
+            for (SubRegionPlacement origSub : source.getAllSubRegionsPlacements())
+            {
+                SubRegionPlacement copySub = copy.getRelativeSubRegionPlacement(origSub.getName());
+
+                if (copySub != null)
+                {
+                    copySub.setPos(origSub.getPos());
+                    copySub.setRotation(origSub.getRotation());
+                    copySub.setMirror(origSub.getMirror());
+                    copySub.setEnabled(origSub.isEnabled());
+                    copySub.setRenderingEnabled(origSub.isRenderingEnabled());
+
+                    if (origSub.ignoreEntities() != copySub.ignoreEntities())
+                    {
+                        copySub.toggleIgnoreEntities();
+                    }
+                }
+            }
+        }
+        finally
+        {
+            this.suppressPlacementUpdates = prevSuppress;
+        }
+
+        return copy;
+    }
+
+    public void pastePlacementToWorld(final SchematicPlacement schematicPlacement,
+                                      boolean changedBlocksOnly,
+                                      boolean printMessage,
+                                      @Nullable LayerRange range,
+                                      SchematicPlacementBounds.PasteOperationMode mode,
+                                      MinecraftClient mc)
+    {
         if (mc.player != null && EntityUtils.isCreativeMode(mc.player))
         {
             if (schematicPlacement != null)
             {
+                LitematicaSchematic schematic = schematicPlacement.getSchematic();
+
+                if (schematic == null || schematic.hasIncompleteRegions())
+                {
+                    String name = schematic != null ? schematic.getMetadata().getName() : schematicPlacement.getName();
+                    InfoUtils.showGuiOrInGameMessage(MessageType.ERROR, "Cannot paste schematic '%s': one or more sub-regions are missing or incomplete.", name);
+                    return;
+                }
+
                 /*
                 if (PositionUtils.isPlacementWithinWorld(mc.world, schematicPlacement, false) == false)
                 {
@@ -784,17 +990,24 @@ public class SchematicPlacementManager
                     return;
                 }
                 */
-                LayerRange range = DataManager.getRenderLayerRange();
+                LayerRange frozenRange = TaskPasteSchematicPerChunkBase.copyLayerRange(range);
 
-                if (Configs.Generic.PASTE_TO_MCFUNCTION.getBooleanValue())
+                if (mode == SchematicPlacementBounds.PasteOperationMode.EXPORT_MCFUNCTION)
                 {
-                    PasteToCommandsListener cl = new PasteToCommandsListener(schematicPlacement, changedBlocksOnly);
+                    PasteToCommandsListener cl = new PasteToCommandsListener(schematicPlacement, changedBlocksOnly, frozenRange);
                     GuiConfirmAction screen = new GuiConfirmAction(320, "Confirm paste to command files", cl, null, "Are you sure you want to paste the current placement as setblock commands into command/mcfunction files?");
                     GuiBase.openGui(screen);
                 }
-                else if (mc.isIntegratedServerRunning())
+                else if (mode == SchematicPlacementBounds.PasteOperationMode.DIRECT_PASTE)
                 {
-                    TaskPasteSchematicPerChunkBase task = new TaskPasteSchematicPerChunkDirect(Collections.singletonList(schematicPlacement), range, changedBlocksOnly);
+                    if (mc.isIntegratedServerRunning() == false)
+                    {
+                        InfoUtils.showGuiOrInGameMessage(MessageType.ERROR, "litematica.message.error.schematic_paste_failed");
+                        return;
+                    }
+
+                    SchematicPlacement snapshot = this.createDetachedSnapshot(schematicPlacement);
+                    TaskPasteSchematicPerChunkBase task = new TaskPasteSchematicPerChunkDirect(Collections.singletonList(snapshot), frozenRange, changedBlocksOnly);
                     TaskScheduler.getInstanceServer().scheduleTask(task, Configs.Generic.COMMAND_TASK_INTERVAL.getIntegerValue());
 
                     if (printMessage)
@@ -804,7 +1017,7 @@ public class SchematicPlacementManager
                 }
                 else
                 {
-                    TaskPasteSchematicPerChunkBase task = new TaskPasteSchematicPerChunkCommand(Collections.singletonList(schematicPlacement), range, changedBlocksOnly);
+                    TaskPasteSchematicPerChunkBase task = new TaskPasteSchematicPerChunkCommand(Collections.singletonList(schematicPlacement), frozenRange, changedBlocksOnly);
                     TaskScheduler.getInstanceClient().scheduleTask(task, Configs.Generic.COMMAND_TASK_INTERVAL.getIntegerValue());
 
                     if (printMessage)
@@ -832,11 +1045,20 @@ public class SchematicPlacementManager
         this.touchedVolumesInSubChunk.clear();
         this.touchedSubChunksInChunks.clear();
         this.chunksPreChange.clear();
-        this.chunksToRebuild.clear();
-        this.chunkRebuildQueue.clear();
-        this.chunksToUnload.clear();
+
+        synchronized (this.chunkQueueLock)
+        {
+            this.chunksToRebuild.clear();
+            this.chunkRebuildQueue.clear();
+            this.chunksToUnload.clear();
+        }
+
+        this.visibleSubChunks.clear();
+        this.lastVisibleSubChunksSortPos = new SubChunkPos(0, 0, 0);
+        this.visibleSubChunksNeedsUpdate = true;
 
         SchematicHolder.getInstance().clearLoadedSchematics();
+        OverlayRenderer.getInstance().updatePlacementCache();
     }
 
     public JsonObject toJson()

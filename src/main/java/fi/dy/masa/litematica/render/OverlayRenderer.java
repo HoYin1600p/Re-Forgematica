@@ -120,6 +120,11 @@ public class OverlayRenderer
 
     public void renderBoxes(MatrixStack matrices)
     {
+        if (this.mc == null || this.mc.world == null || this.mc.player == null)
+        {
+            return;
+        }
+
         SelectionManager sm = DataManager.getSelectionManager();
         AreaSelection currentSelection = sm.getCurrentSelection();
         boolean renderAreas = currentSelection != null && Configs.Visuals.ENABLE_AREA_SELECTION_RENDERING.getBooleanValue();
@@ -177,6 +182,12 @@ public class OverlayRenderer
                 {
                     SchematicPlacement schematicPlacement = entry.getKey();
                     ImmutableMap<String, Box> boxMap = entry.getValue();
+
+                    if (schematicPlacement == null || boxMap == null)
+                    {
+                        continue;
+                    }
+
                     boolean origin = schematicPlacement.getSelectedSubRegionPlacement() == null;
 
                     for (Map.Entry<String, Box> entryBox : boxMap.entrySet())
@@ -227,6 +238,11 @@ public class OverlayRenderer
     public void renderSelectionBox(Box box, BoxType boxType, float expand,
             float lineWidthBlockBox, float lineWidthArea, @Nullable SchematicPlacement placement, MatrixStack matrices)
     {
+        if (this.mc == null || this.mc.world == null || box == null)
+        {
+            return;
+        }
+
         BlockPos pos1 = box.getPos1();
         BlockPos pos2 = box.getPos2();
 
@@ -259,6 +275,10 @@ public class OverlayRenderer
                 colorZ = this.colorBoxPlacementSelected;
                 break;
             case PLACEMENT_UNSELECTED:
+                if (placement == null)
+                {
+                    return;
+                }
                 Color4f color = placement.getBoxesBBColor();
                 colorX = color;
                 colorY = color;
@@ -341,6 +361,11 @@ public class OverlayRenderer
 
     public void renderSchematicVerifierMismatches(MatrixStack matrices)
     {
+        if (this.mc == null || this.mc.world == null || this.mc.player == null)
+        {
+            return;
+        }
+
         SchematicPlacement placement = DataManager.getSchematicPlacementManager().getSelectedSchematicPlacement();
 
         if (placement != null && placement.hasVerifier())
@@ -352,6 +377,12 @@ public class OverlayRenderer
             if (list.isEmpty() == false)
             {
                 Entity entity = fi.dy.masa.malilib.util.EntityUtils.getCameraEntity();
+
+                if (entity == null)
+                {
+                    return;
+                }
+
                 List<BlockPos> posList = verifier.getSelectedMismatchBlockPositionsForRender();
                 BlockHitResult trace = RayTraceUtils.traceToPositions(posList, entity, 128);
                 BlockPos posLook = trace != null && trace.getType() == HitResult.Type.BLOCK ? trace.getBlockPos() : null;
@@ -438,7 +469,7 @@ public class OverlayRenderer
 
     public void renderHoverInfo(MinecraftClient mc, MatrixStack matrixStack)
     {
-        if (mc.world != null && mc.player != null)
+        if (mc != null && mc.world != null && mc.player != null)
         {
             boolean infoOverlayKeyActive = Hotkeys.RENDER_INFO_OVERLAY.getKeybind().isKeybindHeld();
             boolean verifierOverlayRendered = false;
@@ -455,8 +486,12 @@ public class OverlayRenderer
             if (renderBlockInfoLines || renderBlockInfoOverlay)
             {
                 Entity entity = fi.dy.masa.malilib.util.EntityUtils.getCameraEntity();
-                boolean targetFluids = Configs.InfoOverlays.INFO_OVERLAYS_TARGET_FLUIDS.getBooleanValue();
-                traceWrapper = RayTraceUtils.getGenericTrace(mc.world, entity, 10, true, targetFluids, false);
+
+                if (entity != null)
+                {
+                    boolean targetFluids = Configs.InfoOverlays.INFO_OVERLAYS_TARGET_FLUIDS.getBooleanValue();
+                    traceWrapper = RayTraceUtils.getGenericTrace(mc.world, entity, 10, true, targetFluids, false);
+                }
             }
 
             if (traceWrapper != null &&
@@ -501,11 +536,22 @@ public class OverlayRenderer
 
     private boolean renderVerifierOverlay(MinecraftClient mc, MatrixStack matrixStack)
     {
+        if (mc == null || mc.world == null)
+        {
+            return false;
+        }
+
         SchematicPlacement placement = DataManager.getSchematicPlacementManager().getSelectedSchematicPlacement();
 
         if (placement != null && placement.hasVerifier())
         {
             Entity entity = fi.dy.masa.malilib.util.EntityUtils.getCameraEntity();
+
+            if (entity == null)
+            {
+                return false;
+            }
+
             SchematicVerifier verifier = placement.getSchematicVerifier();
             List<BlockPos> posList = verifier.getSelectedMismatchBlockPositionsForRender();
             BlockHitResult trace = RayTraceUtils.traceToPositions(posList, entity, 128);
@@ -534,11 +580,16 @@ public class OverlayRenderer
 
     private void renderBlockInfoOverlay(RayTraceWrapper traceWrapper, MinecraftClient mc, MatrixStack matrixStack)
     {
+        if (mc == null || mc.world == null)
+        {
+            return;
+        }
+
         BlockState air = Blocks.AIR.getDefaultState();
         World worldSchematic = SchematicWorldHandler.getSchematicWorld();
         World worldClient = WorldUtils.getBestWorld(mc);
 
-        if (worldSchematic == null)
+        if (worldSchematic == null || worldClient == null)
         {
             return;
         }
@@ -610,6 +661,11 @@ public class OverlayRenderer
     {
         this.blockInfoLines.clear();
 
+        if (mc == null || mc.world == null)
+        {
+            return;
+        }
+
         BlockPos pos = traceWrapper.getBlockHitResult().getBlockPos();
         BlockState stateClient = mc.world.getBlockState(pos);
 
@@ -647,10 +703,20 @@ public class OverlayRenderer
 
     public void renderSchematicRebuildTargetingOverlay(MatrixStack matrixStack)
     {
+        if (this.mc == null || this.mc.world == null || this.mc.player == null)
+        {
+            return;
+        }
+
         RayTraceWrapper traceWrapper = null;
         Color4f color = null;
         boolean direction = false;
         Entity entity = fi.dy.masa.malilib.util.EntityUtils.getCameraEntity();
+
+        if (entity == null)
+        {
+            return;
+        }
 
         if (Hotkeys.SCHEMATIC_EDIT_BREAK_ALL.getKeybind().isKeybindHeld())
         {
@@ -685,7 +751,7 @@ public class OverlayRenderer
             direction = true;
         }
 
-        if (traceWrapper != null && traceWrapper.getHitType() == RayTraceWrapper.HitType.SCHEMATIC_BLOCK)
+        if (traceWrapper != null && color != null && traceWrapper.getHitType() == RayTraceWrapper.HitType.SCHEMATIC_BLOCK)
         {
             BlockHitResult trace = traceWrapper.getBlockHitResult();
             BlockPos pos = trace.getBlockPos();
