@@ -102,12 +102,12 @@ public class WidgetSchematicPlacement extends WidgetListEntryBase<SchematicPlace
     public void postRenderHovered(int mouseX, int mouseY, boolean selected, MatrixStack matrixStack)
     {
         if (this.placement.isLocked() &&
-            GuiBase.isMouseOver(mouseX, mouseY, this.x + this.buttonsStartX - 38, this.y + 6, 11, 11))
+            PlacementWidgetHelper.isIconHovered(mouseX, mouseY, this.x, this.y, this.buttonsStartX, 38))
         {
             PlacementWidgetHelper.drawIconHover(mouseX, mouseY, "litematica.hud.schematic_placement.hover_info.placement_locked", matrixStack);
         }
         else if (this.placement.isRegionPlacementModified() &&
-                 GuiBase.isMouseOver(mouseX, mouseY, this.x + this.buttonsStartX - 25, this.y + 6, 11, 11))
+                 PlacementWidgetHelper.isIconHovered(mouseX, mouseY, this.x, this.y, this.buttonsStartX, 25))
         {
             PlacementWidgetHelper.drawIconHover(mouseX, mouseY, "litematica.hud.schematic_placement.hover_info.placement_modified", matrixStack);
         }

@@ -98,13 +98,8 @@ public class WidgetListMaterialList extends WidgetListBase<MaterialListEntry, Wi
     {
         super.refreshBrowserEntries();
 
-        if (this.scrollbarRestored == false && lastScrollbarPosition <= this.scrollBar.getMaxValue())
-        {
-            // This needs to happen after the setMaxValue() has been called in reCreateListEntryWidgets()
-            this.scrollBar.setValue(lastScrollbarPosition);
-            this.scrollbarRestored = true;
-            this.reCreateListEntryWidgets();
-        }
+        this.scrollbarRestored = PlacementWidgetHelper.restoreScrollbarIfReady(
+                this.scrollbarRestored, this.scrollBar, lastScrollbarPosition, this::reCreateListEntryWidgets);
     }
 
     @Override

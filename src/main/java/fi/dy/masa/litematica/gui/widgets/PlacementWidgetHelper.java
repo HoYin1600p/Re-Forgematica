@@ -80,6 +80,42 @@ final class PlacementWidgetHelper
         RenderUtils.drawHoverText(mouseX, mouseY, List.of(StringUtils.translate(translationKey)), matrixStack);
     }
 
+    static fi.dy.masa.malilib.gui.widgets.WidgetSearchBar createDefaultSearchBar(int x, int y, int width)
+    {
+        return new fi.dy.masa.malilib.gui.widgets.WidgetSearchBar(
+                x + 2, y + 4, width - 14, 14, 0, Icons.FILE_ICON_SEARCH, fi.dy.masa.malilib.gui.LeftRight.LEFT);
+    }
+
+    static void drawRowHoverIfOver(
+            int mouseX, int mouseY, int x, int y, int buttonsStartX, int height, int offset,
+            List<String> text, MatrixStack matrixStack)
+    {
+        if (GuiBase.isMouseOver(mouseX, mouseY, x, y, buttonsStartX - offset, height))
+        {
+            RenderUtils.drawHoverText(mouseX, mouseY, text, matrixStack);
+        }
+    }
+
+    static boolean isIconHovered(int mouseX, int mouseY, int x, int y, int buttonsStartX, int rightOffset)
+    {
+        return GuiBase.isMouseOver(mouseX, mouseY, x + buttonsStartX - rightOffset, y + 6, 11, 11);
+    }
+
+    static boolean restoreScrollbarIfReady(
+            boolean alreadyRestored,
+            fi.dy.masa.malilib.gui.GuiScrollBar scrollBar,
+            int lastScrollbarPosition,
+            Runnable reCreateWidgets)
+    {
+        if (alreadyRestored == false && lastScrollbarPosition <= scrollBar.getMaxValue())
+        {
+            scrollBar.setValue(lastScrollbarPosition);
+            reCreateWidgets.run();
+            return true;
+        }
+        return alreadyRestored;
+    }
+
     static String formatEnabledName(String name, boolean enabled)
     {
         return (enabled ? GuiBase.TXT_GREEN : GuiBase.TXT_RED) + name;

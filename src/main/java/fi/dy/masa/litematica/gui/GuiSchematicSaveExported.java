@@ -42,70 +42,38 @@ public class GuiSchematicSaveExported extends GuiSchematicSaveBase
     }
 
     @Override
-    public File getDefaultDirectory()
-    {
-        return DataManager.getSchematicsBaseDirectory();
-    }
-
-    @Override
     protected IButtonActionListener createButtonListener(ButtonType type)
     {
-        return new ButtonListener(type, this);
+        if (type == ButtonType.SAVE)
+        {
+            return this.createSaveActionListener(GuiSchematicSaveExported::isValidOutputFileName, this::performExport);
+        }
+        return (button, mouseButton) -> {};
     }
 
-    private static class ButtonListener implements IButtonActionListener
+    private void performExport()
     {
-        private final GuiSchematicSaveExported gui;
-        private final ButtonType type;
-
-        public ButtonListener(ButtonType type, GuiSchematicSaveExported gui)
-        {
-            this.type = type;
-            this.gui = gui;
-        }
-
-        @Override
-        public void actionPerformedWithButton(ButtonBase button, int mouseButton)
-        {
-            if (this.type == ButtonType.SAVE)
-            {
-                this.gui.validateAndSaveTarget(ButtonListener::isValidOutputFileName, this::performExport);
-            }
-        }
-
-        private void performExport()
-        {
-            File dir = this.gui.getListWidget().getCurrentDirectory();
-            String fileName = this.gui.getTextFieldText();
-
-            if (this.gui.type == DirectoryEntryType.FILE)
-            {
-                File inDir = this.gui.dirSource;
-                String inFile = this.gui.inputFileName;
-                boolean override = GuiBase.isShiftDown();
-                boolean ignoreEntities = this.gui.checkboxIgnoreEntities.isChecked();
-                FileType fileType = FileType.fromFile(new File(inDir, inFile));
-
-                if (fileType == FileType.LITEMATICA_SCHEMATIC)
-                {
-                    if (this.gui.exportType == ExportType.SCHEMATIC)
+        this.convertSourceFile(this.type, this.dirSource, this.inputFileName,
+                "litematica.error.schematic_export.unsupported_type",
+                (inDir, inFile, outDir, outName, ignoreEntities, override, fileType) -> {
+                    if (fileType != FileType.LITEMATICA_SCHEMATIC)
                     {
-                        this.gui.addMessage(MessageType.ERROR, "litematica.error.schematic_export.unsupported_type", inFile);
+                        return false;
                     }
-                    else if (this.gui.exportType == ExportType.VANILLA &&
-                             WorldUtils.convertLitematicaSchematicToVanillaStructure(inDir, inFile, dir, fileName, ignoreEntities, override, this.gui))
+                    if (this.exportType == ExportType.SCHEMATIC)
                     {
-                        this.gui.reportSavedAndRefresh("litematica.message.schematic_exported_as", fileName);
+                        this.addMessage(MessageType.ERROR, "litematica.error.schematic_export.unsupported_type", inFile);
                     }
+                    else if (this.exportType == ExportType.VANILLA &&
+                             WorldUtils.convertLitematicaSchematicToVanillaStructure(inDir, inFile, outDir, outName, ignoreEntities, override, this))
+                    {
+                        this.reportSavedAndRefresh("litematica.message.schematic_exported_as", outName);
+                    }
+                    return true;
+                });
+    }
 
-                    return;
-                }
-            }
-
-            this.gui.addMessage(MessageType.ERROR, "litematica.error.schematic_export.unsupported_type", this.gui.inputFileName);
-        }
-
-        private static boolean isValidOutputFileName(File dir, String fileName)
+    private static boolean isValidOutputFileName(File dir, String fileName)
         {
             if (fileName.isEmpty() || fileName.equals(".") || fileName.equals(".."))
             {
@@ -132,5 +100,4 @@ public class GuiSchematicSaveExported extends GuiSchematicSaveBase
                 return false;
             }
         }
-    }
 }

@@ -173,13 +173,61 @@ public abstract class GuiSchematicSaveBase extends GuiSchematicBrowserBase imple
         this.textField.render(matrixStack, mouseX, mouseY, partialTicks);
     }
 
-    @Override
-    public void onSelectionChange(@Nullable DirectoryEntry entry)
+    private void setTextFromEntryIfFile(@Nullable DirectoryEntry entry)
     {
         if (entry != null && entry.getType() != DirectoryEntryType.DIRECTORY && entry.getType() != DirectoryEntryType.INVALID)
         {
             this.setTextFieldText(FileUtils.getNameWithoutExtension(entry.getName()));
         }
+    }
+
+    @FunctionalInterface
+    protected interface FileConvertAction
+    {
+        boolean convert(File inDir, String inFile, File outDir, String outName, boolean ignoreEntities, boolean override, fi.dy.masa.litematica.util.FileType fileType);
+    }
+
+    protected IButtonActionListener createSaveActionListener(
+            java.util.function.BiPredicate<File, String> validator,
+            Runnable onSave)
+    {
+        return (button, mouseButton) -> this.validateAndSaveTarget(validator, onSave);
+    }
+
+    protected void convertSourceFile(
+            DirectoryEntryType entryType,
+            File inDir,
+            String inFile,
+            String unsupportedErrorKey,
+            FileConvertAction converter)
+    {
+        if (entryType == DirectoryEntryType.FILE)
+        {
+            File outDir = this.getListWidget().getCurrentDirectory();
+            String outName = this.getTextFieldText();
+            boolean override = fi.dy.masa.malilib.gui.GuiBase.isShiftDown();
+            boolean ignoreEntities = this.checkboxIgnoreEntities.isChecked();
+            fi.dy.masa.litematica.util.FileType fileType = fi.dy.masa.litematica.util.FileType.fromFile(new File(inDir, inFile));
+
+            if (converter.convert(inDir, inFile, outDir, outName, ignoreEntities, override, fileType))
+            {
+                return;
+            }
+        }
+
+        this.addMessage(MessageType.ERROR, unsupportedErrorKey, inFile);
+    }
+
+    @Override
+    public File getDefaultDirectory()
+    {
+        return fi.dy.masa.litematica.data.DataManager.getSchematicsBaseDirectory();
+    }
+
+    @Override
+    public void onSelectionChange(@Nullable DirectoryEntry entry)
+    {
+        this.setTextFromEntryIfFile(entry);
     }
 
     @Override

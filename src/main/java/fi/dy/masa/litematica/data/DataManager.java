@@ -241,6 +241,30 @@ public class DataManager implements IDirectoryCache
         LAST_DIRECTORIES.put(context, dir);
     }
 
+    private static boolean loadValidatedStorageFile(File file, String label, java.util.function.Consumer<JsonObject> onValid)
+    {
+        if (file.exists() == false)
+        {
+            return true;
+        }
+
+        StorageScopeFileResolver.JsonValidationResult validation =
+                StorageScopeFileResolver.validateJsonObjectFile(file.toPath());
+
+        if (validation == StorageScopeFileResolver.JsonValidationResult.VALID)
+        {
+            JsonElement element = JsonUtils.parseJsonFile(file);
+
+            if (element != null && element.isJsonObject())
+            {
+                onValid.accept(element.getAsJsonObject());
+                return true;
+            }
+        }
+
+        return handleUnparseableStorageFile(file, label, validation);
+    }
+
     public static void load()
     {
         canSave = false;
@@ -256,76 +280,47 @@ public class DataManager implements IDirectoryCache
         createPlacementOnLoad = true;
 
         File file = getCurrentStorageFile(true);
-        boolean globalExists = file.exists();
-
-        if (globalExists == false)
-        {
-            canSaveGlobal = true;
-        }
-        else
-        {
-            StorageScopeFileResolver.JsonValidationResult validation =
-                    StorageScopeFileResolver.validateJsonObjectFile(file.toPath());
-
-            if (validation == StorageScopeFileResolver.JsonValidationResult.VALID)
+        canSaveGlobal = loadValidatedStorageFile(file, "global", root -> {
+            if (JsonUtils.hasObject(root, "last_directories"))
             {
-                JsonElement element = JsonUtils.parseJsonFile(file);
+                JsonObject obj = root.get("last_directories").getAsJsonObject();
 
-                if (element != null && element.isJsonObject())
+                for (Map.Entry<String, JsonElement> entry : obj.entrySet())
                 {
-                    canSaveGlobal = true;
-                    JsonObject root = element.getAsJsonObject();
+                    String name = entry.getKey();
+                    JsonElement el = entry.getValue();
 
-                    if (JsonUtils.hasObject(root, "last_directories"))
+                    if (el.isJsonPrimitive())
                     {
-                        JsonObject obj = root.get("last_directories").getAsJsonObject();
+                        File dir = new File(el.getAsString());
 
-                        for (Map.Entry<String, JsonElement> entry : obj.entrySet())
+                        if (dir.exists() && dir.isDirectory())
                         {
-                            String name = entry.getKey();
-                            JsonElement el = entry.getValue();
-
-                            if (el.isJsonPrimitive())
-                            {
-                                File dir = new File(el.getAsString());
-
-                                if (dir.exists() && dir.isDirectory())
-                                {
-                                    LAST_DIRECTORIES.put(name, dir);
-                                }
-                            }
+                            LAST_DIRECTORIES.put(name, dir);
                         }
                     }
-
-                    if (JsonUtils.hasString(root, "config_gui_tab"))
-                    {
-                        try
-                        {
-                            configGuiTab = ConfigGuiTab.valueOf(root.get("config_gui_tab").getAsString());
-                        }
-                        catch (Exception e)
-                        {
-                            configGuiTab = ConfigGuiTab.GENERIC;
-                        }
-
-                        if (configGuiTab == null)
-                        {
-                            configGuiTab = ConfigGuiTab.GENERIC;
-                        }
-                    }
-
-                    createPlacementOnLoad = JsonUtils.getBooleanOrDefault(root, "create_placement_on_load", true);
-                }
-                else
-                {
-                    canSaveGlobal = handleUnparseableStorageFile(file, "global", validation);
                 }
             }
-            else
+
+            if (JsonUtils.hasString(root, "config_gui_tab"))
             {
-                canSaveGlobal = handleUnparseableStorageFile(file, "global", validation);
+                try
+                {
+                    configGuiTab = ConfigGuiTab.valueOf(root.get("config_gui_tab").getAsString());
+                }
+                catch (Exception e)
+                {
+                    configGuiTab = ConfigGuiTab.GENERIC;
+                }
+
+                if (configGuiTab == null)
+                {
+                    configGuiTab = ConfigGuiTab.GENERIC;
+                }
             }
-        }
+
+            createPlacementOnLoad = JsonUtils.getBooleanOrDefault(root, "create_placement_on_load", true);
+        });
 
         canSave = true;
     }
@@ -549,37 +544,7 @@ public class DataManager implements IDirectoryCache
         ToolModeData.DELETE.fromJson(new JsonObject());
 
         File file = getCurrentStorageFile(false);
-        boolean dimExists = file.exists();
-
-        if (dimExists == false)
-        {
-            canSavePerDimension = true;
-        }
-        else
-        {
-            StorageScopeFileResolver.JsonValidationResult validation =
-                    StorageScopeFileResolver.validateJsonObjectFile(file.toPath());
-
-            if (validation == StorageScopeFileResolver.JsonValidationResult.VALID)
-            {
-                JsonElement element = JsonUtils.parseJsonFile(file);
-
-                if (element != null && element.isJsonObject())
-                {
-                    canSavePerDimension = true;
-                    JsonObject root = element.getAsJsonObject();
-                    this.fromJson(root);
-                }
-                else
-                {
-                    canSavePerDimension = handleUnparseableStorageFile(file, "per-dimension", validation);
-                }
-            }
-            else
-            {
-                canSavePerDimension = handleUnparseableStorageFile(file, "per-dimension", validation);
-            }
-        }
+        canSavePerDimension = loadValidatedStorageFile(file, "per-dimension", this::fromJson);
 
         OverlayRenderer.getInstance().updatePlacementCache();
     }

@@ -126,12 +126,7 @@ public class WidgetAreaSelectionEntry extends WidgetDirectoryEntry
             text.add(StringUtils.translate("litematica.gui.label.area_selection_box_count", count));
         }
 
-        int offset = 12;
-
-        if (GuiBase.isMouseOver(mouseX, mouseY, this.x, this.y, this.buttonsStartX - offset, this.height))
-        {
-            RenderUtils.drawHoverText(mouseX, mouseY, text, matrixStack);
-        }
+        PlacementWidgetHelper.drawRowHoverIfOver(mouseX, mouseY, this.x, this.y, this.buttonsStartX, this.height, 12, text, matrixStack);
     }
 
     private static class ButtonListener implements IButtonActionListener
