@@ -4,6 +4,7 @@ import fi.dy.masa.litematica.Litematica;
 import fi.dy.masa.litematica.data.DataManager;
 import fi.dy.masa.litematica.gui.GuiMainMenu.ButtonListenerChangeMenu;
 import fi.dy.masa.litematica.schematic.LitematicaSchematic;
+import fi.dy.masa.litematica.util.ConfigOptionListHelper;
 import fi.dy.masa.litematica.util.FileType;
 import fi.dy.masa.malilib.config.IConfigOptionList;
 import fi.dy.masa.malilib.config.IConfigOptionListEntry;
@@ -471,24 +472,7 @@ public class GuiSchematicManager extends GuiSchematicBrowserBase implements ISel
         @Override
         public IConfigOptionListEntry cycle(boolean forward)
         {
-            int id = this.ordinal();
-
-            if (forward)
-            {
-                if (++id >= values().length)
-                {
-                    id = 0;
-                }
-            }
-            else
-            {
-                if (--id < 0)
-                {
-                    id = values().length - 1;
-                }
-            }
-
-            return values()[id % values().length];
+            return ConfigOptionListHelper.cycle(values(), this.ordinal(), forward);
         }
 
         @Override
@@ -499,15 +483,7 @@ public class GuiSchematicManager extends GuiSchematicBrowserBase implements ISel
 
         public static ExportType fromStringStatic(String name)
         {
-            for (ExportType al : ExportType.values())
-            {
-                if (al.name().equalsIgnoreCase(name))
-                {
-                    return al;
-                }
-            }
-
-            return ExportType.VANILLA;
+            return ConfigOptionListHelper.fromString(values(), name, VANILLA);
         }
     }
 }

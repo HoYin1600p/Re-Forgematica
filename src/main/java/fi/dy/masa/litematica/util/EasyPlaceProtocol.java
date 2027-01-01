@@ -38,24 +38,7 @@ public enum EasyPlaceProtocol implements IConfigOptionListEntry
     @Override
     public IConfigOptionListEntry cycle(boolean forward)
     {
-        int id = this.ordinal();
-
-        if (forward)
-        {
-            if (++id >= values().length)
-            {
-                id = 0;
-            }
-        }
-        else
-        {
-            if (--id < 0)
-            {
-                id = values().length - 1;
-            }
-        }
-
-        return values()[id % values().length];
+        return ConfigOptionListHelper.cycle(values(), this.ordinal(), forward);
     }
 
     @Override
@@ -66,14 +49,6 @@ public enum EasyPlaceProtocol implements IConfigOptionListEntry
 
     public static EasyPlaceProtocol fromStringStatic(String name)
     {
-        for (EasyPlaceProtocol val : VALUES)
-        {
-            if (val.configString.equalsIgnoreCase(name))
-            {
-                return val;
-            }
-        }
-
-        return EasyPlaceProtocol.AUTO;
+        return ConfigOptionListHelper.fromString(values(), name, AUTO);
     }
 }

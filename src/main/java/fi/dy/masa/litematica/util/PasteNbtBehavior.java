@@ -33,24 +33,7 @@ public enum PasteNbtBehavior implements IConfigOptionListEntry
     @Override
     public IConfigOptionListEntry cycle(boolean forward)
     {
-        int id = this.ordinal();
-
-        if (forward)
-        {
-            if (++id >= values().length)
-            {
-                id = 0;
-            }
-        }
-        else
-        {
-            if (--id < 0)
-            {
-                id = values().length - 1;
-            }
-        }
-
-        return values()[id % values().length];
+        return ConfigOptionListHelper.cycle(values(), this.ordinal(), forward);
     }
 
     @Override
@@ -61,14 +44,6 @@ public enum PasteNbtBehavior implements IConfigOptionListEntry
 
     public static PasteNbtBehavior fromStringStatic(String name)
     {
-        for (PasteNbtBehavior val : PasteNbtBehavior.values())
-        {
-            if (val.configString.equalsIgnoreCase(name))
-            {
-                return val;
-            }
-        }
-
-        return PasteNbtBehavior.NONE;
+        return ConfigOptionListHelper.fromString(values(), name, NONE);
     }
 }

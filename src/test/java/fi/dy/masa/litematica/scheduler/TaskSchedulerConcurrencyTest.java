@@ -188,6 +188,38 @@ class TaskSchedulerConcurrencyTest
         assertSame(second, scheduler.getAllTasks().get(0));
     }
 
+    private static void awaitLatch(CountDownLatch latch, String label)
+    {
+        try
+        {
+            if (latch.await(5, SECONDS) == false)
+            {
+                throw new AssertionError("Timed out waiting to " + label);
+            }
+        }
+        catch (InterruptedException e)
+        {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    private static void runOnSingleThread(TaskScheduler scheduler, CountDownLatch entered, Runnable assertionsAfterEntry, CountDownLatch allowExit) throws Exception
+    {
+        ExecutorService pool = Executors.newSingleThreadExecutor();
+        try
+        {
+            Future<?> runFuture = pool.submit(scheduler::runTasks);
+            assertTrue(entered.await(5, SECONDS));
+            assertionsAfterEntry.run();
+            allowExit.countDown();
+            runFuture.get(5, SECONDS);
+        }
+        finally
+        {
+            pool.shutdownNow();
+        }
+    }
+
     @Test
     void deferredCancelDuringExecuteStopsExactlyOnceAfterExecuteReturns() throws Exception
     {
@@ -206,14 +238,7 @@ class TaskSchedulerConcurrencyTest
                 enteredExecute.countDown();
                 try
                 {
-                    if (allowExecuteExit.await(5, SECONDS) == false)
-                    {
-                        throw new AssertionError("Timed out waiting to exit execute()");
-                    }
-                }
-                catch (InterruptedException e)
-                {
-                    Thread.currentThread().interrupt();
+                    awaitLatch(allowExecuteExit, "exit execute()");
                 }
                 finally
                 {
@@ -237,30 +262,18 @@ class TaskSchedulerConcurrencyTest
 
         scheduler.scheduleTask(task, 1);
 
-        ExecutorService pool = Executors.newSingleThreadExecutor();
-        try
+        runOnSingleThread(scheduler, enteredExecute, () ->
         {
-            Future<?> runFuture = pool.submit(scheduler::runTasks);
-            assertTrue(enteredExecute.await(5, SECONDS));
-
             assertTrue(scheduler.removeTask(task));
-            // Duplicate removal while CANCELLED must return false.
             assertFalse(scheduler.removeTask(task));
             assertEquals(0, task.stopCount.get(), "stop() must wait until execute() finishes");
             assertTrue(scheduler.getAllTasks().isEmpty());
             assertFalse(scheduler.hasTask(task.getClass()));
+        }, allowExecuteExit);
 
-            allowExecuteExit.countDown();
-            runFuture.get(5, SECONDS);
-
-            assertFalse(stopCalledWhileExecuting.get());
-            assertEquals(1, task.stopCount.get());
-            assertTrue(scheduler.getAllTasks().isEmpty());
-        }
-        finally
-        {
-            pool.shutdownNow();
-        }
+        assertFalse(stopCalledWhileExecuting.get());
+        assertEquals(1, task.stopCount.get());
+        assertTrue(scheduler.getAllTasks().isEmpty());
     }
 
     @Test
@@ -281,14 +294,7 @@ class TaskSchedulerConcurrencyTest
                 enteredInit.countDown();
                 try
                 {
-                    if (allowInitExit.await(5, SECONDS) == false)
-                    {
-                        throw new AssertionError("Timed out waiting to exit init()");
-                    }
-                }
-                catch (InterruptedException e)
-                {
-                    Thread.currentThread().interrupt();
+                    awaitLatch(allowInitExit, "exit init()");
                 }
                 finally
                 {
@@ -312,26 +318,15 @@ class TaskSchedulerConcurrencyTest
 
         scheduler.scheduleTask(task, 1);
 
-        ExecutorService pool = Executors.newSingleThreadExecutor();
-        try
+        runOnSingleThread(scheduler, enteredInit, () ->
         {
-            Future<?> runFuture = pool.submit(scheduler::runTasks);
-            assertTrue(enteredInit.await(5, SECONDS));
-
             assertTrue(scheduler.removeTask(task));
             assertEquals(0, task.stopCount.get());
+        }, allowInitExit);
 
-            allowInitExit.countDown();
-            runFuture.get(5, SECONDS);
-
-            assertFalse(stopCalledWhileInitializing.get());
-            assertEquals(0, task.executeCount.get());
-            assertEquals(1, task.stopCount.get());
-        }
-        finally
-        {
-            pool.shutdownNow();
-        }
+        assertFalse(stopCalledWhileInitializing.get());
+        assertEquals(0, task.executeCount.get());
+        assertEquals(1, task.stopCount.get());
     }
 
     @Test
@@ -352,11 +347,7 @@ class TaskSchedulerConcurrencyTest
                 enteredExecute.countDown();
                 try
                 {
-                    allowExecuteExit.await(5, SECONDS);
-                }
-                catch (InterruptedException e)
-                {
-                    Thread.currentThread().interrupt();
+                    awaitLatch(allowExecuteExit, "exit execute()");
                 }
                 finally
                 {
@@ -384,34 +375,21 @@ class TaskSchedulerConcurrencyTest
         scheduler.scheduleTask(runningTask, 1);
         scheduler.scheduleTask(activeIdleTask, 10);
 
-        // Execute once on runner thread so activeIdleTask is active and pending; runningTask blocks inside execute().
-        ExecutorService pool = Executors.newSingleThreadExecutor();
-        try
+        runOnSingleThread(scheduler, enteredExecute, () ->
         {
-            Future<?> runFuture = pool.submit(scheduler::runTasks);
-            assertTrue(enteredExecute.await(5, SECONDS));
-
             scheduler.scheduleTask(queuedTask, 1);
             scheduler.clearTasks();
 
-            // Active idle and queued tasks stop immediately; runningTask waits until execute() exits.
             assertEquals(1, activeIdleTask.stopCount.get());
             assertEquals(1, queuedTask.stopCount.get());
             assertEquals(0, runningTask.stopCount.get());
+        }, allowExecuteExit);
 
-            allowExecuteExit.countDown();
-            runFuture.get(5, SECONDS);
-
-            assertFalse(stopOverlap.get());
-            assertEquals(1, runningTask.stopCount.get());
-            assertEquals(1, activeIdleTask.stopCount.get());
-            assertEquals(1, queuedTask.stopCount.get());
-            assertTrue(scheduler.getAllTasks().isEmpty());
-        }
-        finally
-        {
-            pool.shutdownNow();
-        }
+        assertFalse(stopOverlap.get());
+        assertEquals(1, runningTask.stopCount.get());
+        assertEquals(1, activeIdleTask.stopCount.get());
+        assertEquals(1, queuedTask.stopCount.get());
+        assertTrue(scheduler.getAllTasks().isEmpty());
     }
 
     @Test
@@ -581,18 +559,7 @@ class TaskSchedulerConcurrencyTest
             public void init()
             {
                 enteredInit.countDown();
-                try
-                {
-                    if (allowInitExit.await(5, SECONDS) == false)
-                    {
-                        throw new AssertionError("Timed out waiting to exit init()");
-                    }
-                }
-                catch (InterruptedException e)
-                {
-                    Thread.currentThread().interrupt();
-                }
-
+                awaitLatch(allowInitExit, "exit init()");
                 super.init();
             }
         };
@@ -601,29 +568,18 @@ class TaskSchedulerConcurrencyTest
         scheduler.scheduleTask(blocker, 1);
         scheduler.scheduleTask(queuedInBatch, 1);
 
-        ExecutorService pool = Executors.newSingleThreadExecutor();
-        try
+        runOnSingleThread(scheduler, enteredInit, () ->
         {
-            Future<?> runFuture = pool.submit(scheduler::runTasks);
-            assertTrue(enteredInit.await(5, SECONDS));
-
             assertTrue(scheduler.removeTask(queuedInBatch));
             assertEquals(0, queuedInBatch.initCount.get(), "Cancelled UNINITIALIZED task must never call init()");
             assertEquals(1, queuedInBatch.stopCount.get());
+        }, allowInitExit);
 
-            allowInitExit.countDown();
-            runFuture.get(5, SECONDS);
-
-            assertEquals(0, queuedInBatch.initCount.get());
-            assertEquals(0, queuedInBatch.executeCount.get());
-            assertEquals(1, queuedInBatch.stopCount.get());
-            assertEquals(1, blocker.initCount.get());
-            assertEquals(1, blocker.executeCount.get());
-        }
-        finally
-        {
-            pool.shutdownNow();
-        }
+        assertEquals(0, queuedInBatch.initCount.get());
+        assertEquals(0, queuedInBatch.executeCount.get());
+        assertEquals(1, queuedInBatch.stopCount.get());
+        assertEquals(1, blocker.initCount.get());
+        assertEquals(1, blocker.executeCount.get());
     }
 
     @Test
@@ -685,18 +641,7 @@ class TaskSchedulerConcurrencyTest
             public boolean execute()
             {
                 enteredExecute.countDown();
-                try
-                {
-                    if (allowExecuteExit.await(5, SECONDS) == false)
-                    {
-                        throw new AssertionError("Timed out waiting to exit execute()");
-                    }
-                }
-                catch (InterruptedException e)
-                {
-                    Thread.currentThread().interrupt();
-                }
-
+                awaitLatch(allowExecuteExit, "exit execute()");
                 this.finished = true;
                 return true;
             }
@@ -720,27 +665,16 @@ class TaskSchedulerConcurrencyTest
 
         scheduler.scheduleTask(task, 1);
 
-        ExecutorService pool = Executors.newSingleThreadExecutor();
-        try
+        runOnSingleThread(scheduler, enteredExecute, () ->
         {
-            Future<?> runFuture = pool.submit(scheduler::runTasks);
-            assertTrue(enteredExecute.await(5, SECONDS));
-
             assertTrue(scheduler.removeTask(task));
             assertEquals(0, task.stopCount.get());
+        }, allowExecuteExit);
 
-            allowExecuteExit.countDown();
-            runFuture.get(5, SECONDS);
-
-            assertEquals(List.of("markCancelled", "stop"), events);
-            assertEquals(0, completedCount.get());
-            assertEquals(1, abortedCount.get());
-            assertEquals(1, task.stopCount.get());
-        }
-        finally
-        {
-            pool.shutdownNow();
-        }
+        assertEquals(List.of("markCancelled", "stop"), events);
+        assertEquals(0, completedCount.get());
+        assertEquals(1, abortedCount.get());
+        assertEquals(1, task.stopCount.get());
     }
 
     @Test

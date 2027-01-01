@@ -94,16 +94,22 @@ class AtomicFileWriterTest
         assertNoTempFiles(this.tempDir);
     }
 
-    @Test
-    void writeNewOnlyFallsBackToCreateNewCopyOnFileSystemException() throws IOException
+    private void assertFallbackWriteSucceeds(String fileName, String payload, boolean useFileSystemException) throws IOException
     {
-        Path target = this.tempDir.resolve("fallback_fs.litematic");
-        byte[] expected = "fallback-filesystem-payload".getBytes(StandardCharsets.UTF_8);
+        Path target = this.tempDir.resolve(fileName);
+        byte[] expected = utf8(payload);
 
         boolean created = AtomicFileWriter.writeNewOnly(
                 target,
                 out -> out.write(expected),
-                (link, existing) -> { throw new FileSystemException(link.toString(), existing.toString(), "Operation not permitted"); },
+                (link, existing) ->
+                {
+                    if (useFileSystemException)
+                    {
+                        throw new FileSystemException(link.toString(), existing.toString(), "Operation not permitted");
+                    }
+                    throw new UnsupportedOperationException("no hard links");
+                },
                 Files::newInputStream);
 
         assertTrue(created);
@@ -112,20 +118,15 @@ class AtomicFileWriterTest
     }
 
     @Test
+    void writeNewOnlyFallsBackToCreateNewCopyOnFileSystemException() throws IOException
+    {
+        this.assertFallbackWriteSucceeds("fallback_fs.litematic", "fallback-filesystem-payload", true);
+    }
+
+    @Test
     void writeNewOnlyFallsBackToCreateNewCopyOnUnsupportedOperationException() throws IOException
     {
-        Path target = this.tempDir.resolve("fallback_unsupported.litematic");
-        byte[] expected = "fallback-unsupported-payload".getBytes(StandardCharsets.UTF_8);
-
-        boolean created = AtomicFileWriter.writeNewOnly(
-                target,
-                out -> out.write(expected),
-                (link, existing) -> { throw new UnsupportedOperationException("no hard links"); },
-                Files::newInputStream);
-
-        assertTrue(created);
-        assertArrayEquals(expected, Files.readAllBytes(target));
-        assertNoTempFiles(this.tempDir);
+        this.assertFallbackWriteSucceeds("fallback_unsupported.litematic", "fallback-unsupported-payload", false);
     }
 
     @Test
@@ -204,78 +205,73 @@ class AtomicFileWriterTest
         assertNoTempFiles(this.tempDir);
     }
 
-    @Test
-    void writeNewOnlyFallbackCleansUpPartialDestinationAfterCreation() throws IOException
+    private static byte[] utf8(String text)
     {
-        Path target = this.tempDir.resolve("partial_fallback.litematic");
+        return text.getBytes(StandardCharsets.UTF_8);
+    }
 
-        assertThrows(IOException.class, () ->
+    private static AtomicFileWriter.StreamOpener failingCopyOpener(RuntimeException runtimeFailure, IOException ioFailure)
+    {
+        return new AtomicFileWriter.StreamOpener()
+        {
+            @Override
+            public InputStream openInput(Path source) throws IOException
+            {
+                return Files.newInputStream(source);
+            }
+
+            @Override
+            public OutputStream openCreateNewOutput(Path destination) throws IOException
+            {
+                OutputStream real = Files.newOutputStream(destination, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
+                return new FilterOutputStream(real)
+                {
+                    @Override
+                    public void write(byte[] b, int off, int len) throws IOException
+                    {
+                        if (runtimeFailure != null)
+                        {
+                            throw runtimeFailure;
+                        }
+                        throw ioFailure;
+                    }
+                };
+            }
+        };
+    }
+
+    private void assertWriteNewFallbackFailsAndCleansUp(
+            String fileName,
+            Class<? extends Throwable> expectedType,
+            RuntimeException runtimeFailure,
+            IOException ioFailure) throws IOException
+    {
+        Path target = this.tempDir.resolve(fileName);
+
+        assertThrows(expectedType, () ->
                 AtomicFileWriter.writeNewOnly(
                         target,
-                        out -> out.write("our-payload".getBytes(StandardCharsets.UTF_8)),
+                        out -> out.write(utf8("our-payload")),
                         (link, existing) -> { throw new UnsupportedOperationException("no hard links"); },
-                        new AtomicFileWriter.StreamOpener()
-                        {
-                            @Override
-                            public InputStream openInput(Path source) throws IOException
-                            {
-                                return Files.newInputStream(source);
-                            }
-
-                            @Override
-                            public OutputStream openCreateNewOutput(Path destination) throws IOException
-                            {
-                                OutputStream real = Files.newOutputStream(destination, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
-                                return new FilterOutputStream(real)
-                                {
-                                    @Override
-                                    public void write(byte[] b, int off, int len) throws IOException
-                                    {
-                                        throw new IOException("simulated mid-copy failure");
-                                    }
-                                };
-                            }
-                        }));
+                        failingCopyOpener(runtimeFailure, ioFailure)));
 
         assertTrue(Files.notExists(target));
         assertNoTempFiles(this.tempDir);
     }
 
     @Test
+    void writeNewOnlyFallbackCleansUpPartialDestinationAfterCreation() throws IOException
+    {
+        this.assertWriteNewFallbackFailsAndCleansUp(
+                "partial_fallback.litematic", IOException.class, null, new IOException("simulated mid-copy failure"));
+    }
+
+    @Test
     void writeNewOnlyFallbackCleansUpPartialDestinationOnRuntimeException() throws IOException
     {
-        Path target = this.tempDir.resolve("partial_fallback_runtime.litematic");
-
-        assertThrows(IllegalStateException.class, () ->
-                AtomicFileWriter.writeNewOnly(
-                        target,
-                        out -> out.write("our-payload".getBytes(StandardCharsets.UTF_8)),
-                        (link, existing) -> { throw new UnsupportedOperationException("no hard links"); },
-                        new AtomicFileWriter.StreamOpener()
-                        {
-                            @Override
-                            public InputStream openInput(Path source) throws IOException
-                            {
-                                return Files.newInputStream(source);
-                            }
-
-                            @Override
-                            public OutputStream openCreateNewOutput(Path destination) throws IOException
-                            {
-                                OutputStream real = Files.newOutputStream(destination, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
-                                return new FilterOutputStream(real)
-                                {
-                                    @Override
-                                    public void write(byte[] b, int off, int len)
-                                    {
-                                        throw new IllegalStateException("simulated runtime failure");
-                                    }
-                                };
-                            }
-                        }));
-
-        assertTrue(Files.notExists(target));
-        assertNoTempFiles(this.tempDir);
+        this.assertWriteNewFallbackFailsAndCleansUp(
+                "partial_fallback_runtime.litematic", IllegalStateException.class,
+                new IllegalStateException("simulated runtime failure"), null);
     }
 
     @Test

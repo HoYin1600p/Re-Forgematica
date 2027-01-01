@@ -32,24 +32,7 @@ public enum BlockInfoAlignment implements IConfigOptionListEntry
     @Override
     public IConfigOptionListEntry cycle(boolean forward)
     {
-        int id = this.ordinal();
-
-        if (forward)
-        {
-            if (++id >= values().length)
-            {
-                id = 0;
-            }
-        }
-        else
-        {
-            if (--id < 0)
-            {
-                id = values().length - 1;
-            }
-        }
-
-        return values()[id % values().length];
+        return ConfigOptionListHelper.cycle(values(), this.ordinal(), forward);
     }
 
     @Override
@@ -60,14 +43,6 @@ public enum BlockInfoAlignment implements IConfigOptionListEntry
 
     public static BlockInfoAlignment fromStringStatic(String name)
     {
-        for (BlockInfoAlignment aligment : BlockInfoAlignment.values())
-        {
-            if (aligment.configString.equalsIgnoreCase(name))
-            {
-                return aligment;
-            }
-        }
-
-        return BlockInfoAlignment.CENTER;
+        return ConfigOptionListHelper.fromString(values(), name, CENTER);
     }
 }

@@ -113,10 +113,10 @@ public class SchematicPlacingUtils
                             Map<BlockPos, OrderedTick<Fluid>> scheduledFluidTicks = schematic.getScheduledFluidTicksForRegion(regionName);
 
                             if (placeBlocksWithinChunk(new ChunkBlockPlacementContext(
-                                    world, chunkPos, regionName, container, blockEntityMap,
-                                    origin, schematicPlacement, placement, scheduledBlockTicks,
-                                    scheduledFluidTicks, replace, notifyNeighbors,
-                                    layerBoundsSnapshot, changedBlocksOnly)) == false)
+                                    world, chunkPos, regionName, schematicPlacement)
+                                    .withRegionData(container, blockEntityMap, origin, placement)
+                                    .withScheduledTicks(scheduledBlockTicks, scheduledFluidTicks)
+                                    .withOptions(replace, notifyNeighbors, layerBoundsSnapshot, changedBlocksOnly)) == false)
                             {
                                 allSuccess = false;
                                 Litematica.logger.warn("Invalid/missing schematic data in schematic '{}' for sub-region '{}'", schematic.getMetadata().getName(), regionName);
@@ -167,10 +167,10 @@ public class SchematicPlacingUtils
                                                  ReplaceBehavior replace, boolean notifyNeighbors)
     {
         return placeBlocksWithinChunk(new ChunkBlockPlacementContext(
-                world, chunkPos, regionName, container, blockEntityMap,
-                origin, schematicPlacement, placement, scheduledBlockTicks,
-                scheduledFluidTicks, replace, notifyNeighbors,
-                null, false));
+                world, chunkPos, regionName, schematicPlacement)
+                .withRegionData(container, blockEntityMap, origin, placement)
+                .withScheduledTicks(scheduledBlockTicks, scheduledFluidTicks)
+                .withOptions(replace, notifyNeighbors, null, false));
     }
 
     private static final class ChunkBlockPlacementContext
@@ -178,44 +178,80 @@ public class SchematicPlacingUtils
         final World world;
         final ChunkPos chunkPos;
         final String regionName;
-        final LitematicaBlockStateContainer container;
-        final Map<BlockPos, NbtCompound> blockEntityMap;
-        final BlockPos origin;
         final SchematicPlacement schematicPlacement;
-        final SubRegionPlacement placement;
-        @Nullable final Map<BlockPos, OrderedTick<Block>> scheduledBlockTicks;
-        @Nullable final Map<BlockPos, OrderedTick<Fluid>> scheduledFluidTicks;
-        final ReplaceBehavior replace;
-        final boolean notifyNeighbors;
-        @Nullable final SchematicPlacementBounds.LayerBoundsSnapshot layerBoundsSnapshot;
-        final boolean changedBlocksOnly;
+        LitematicaBlockStateContainer container;
+        Map<BlockPos, NbtCompound> blockEntityMap;
+        BlockPos origin;
+        SubRegionPlacement placement;
+        @Nullable Map<BlockPos, OrderedTick<Block>> scheduledBlockTicks;
+        @Nullable Map<BlockPos, OrderedTick<Fluid>> scheduledFluidTicks;
+        ReplaceBehavior replace;
+        boolean notifyNeighbors;
+        @Nullable SchematicPlacementBounds.LayerBoundsSnapshot layerBoundsSnapshot;
+        boolean changedBlocksOnly;
 
-        ChunkBlockPlacementContext(World world, ChunkPos chunkPos, String regionName,
-                                   LitematicaBlockStateContainer container,
-                                   Map<BlockPos, NbtCompound> blockEntityMap,
-                                   BlockPos origin,
-                                   SchematicPlacement schematicPlacement,
-                                   SubRegionPlacement placement,
-                                   @Nullable Map<BlockPos, OrderedTick<Block>> scheduledBlockTicks,
-                                   @Nullable Map<BlockPos, OrderedTick<Fluid>> scheduledFluidTicks,
-                                   ReplaceBehavior replace, boolean notifyNeighbors,
-                                   @Nullable SchematicPlacementBounds.LayerBoundsSnapshot layerBoundsSnapshot,
-                                   boolean changedBlocksOnly)
+        ChunkBlockPlacementContext(World world, ChunkPos chunkPos, String regionName, SchematicPlacement schematicPlacement)
         {
             this.world = world;
             this.chunkPos = chunkPos;
             this.regionName = regionName;
+            this.schematicPlacement = schematicPlacement;
+        }
+
+        ChunkBlockPlacementContext withRegionData(LitematicaBlockStateContainer container,
+                                                  Map<BlockPos, NbtCompound> blockEntityMap,
+                                                  BlockPos origin,
+                                                  SubRegionPlacement placement)
+        {
             this.container = container;
             this.blockEntityMap = blockEntityMap;
             this.origin = origin;
-            this.schematicPlacement = schematicPlacement;
             this.placement = placement;
+            return this;
+        }
+
+        ChunkBlockPlacementContext withScheduledTicks(@Nullable Map<BlockPos, OrderedTick<Block>> scheduledBlockTicks,
+                                                      @Nullable Map<BlockPos, OrderedTick<Fluid>> scheduledFluidTicks)
+        {
             this.scheduledBlockTicks = scheduledBlockTicks;
             this.scheduledFluidTicks = scheduledFluidTicks;
+            return this;
+        }
+
+        ChunkBlockPlacementContext withOptions(ReplaceBehavior replace, boolean notifyNeighbors,
+                                               @Nullable SchematicPlacementBounds.LayerBoundsSnapshot layerBoundsSnapshot,
+                                               boolean changedBlocksOnly)
+        {
             this.replace = replace;
             this.notifyNeighbors = notifyNeighbors;
             this.layerBoundsSnapshot = layerBoundsSnapshot;
             this.changedBlocksOnly = changedBlocksOnly;
+            return this;
+        }
+    }
+
+    private static final class ChunkPlacementRunState
+    {
+        final SchematicPlacementBounds.ClampedBox clamped;
+        final BlockRotation rotationCombined;
+        final BlockMirror mirrorMain;
+        final BlockMirror mirrorSub;
+        final boolean ignoreInventories;
+        final boolean hasScheduledTicks;
+        final Set<BlockPos> acceptedLocalPositions;
+        final BlockPos.Mutable posMutable = new BlockPos.Mutable();
+
+        ChunkPlacementRunState(ChunkBlockPlacementContext ctx, SchematicPlacementBounds.ClampedBox clamped)
+        {
+            this.clamped = clamped;
+            this.rotationCombined = ctx.schematicPlacement.getRotation().rotate(ctx.placement.getRotation());
+            this.mirrorMain = ctx.schematicPlacement.getMirror();
+            this.mirrorSub = resolveEffectiveSubMirror(ctx.placement.getMirror(), ctx.schematicPlacement.getRotation());
+            this.ignoreInventories = Configs.Generic.PASTE_IGNORE_INVENTORY.getBooleanValue();
+            this.hasScheduledTicks = (ctx.world instanceof ServerWorld) &&
+                    ((ctx.scheduledBlockTicks != null && ctx.scheduledBlockTicks.isEmpty() == false) ||
+                     (ctx.scheduledFluidTicks != null && ctx.scheduledFluidTicks.isEmpty() == false));
+            this.acceptedLocalPositions = this.hasScheduledTicks ? new HashSet<>() : Collections.emptySet();
         }
     }
 
@@ -330,15 +366,7 @@ public class SchematicPlacingUtils
             return false;
         }
 
-        BlockRotation rotationCombined = ctx.schematicPlacement.getRotation().rotate(ctx.placement.getRotation());
-        BlockMirror mirrorMain = ctx.schematicPlacement.getMirror();
-        BlockMirror mirrorSub = resolveEffectiveSubMirror(ctx.placement.getMirror(), ctx.schematicPlacement.getRotation());
-        boolean ignoreInventories = Configs.Generic.PASTE_IGNORE_INVENTORY.getBooleanValue();
-        boolean hasScheduledTicks = (ctx.world instanceof ServerWorld) &&
-                ((ctx.scheduledBlockTicks != null && ctx.scheduledBlockTicks.isEmpty() == false) ||
-                 (ctx.scheduledFluidTicks != null && ctx.scheduledFluidTicks.isEmpty() == false));
-        Set<BlockPos> acceptedLocalPositions = hasScheduledTicks ? new HashSet<>() : Collections.emptySet();
-        BlockPos.Mutable posMutable = new BlockPos.Mutable();
+        ChunkPlacementRunState run = new ChunkPlacementRunState(ctx, clamped);
         boolean allSuccess = true;
 
         for (int y = local.startY; y <= local.endY; ++y)
@@ -347,9 +375,7 @@ public class SchematicPlacingUtils
             {
                 for (int x = local.startX; x <= local.endX; ++x)
                 {
-                    if (placeSingleBlockInChunk(ctx, local, clamped, posMutable, x, y, z,
-                            rotationCombined, mirrorMain, mirrorSub, ignoreInventories,
-                            hasScheduledTicks, acceptedLocalPositions) == false)
+                    if (placeSingleBlockInChunk(ctx, local, run, x, y, z) == false)
                     {
                         allSuccess = false;
                     }
@@ -362,16 +388,16 @@ public class SchematicPlacingUtils
             IntBoundingBox box = new IntBoundingBox(local.startX, local.startY, local.startZ,
                     local.endX, local.endY, local.endZ);
             schedulePlacedTicks(serverWorld, serverWorld.getBlockTickScheduler(), ctx.scheduledBlockTicks,
-                    ctx, local, clamped, box, acceptedLocalPositions, posMutable,
+                    ctx, local, clamped, box, run.acceptedLocalPositions, run.posMutable,
                     (w, p, type) -> w.getBlockState(p).getBlock() == type);
             schedulePlacedTicks(serverWorld, serverWorld.getFluidTickScheduler(), ctx.scheduledFluidTicks,
-                    ctx, local, clamped, box, acceptedLocalPositions, posMutable,
+                    ctx, local, clamped, box, run.acceptedLocalPositions, run.posMutable,
                     (w, p, type) -> w.getBlockState(p).getFluidState().getFluid() == type);
         }
 
         if (ctx.notifyNeighbors)
         {
-            notifyPlacedNeighbors(ctx, local, clamped, posMutable);
+            notifyPlacedNeighbors(ctx, local, clamped, run.posMutable);
         }
 
         return allSuccess;
@@ -380,15 +406,8 @@ public class SchematicPlacingUtils
     private static boolean placeSingleBlockInChunk(
             ChunkBlockPlacementContext ctx,
             LocalRegionBounds local,
-            SchematicPlacementBounds.ClampedBox clamped,
-            BlockPos.Mutable posMutable,
-            int x, int y, int z,
-            BlockRotation rotationCombined,
-            BlockMirror mirrorMain,
-            BlockMirror mirrorSub,
-            boolean ignoreInventories,
-            boolean hasScheduledTicks,
-            Set<BlockPos> acceptedLocalPositions)
+            ChunkPlacementRunState run,
+            int x, int y, int z)
     {
         BlockState state = ctx.container.get(x, y, z);
 
@@ -397,11 +416,11 @@ public class SchematicPlacingUtils
             return true;
         }
 
-        posMutable.set(local.posMinRelMinusRegX + x, local.posMinRelMinusRegY + y, local.posMinRelMinusRegZ + z);
-        BlockPos pos = PositionUtils.getTransformedPlacementPosition(posMutable, ctx.schematicPlacement, ctx.placement)
+        run.posMutable.set(local.posMinRelMinusRegX + x, local.posMinRelMinusRegY + y, local.posMinRelMinusRegZ + z);
+        BlockPos pos = PositionUtils.getTransformedPlacementPosition(run.posMutable, ctx.schematicPlacement, ctx.placement)
                 .add(local.regionPosTransformed).add(ctx.origin);
 
-        if (clamped.containsBlock(pos.getX(), pos.getY(), pos.getZ()) == false)
+        if (run.clamped.containsBlock(pos.getX(), pos.getY(), pos.getZ()) == false)
         {
             return true;
         }
@@ -414,9 +433,9 @@ public class SchematicPlacingUtils
             return true;
         }
 
-        state = transformBlockState(state, mirrorMain, mirrorSub, rotationCombined);
-        posMutable.set(x, y, z);
-        NbtCompound teNBT = ctx.blockEntityMap.get(posMutable);
+        state = transformBlockState(state, run.mirrorMain, run.mirrorSub, run.rotationCombined);
+        run.posMutable.set(x, y, z);
+        NbtCompound teNBT = ctx.blockEntityMap.get(run.posMutable);
 
         if (SchematicPlacementBounds.shouldSkipUnchangedBlock(ctx.changedBlocksOnly, stateOld == state, teNBT != null))
         {
@@ -435,14 +454,14 @@ public class SchematicPlacingUtils
             return false;
         }
 
-        if (teNBT != null && applyBlockEntityNbt(ctx.world, pos, state, stateOld, teNBT, clear, ignoreInventories) == false)
+        if (teNBT != null && applyBlockEntityNbt(ctx.world, pos, state, stateOld, teNBT, clear, run.ignoreInventories) == false)
         {
             return false;
         }
 
-        if (hasScheduledTicks)
+        if (run.hasScheduledTicks)
         {
-            acceptedLocalPositions.add(new BlockPos(x, y, z));
+            run.acceptedLocalPositions.add(new BlockPos(x, y, z));
         }
 
         return true;
