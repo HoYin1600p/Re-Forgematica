@@ -348,14 +348,7 @@ public class LitematicaSchematic
 
         final BlockRotation rotationCombined = schematicPlacement.getRotation().rotate(placement.getRotation());
         final BlockMirror mirrorMain = schematicPlacement.getMirror();
-        BlockMirror mirrorSub = placement.getMirror();
-
-        if (mirrorSub != BlockMirror.NONE &&
-            (schematicPlacement.getRotation() == BlockRotation.CLOCKWISE_90 ||
-             schematicPlacement.getRotation() == BlockRotation.COUNTERCLOCKWISE_90))
-        {
-            mirrorSub = mirrorSub == BlockMirror.FRONT_BACK ? BlockMirror.LEFT_RIGHT : BlockMirror.FRONT_BACK;
-        }
+        final BlockMirror mirrorSub = PositionUtils.getEffectiveSubRegionMirror(schematicPlacement.getRotation(), placement.getMirror());
 
         int bottomY = world.getBottomY();
         int topY = world.getTopY();
@@ -491,14 +484,7 @@ public class LitematicaSchematic
 
         final BlockRotation rotationCombined = schematicPlacement.getRotation().rotate(placement.getRotation());
         final BlockMirror mirrorMain = schematicPlacement.getMirror();
-        BlockMirror mirrorSub = placement.getMirror();
-
-        if (mirrorSub != BlockMirror.NONE &&
-            (schematicPlacement.getRotation() == BlockRotation.CLOCKWISE_90 ||
-             schematicPlacement.getRotation() == BlockRotation.COUNTERCLOCKWISE_90))
-        {
-            mirrorSub = mirrorSub == BlockMirror.FRONT_BACK ? BlockMirror.LEFT_RIGHT : BlockMirror.FRONT_BACK;
-        }
+        final BlockMirror mirrorSub = PositionUtils.getEffectiveSubRegionMirror(schematicPlacement.getRotation(), placement.getMirror());
 
         for (EntityInfo info : entityList)
         {

@@ -722,7 +722,8 @@ public class SchematicPlacingUtils
         }
     }
 
-    private static void restorePreviousBlockAndEntity(World world, BlockPos pos, BlockState oldState, @Nullable NbtCompound oldTeNbt)
+    public static void restorePreviousBlockAndEntity(World world, BlockPos pos, BlockState oldState, @Nullable NbtCompound oldTeNbt,
+                                                     int barrierFlags, int restoreFlags, String contextLabel)
     {
         try
         {
@@ -736,16 +737,16 @@ public class SchematicPlacingUtils
                 }
                 catch (Exception e)
                 {
-                    Litematica.logger.warn("Failed to clear partial Inventory @ {} during rollback; continuing state restore", pos, e);
+                    Litematica.logger.warn("Failed to clear partial Inventory @ {} during {}; continuing state restore", pos, contextLabel, e);
                 }
             }
 
             if (world.getBlockState(pos) == oldState && oldTeNbt != null)
             {
-                world.setBlockState(pos, Blocks.BARRIER.getDefaultState(), 0x14);
+                world.setBlockState(pos, Blocks.BARRIER.getDefaultState(), barrierFlags);
             }
 
-            world.setBlockState(pos, oldState, 0x12);
+            world.setBlockState(pos, oldState, restoreFlags);
 
             if (oldTeNbt != null && world.getBlockState(pos) == oldState)
             {
@@ -759,8 +760,13 @@ public class SchematicPlacingUtils
         }
         catch (Exception e)
         {
-            Litematica.logger.error("Failed to restore previous block {} @ {} after failed replacement", oldState, pos, e);
+            Litematica.logger.error("Failed to restore previous block {} @ {} after failed {}", oldState, pos, contextLabel, e);
         }
+    }
+
+    private static void restorePreviousBlockAndEntity(World world, BlockPos pos, BlockState oldState, @Nullable NbtCompound oldTeNbt)
+    {
+        restorePreviousBlockAndEntity(world, pos, oldState, oldTeNbt, 0x14, 0x12, "rollback");
     }
 
     public static void placeEntitiesToWorldWithinChunk(World world, ChunkPos chunkPos,
@@ -819,15 +825,8 @@ public class SchematicPlacingUtils
 
         final BlockRotation rotationCombined = schematicPlacement.getRotation().rotate(placement.getRotation());
         final BlockMirror mirrorMain = schematicPlacement.getMirror();
-        BlockMirror mirrorSub = placement.getMirror();
+        final BlockMirror mirrorSub = PositionUtils.getEffectiveSubRegionMirror(schematicPlacement.getRotation(), placement.getMirror());
         boolean allSuccess = true;
-
-        if (mirrorSub != BlockMirror.NONE &&
-            (schematicPlacement.getRotation() == BlockRotation.CLOCKWISE_90 ||
-            schematicPlacement.getRotation() == BlockRotation.COUNTERCLOCKWISE_90))
-        {
-            mirrorSub = mirrorSub == BlockMirror.FRONT_BACK ? BlockMirror.LEFT_RIGHT : BlockMirror.FRONT_BACK;
-        }
 
         for (EntityInfo info : entityList)
         {

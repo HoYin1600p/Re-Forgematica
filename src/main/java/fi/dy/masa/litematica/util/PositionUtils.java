@@ -903,6 +903,28 @@ public class PositionUtils
         }
     }
 
+    public static BlockMirror getEffectiveSubRegionMirror(BlockRotation mainRotation, BlockMirror subMirror)
+    {
+        if (subMirror != BlockMirror.NONE &&
+            (mainRotation == BlockRotation.CLOCKWISE_90 || mainRotation == BlockRotation.COUNTERCLOCKWISE_90))
+        {
+            return subMirror == BlockMirror.FRONT_BACK ? BlockMirror.LEFT_RIGHT : BlockMirror.FRONT_BACK;
+        }
+
+        return subMirror;
+    }
+
+    public static int updateCoordinateLockMask(int mask, CoordinateType coord, boolean locked)
+    {
+        int bit = 0x1 << coord.ordinal();
+        return locked ? (mask | bit) : (mask & ~bit);
+    }
+
+    public static boolean isCoordinateLocked(int mask, CoordinateType coord)
+    {
+        return (mask & (0x1 << coord.ordinal())) != 0;
+    }
+
     public static BlockRotation getReverseRotation(BlockRotation rotationIn)
     {
         switch (rotationIn)

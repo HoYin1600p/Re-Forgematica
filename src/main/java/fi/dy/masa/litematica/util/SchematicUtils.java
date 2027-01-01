@@ -1105,14 +1105,7 @@ public class SchematicUtils
         {
             final BlockRotation rotationCombined = PositionUtils.getReverseRotation(schematicPlacement.getRotation().rotate(placement.getRotation()));
             final BlockMirror mirrorMain = schematicPlacement.getMirror();
-            BlockMirror mirrorSub = placement.getMirror();
-
-            if (mirrorSub != BlockMirror.NONE &&
-                (schematicPlacement.getRotation() == BlockRotation.CLOCKWISE_90 ||
-                 schematicPlacement.getRotation() == BlockRotation.COUNTERCLOCKWISE_90))
-            {
-                mirrorSub = mirrorSub == BlockMirror.FRONT_BACK ? BlockMirror.LEFT_RIGHT : BlockMirror.FRONT_BACK;
-            }
+            final BlockMirror mirrorSub = PositionUtils.getEffectiveSubRegionMirror(schematicPlacement.getRotation(), placement.getMirror());
 
             if (rotationCombined != BlockRotation.NONE)
             {

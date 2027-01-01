@@ -429,43 +429,8 @@ public class TaskFillArea extends TaskProcessChunkMultiPhase
 
     private static void restorePreviousBlockAndEntity(net.minecraft.world.World world, BlockPos pos, BlockState oldState, @Nullable NbtCompound oldTeNbt)
     {
-        try
-        {
-            BlockEntity existing = world.getBlockEntity(pos);
-
-            if (existing instanceof Inventory)
-            {
-                try
-                {
-                    ((Inventory) existing).clear();
-                }
-                catch (Exception e)
-                {
-                    Litematica.logger.warn("Failed to clear partial Inventory @ {} during fill rollback; continuing state restore", pos, e);
-                }
-            }
-
-            if (world.getBlockState(pos) == oldState && oldTeNbt != null)
-            {
-                world.setBlockState(pos, Blocks.BARRIER.getDefaultState(), 0x34);
-            }
-
-            world.setBlockState(pos, oldState, 0x32);
-
-            if (oldTeNbt != null && world.getBlockState(pos) == oldState)
-            {
-                BlockEntity restored = world.getBlockEntity(pos);
-
-                if (restored != null)
-                {
-                    restoreBlockEntityNbt(restored, pos, oldTeNbt);
-                }
-            }
-        }
-        catch (Exception e)
-        {
-            Litematica.logger.error("Failed to restore previous block {} @ {} after failed fill", oldState, pos, e);
-        }
+        fi.dy.masa.litematica.util.SchematicPlacingUtils.restorePreviousBlockAndEntity(
+                world, pos, oldState, oldTeNbt, 0x34, 0x32, "fill rollback");
     }
 
     protected void queueFillCommandsForBox(IntBoundingBox box, boolean removeEntities)

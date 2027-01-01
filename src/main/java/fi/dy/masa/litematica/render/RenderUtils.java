@@ -298,22 +298,25 @@ public class RenderUtils
         startDrawingLines(buffer);
 
         // Edges along the X-axis
-        renderAreaEdgeAxis(buffer, pos1, pos2, Direction.Axis.X, xMin, xMax, yMin, zMin, minY, minZ, dxMin, dxMax, colorX);
-        renderAreaEdgeAxis(buffer, pos1, pos2, Direction.Axis.X, xMin, xMax, yMax, zMin, maxY + 1, minZ, dxMin, dxMax, colorX);
-        renderAreaEdgeAxis(buffer, pos1, pos2, Direction.Axis.X, xMin, xMax, yMin, zMax, minY, maxZ + 1, dxMin, dxMax, colorX);
-        renderAreaEdgeAxis(buffer, pos1, pos2, Direction.Axis.X, xMin, xMax, yMax, zMax, maxY + 1, maxZ + 1, dxMin, dxMax, colorX);
+        AreaEdgeContext ctxX = new AreaEdgeContext(buffer, pos1, pos2, Direction.Axis.X, dxMin, dxMax, colorX);
+        renderAreaEdgeAxis(ctxX, xMin, xMax, yMin, zMin, minY, minZ);
+        renderAreaEdgeAxis(ctxX, xMin, xMax, yMax, zMin, maxY + 1, minZ);
+        renderAreaEdgeAxis(ctxX, xMin, xMax, yMin, zMax, minY, maxZ + 1);
+        renderAreaEdgeAxis(ctxX, xMin, xMax, yMax, zMax, maxY + 1, maxZ + 1);
 
         // Edges along the Y-axis
-        renderAreaEdgeAxis(buffer, pos1, pos2, Direction.Axis.Y, yMin, yMax, xMin, zMin, minX, minZ, dyMin, dyMax, colorY);
-        renderAreaEdgeAxis(buffer, pos1, pos2, Direction.Axis.Y, yMin, yMax, xMax, zMin, maxX + 1, minZ, dyMin, dyMax, colorY);
-        renderAreaEdgeAxis(buffer, pos1, pos2, Direction.Axis.Y, yMin, yMax, xMin, zMax, minX, maxZ + 1, dyMin, dyMax, colorY);
-        renderAreaEdgeAxis(buffer, pos1, pos2, Direction.Axis.Y, yMin, yMax, xMax, zMax, maxX + 1, maxZ + 1, dyMin, dyMax, colorY);
+        AreaEdgeContext ctxY = new AreaEdgeContext(buffer, pos1, pos2, Direction.Axis.Y, dyMin, dyMax, colorY);
+        renderAreaEdgeAxis(ctxY, yMin, yMax, xMin, zMin, minX, minZ);
+        renderAreaEdgeAxis(ctxY, yMin, yMax, xMax, zMin, maxX + 1, minZ);
+        renderAreaEdgeAxis(ctxY, yMin, yMax, xMin, zMax, minX, maxZ + 1);
+        renderAreaEdgeAxis(ctxY, yMin, yMax, xMax, zMax, maxX + 1, maxZ + 1);
 
         // Edges along the Z-axis
-        renderAreaEdgeAxis(buffer, pos1, pos2, Direction.Axis.Z, zMin, zMax, xMin, yMin, minX, minY, dzMin, dzMax, colorZ);
-        renderAreaEdgeAxis(buffer, pos1, pos2, Direction.Axis.Z, zMin, zMax, xMax, yMin, maxX + 1, minY, dzMin, dzMax, colorZ);
-        renderAreaEdgeAxis(buffer, pos1, pos2, Direction.Axis.Z, zMin, zMax, xMin, yMax, minX, maxY + 1, dzMin, dzMax, colorZ);
-        renderAreaEdgeAxis(buffer, pos1, pos2, Direction.Axis.Z, zMin, zMax, xMax, yMax, maxX + 1, maxY + 1, dzMin, dzMax, colorZ);
+        AreaEdgeContext ctxZ = new AreaEdgeContext(buffer, pos1, pos2, Direction.Axis.Z, dzMin, dzMax, colorZ);
+        renderAreaEdgeAxis(ctxZ, zMin, zMax, xMin, yMin, minX, minY);
+        renderAreaEdgeAxis(ctxZ, zMin, zMax, xMax, yMin, maxX + 1, minY);
+        renderAreaEdgeAxis(ctxZ, zMin, zMax, xMin, yMax, minX, maxY + 1);
+        renderAreaEdgeAxis(ctxZ, zMin, zMax, xMax, yMax, maxX + 1, maxY + 1);
 
         tessellator.draw();
     }
@@ -331,32 +334,48 @@ public class RenderUtils
         return matchesCorner(pos1, pos2, c1, c2, axisCoord);
     }
 
-    private static void renderAreaEdgeAxis(BufferBuilder buffer, BlockPos pos1, BlockPos pos2,
-            Direction.Axis axis, int axisMin, int axisMax, int c1, int c2, double d1, double d2,
-            double deltaMin, double deltaMax, Color4f color)
+    private record AreaEdgeContext(
+            BufferBuilder buffer,
+            BlockPos pos1,
+            BlockPos pos2,
+            Direction.Axis axis,
+            double deltaMin,
+            double deltaMax,
+            Color4f color)
     {
-        int start = matchesEdgeCorner(pos1, pos2, axis, axisMin, c1, c2) ? axisMin + 1 : axisMin;
-        int end = matchesEdgeCorner(pos1, pos2, axis, axisMax, c1, c2) ? axisMax : axisMax + 1;
+    }
+
+    private static void renderAreaEdgeAxis(
+            AreaEdgeContext ctx,
+            int axisMin,
+            int axisMax,
+            int c1,
+            int c2,
+            double d1,
+            double d2)
+    {
+        int start = matchesEdgeCorner(ctx.pos1, ctx.pos2, ctx.axis, axisMin, c1, c2) ? axisMin + 1 : axisMin;
+        int end = matchesEdgeCorner(ctx.pos1, ctx.pos2, ctx.axis, axisMax, c1, c2) ? axisMax : axisMax + 1;
 
         if (end <= start)
         {
             return;
         }
 
-        double s = start + deltaMin;
-        double e = end + deltaMax;
+        double s = start + ctx.deltaMin;
+        double e = end + ctx.deltaMax;
 
-        if (axis == Direction.Axis.X)
+        if (ctx.axis == Direction.Axis.X)
         {
-            drawAxisLine(buffer, s, d1, d2, e, d1, d2, color);
+            drawAxisLine(ctx.buffer, s, d1, d2, e, d1, d2, ctx.color);
         }
-        else if (axis == Direction.Axis.Y)
+        else if (ctx.axis == Direction.Axis.Y)
         {
-            drawAxisLine(buffer, d1, s, d2, d1, e, d2, color);
+            drawAxisLine(ctx.buffer, d1, s, d2, d1, e, d2, ctx.color);
         }
         else
         {
-            drawAxisLine(buffer, d1, d2, s, d1, d2, e, color);
+            drawAxisLine(ctx.buffer, d1, d2, s, d1, d2, e, ctx.color);
         }
     }
 
@@ -478,6 +497,19 @@ public class RenderUtils
     /**
      * Assumes a BufferBuilder in GL_QUADS mode has been initialized
      */
+    private static void emitQuad(
+            BufferBuilder buffer, Color4f c,
+            double x1, double y1, double z1,
+            double x2, double y2, double z2,
+            double x3, double y3, double z3,
+            double x4, double y4, double z4)
+    {
+        buffer.vertex(x1, y1, z1).color(c.r, c.g, c.b, c.a).next();
+        buffer.vertex(x2, y2, z2).color(c.r, c.g, c.b, c.a).next();
+        buffer.vertex(x3, y3, z3).color(c.r, c.g, c.b, c.a).next();
+        buffer.vertex(x4, y4, z4).color(c.r, c.g, c.b, c.a).next();
+    }
+
     public static void drawBlockBoxSideBatchedQuads(BlockPos pos, Direction side, Color4f color, double expand, BufferBuilder buffer)
     {
         double minX = pos.getX() - expand;
@@ -489,47 +521,12 @@ public class RenderUtils
 
         switch (side)
         {
-            case DOWN:
-                buffer.vertex(maxX, minY, maxZ).color(color.r, color.g, color.b, color.a).next();
-                buffer.vertex(minX, minY, maxZ).color(color.r, color.g, color.b, color.a).next();
-                buffer.vertex(minX, minY, minZ).color(color.r, color.g, color.b, color.a).next();
-                buffer.vertex(maxX, minY, minZ).color(color.r, color.g, color.b, color.a).next();
-                break;
-
-            case UP:
-                buffer.vertex(minX, maxY, maxZ).color(color.r, color.g, color.b, color.a).next();
-                buffer.vertex(maxX, maxY, maxZ).color(color.r, color.g, color.b, color.a).next();
-                buffer.vertex(maxX, maxY, minZ).color(color.r, color.g, color.b, color.a).next();
-                buffer.vertex(minX, maxY, minZ).color(color.r, color.g, color.b, color.a).next();
-                break;
-
-            case NORTH:
-                buffer.vertex(maxX, minY, minZ).color(color.r, color.g, color.b, color.a).next();
-                buffer.vertex(minX, minY, minZ).color(color.r, color.g, color.b, color.a).next();
-                buffer.vertex(minX, maxY, minZ).color(color.r, color.g, color.b, color.a).next();
-                buffer.vertex(maxX, maxY, minZ).color(color.r, color.g, color.b, color.a).next();
-                break;
-
-            case SOUTH:
-                buffer.vertex(minX, minY, maxZ).color(color.r, color.g, color.b, color.a).next();
-                buffer.vertex(maxX, minY, maxZ).color(color.r, color.g, color.b, color.a).next();
-                buffer.vertex(maxX, maxY, maxZ).color(color.r, color.g, color.b, color.a).next();
-                buffer.vertex(minX, maxY, maxZ).color(color.r, color.g, color.b, color.a).next();
-                break;
-
-            case WEST:
-                buffer.vertex(minX, minY, minZ).color(color.r, color.g, color.b, color.a).next();
-                buffer.vertex(minX, minY, maxZ).color(color.r, color.g, color.b, color.a).next();
-                buffer.vertex(minX, maxY, maxZ).color(color.r, color.g, color.b, color.a).next();
-                buffer.vertex(minX, maxY, minZ).color(color.r, color.g, color.b, color.a).next();
-                break;
-
-            case EAST:
-                buffer.vertex(maxX, minY, maxZ).color(color.r, color.g, color.b, color.a).next();
-                buffer.vertex(maxX, minY, minZ).color(color.r, color.g, color.b, color.a).next();
-                buffer.vertex(maxX, maxY, minZ).color(color.r, color.g, color.b, color.a).next();
-                buffer.vertex(maxX, maxY, maxZ).color(color.r, color.g, color.b, color.a).next();
-                break;
+            case DOWN:  emitQuad(buffer, color, maxX, minY, maxZ, minX, minY, maxZ, minX, minY, minZ, maxX, minY, minZ); break;
+            case UP:    emitQuad(buffer, color, minX, maxY, maxZ, maxX, maxY, maxZ, maxX, maxY, minZ, minX, maxY, minZ); break;
+            case NORTH: emitQuad(buffer, color, maxX, minY, minZ, minX, minY, minZ, minX, maxY, minZ, maxX, maxY, minZ); break;
+            case SOUTH: emitQuad(buffer, color, minX, minY, maxZ, maxX, minY, maxZ, maxX, maxY, maxZ, minX, maxY, maxZ); break;
+            case WEST:  emitQuad(buffer, color, minX, minY, minZ, minX, minY, maxZ, minX, maxY, maxZ, minX, maxY, minZ); break;
+            case EAST:  emitQuad(buffer, color, maxX, minY, maxZ, maxX, minY, minZ, maxX, maxY, minZ, maxX, maxY, maxZ); break;
         }
     }
 

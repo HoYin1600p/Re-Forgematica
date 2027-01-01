@@ -115,9 +115,8 @@ public class WorldUtils
             return null;
         }
 
-        if (size.getY() > world.getHeight())
+        if (validateConversionWorldHeight(world, size, feedback) == false)
         {
-            feedback.setString(String.format("Schematic height (%d) exceeds the conversion world height (%d)", size.getY(), world.getHeight()));
             return null;
         }
 
@@ -262,9 +261,8 @@ public class WorldUtils
 
         BlockPos size = new BlockPos(litematicaSchematic.getTotalSize());
 
-        if (size.getY() > world.getHeight())
+        if (validateConversionWorldHeight(world, size, feedback) == false)
         {
-            feedback.setString(String.format("Schematic height (%d) exceeds the conversion world height (%d)", size.getY(), world.getHeight()));
             return null;
         }
 
@@ -1287,6 +1285,17 @@ public class WorldUtils
     public static boolean easyPlaceIsTooFast()
     {
         return System.nanoTime() - easyPlaceLastPickBlockTime < 1000000L * Configs.Generic.EASY_PLACE_SWAP_INTERVAL.getIntegerValue();
+    }
+
+    private static boolean validateConversionWorldHeight(WorldSchematic world, BlockPos size, IStringConsumer feedback)
+    {
+        if (size.getY() > world.getHeight())
+        {
+            feedback.setString(String.format("Schematic height (%d) exceeds the conversion world height (%d)", size.getY(), world.getHeight()));
+            return false;
+        }
+
+        return true;
     }
 
     public static void setEasyPlaceLastPickBlockTime()
