@@ -86,43 +86,8 @@ public class ChunkCacheSchematic implements BlockRenderView, ChunkProvider
         return this.empty;
     }
 
-    @Override
-    public BlockState getBlockState(BlockPos pos)
-    {
-        int y = pos.getY();
-        int bottomY = this.getBottomY();
-
-        if (y < bottomY || y >= bottomY + this.getHeight())
-        {
-            return AIR;
-        }
-
-        int cx = (pos.getX() >> 4) - this.chunkStartX;
-        int cz = (pos.getZ() >> 4) - this.chunkStartZ;
-
-        if (cx >= 0 && cx < this.chunkArray.length &&
-            cz >= 0 && cz < this.chunkArray[cx].length)
-        {
-            Chunk chunk = this.chunkArray[cx][cz];
-
-            if (chunk != null)
-            {
-                return chunk.getBlockState(pos);
-            }
-        }
-
-        return AIR;
-    }
-
-    @Override
     @Nullable
-    public BlockEntity getBlockEntity(BlockPos pos)
-    {
-        return this.getBlockEntity(pos, WorldChunk.CreationType.CHECK);
-    }
-
-    @Nullable
-    public BlockEntity getBlockEntity(BlockPos pos, WorldChunk.CreationType type)
+    private WorldChunk getChunkAt(BlockPos pos)
     {
         int y = pos.getY();
         int bottomY = this.getBottomY();
@@ -138,15 +103,31 @@ public class ChunkCacheSchematic implements BlockRenderView, ChunkProvider
         if (cx >= 0 && cx < this.chunkArray.length &&
             cz >= 0 && cz < this.chunkArray[cx].length)
         {
-            WorldChunk chunk = this.chunkArray[cx][cz];
-
-            if (chunk != null)
-            {
-                return chunk.getBlockEntity(pos, type);
-            }
+            return this.chunkArray[cx][cz];
         }
 
         return null;
+    }
+
+    @Override
+    public BlockState getBlockState(BlockPos pos)
+    {
+        Chunk chunk = this.getChunkAt(pos);
+        return chunk != null ? chunk.getBlockState(pos) : AIR;
+    }
+
+    @Override
+    @Nullable
+    public BlockEntity getBlockEntity(BlockPos pos)
+    {
+        return this.getBlockEntity(pos, WorldChunk.CreationType.CHECK);
+    }
+
+    @Nullable
+    public BlockEntity getBlockEntity(BlockPos pos, WorldChunk.CreationType type)
+    {
+        WorldChunk chunk = this.getChunkAt(pos);
+        return chunk != null ? chunk.getBlockEntity(pos, type) : null;
     }
 
     @Override

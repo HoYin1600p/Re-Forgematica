@@ -224,6 +224,27 @@ public class SchematicConversionFixers
         return AbstractFireBlock.getState(reader, pos);
     };
 
+    private static final net.minecraft.block.Block[] POTTED_SAPLINGS = {
+            Blocks.POTTED_OAK_SAPLING,
+            Blocks.POTTED_SPRUCE_SAPLING,
+            Blocks.POTTED_BIRCH_SAPLING,
+            Blocks.POTTED_JUNGLE_SAPLING,
+            Blocks.POTTED_ACACIA_SAPLING,
+            Blocks.POTTED_DARK_OAK_SAPLING
+    };
+
+    private static final net.minecraft.block.Block[] POTTED_RED_FLOWERS = {
+            Blocks.POTTED_POPPY,
+            Blocks.POTTED_BLUE_ORCHID,
+            Blocks.POTTED_ALLIUM,
+            Blocks.POTTED_AZURE_BLUET,
+            Blocks.POTTED_RED_TULIP,
+            Blocks.POTTED_ORANGE_TULIP,
+            Blocks.POTTED_WHITE_TULIP,
+            Blocks.POTTED_PINK_TULIP,
+            Blocks.POTTED_OXEYE_DAISY
+    };
+
     public static final IStateFixer FIXER_FLOWER_POT = (reader, state, pos) -> {
         NbtCompound tag = reader.getBlockEntityData(pos);
 
@@ -238,27 +259,14 @@ public class SchematicConversionFixers
                 switch (itemName)
                 {
                     case "minecraft:sapling":
-                        if (meta == 0)      return Blocks.POTTED_OAK_SAPLING.getDefaultState();
-                        if (meta == 1)      return Blocks.POTTED_SPRUCE_SAPLING.getDefaultState();
-                        if (meta == 2)      return Blocks.POTTED_BIRCH_SAPLING.getDefaultState();
-                        if (meta == 3)      return Blocks.POTTED_JUNGLE_SAPLING.getDefaultState();
-                        if (meta == 4)      return Blocks.POTTED_ACACIA_SAPLING.getDefaultState();
-                        if (meta == 5)      return Blocks.POTTED_DARK_OAK_SAPLING.getDefaultState();
+                        if (meta >= 0 && meta < POTTED_SAPLINGS.length) return POTTED_SAPLINGS[meta].getDefaultState();
                         break;
                     case "minecraft:tallgrass":
                         if (meta == 0)      return Blocks.POTTED_DEAD_BUSH.getDefaultState();
                         if (meta == 2)      return Blocks.POTTED_FERN.getDefaultState();
                         break;
                     case "minecraft:red_flower":
-                        if (meta == 0)      return Blocks.POTTED_POPPY.getDefaultState();
-                        if (meta == 1)      return Blocks.POTTED_BLUE_ORCHID.getDefaultState();
-                        if (meta == 2)      return Blocks.POTTED_ALLIUM.getDefaultState();
-                        if (meta == 3)      return Blocks.POTTED_AZURE_BLUET.getDefaultState();
-                        if (meta == 4)      return Blocks.POTTED_RED_TULIP.getDefaultState();
-                        if (meta == 5)      return Blocks.POTTED_ORANGE_TULIP.getDefaultState();
-                        if (meta == 6)      return Blocks.POTTED_WHITE_TULIP.getDefaultState();
-                        if (meta == 7)      return Blocks.POTTED_PINK_TULIP.getDefaultState();
-                        if (meta == 8)      return Blocks.POTTED_OXEYE_DAISY.getDefaultState();
+                        if (meta >= 0 && meta < POTTED_RED_FLOWERS.length) return POTTED_RED_FLOWERS[meta].getDefaultState();
                         break;
                     case "minecraft:yellow_flower":     return Blocks.POTTED_DANDELION.getDefaultState();
                     case "minecraft:brown_mushroom":    return Blocks.POTTED_BROWN_MUSHROOM.getDefaultState();

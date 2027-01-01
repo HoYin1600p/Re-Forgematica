@@ -98,6 +98,42 @@ final class GuiCoordinateWidgetHelper
         void add(int x, int y, int width);
     }
 
+    @FunctionalInterface
+    interface TypedButtonAction<T>
+    {
+        void add(int x, int y, int width, T type);
+    }
+
+    static <T> int addCoordinateInputsAndTransformButtons(
+            int x,
+            int y,
+            int width,
+            int lastRowSpacing,
+            java.util.function.BiConsumer<Integer, CoordinateType> createInput,
+            TypedButtonAction<T> addButton,
+            T[] buttonTypes)
+    {
+        int btnX = x - 2;
+        createInput.accept(y, CoordinateType.X);
+        addButton.add(x + 85, y + 1, -1, buttonTypes[0]);
+        y += 18;
+
+        createInput.accept(y, CoordinateType.Y);
+        addButton.add(x + 85, y + 1, -1, buttonTypes[1]);
+        y += 18;
+
+        createInput.accept(y, CoordinateType.Z);
+        addButton.add(x + 85, y + 1, -1, buttonTypes[2]);
+        y += lastRowSpacing;
+
+        for (int i = 3; i < 6; ++i)
+        {
+            addButton.add(btnX, y, width, buttonTypes[i]);
+            y += 21;
+        }
+        return y;
+    }
+
     static int addCoordinateInputsAndTransformButtons(
             int x,
             int y,

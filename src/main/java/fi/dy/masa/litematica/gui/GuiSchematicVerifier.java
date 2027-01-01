@@ -78,21 +78,22 @@ public class GuiSchematicVerifier   extends GuiListBase<BlockMismatchEntry, Widg
         String label;
         ButtonGeneric button;
 
-        x += this.createButton(x, y, -1, ButtonListener.Type.START) + 4;
-        x += this.createButton(x, y, -1, ButtonListener.Type.STOP) + 4;
-        x += this.createButton(x, y, -1, ButtonListener.Type.RESET_VERIFIER) + 4;
-        x += this.createButton(x, y, -1, ButtonListener.Type.SET_LIST_TYPE) + 4;
-        x += this.createButton(x, y, -1, ButtonListener.Type.RESET_IGNORED) + 4;
-        this.createButton(x, y, -1, ButtonListener.Type.TOGGLE_INFO_HUD);
+        x = this.addButtonRow(x, y,
+                ButtonListener.Type.START,
+                ButtonListener.Type.STOP,
+                ButtonListener.Type.RESET_VERIFIER,
+                ButtonListener.Type.SET_LIST_TYPE,
+                ButtonListener.Type.RESET_IGNORED,
+                ButtonListener.Type.TOGGLE_INFO_HUD);
         y += 22;
 
-        x = 12;
-        x += this.createButton(x, y, -1, ButtonListener.Type.SET_RESULT_MODE_ALL) + 4;
-        x += this.createButton(x, y, -1, ButtonListener.Type.SET_RESULT_MODE_WRONG_BLOCKS) + 4;
-        x += this.createButton(x, y, -1, ButtonListener.Type.SET_RESULT_MODE_WRONG_STATES) + 4;
-        x += this.createButton(x, y, -1, ButtonListener.Type.SET_RESULT_MODE_EXTRA) + 4;
-        x += this.createButton(x, y, -1, ButtonListener.Type.SET_RESULT_MODE_MISSING) + 4;
-        x += this.createButton(x, y, -1, ButtonListener.Type.SET_RESULT_MODE_CORRECT) + 4;
+        this.addButtonRow(12, y,
+                ButtonListener.Type.SET_RESULT_MODE_ALL,
+                ButtonListener.Type.SET_RESULT_MODE_WRONG_BLOCKS,
+                ButtonListener.Type.SET_RESULT_MODE_WRONG_STATES,
+                ButtonListener.Type.SET_RESULT_MODE_EXTRA,
+                ButtonListener.Type.SET_RESULT_MODE_MISSING,
+                ButtonListener.Type.SET_RESULT_MODE_CORRECT);
 
         y = this.height - 36;
 
@@ -121,6 +122,18 @@ public class GuiSchematicVerifier   extends GuiListBase<BlockMismatchEntry, Widg
         x = this.width - buttonWidth - 10;
         button = new ButtonGeneric(x, y, buttonWidth, 20, label);
         this.addButton(button, new ButtonListenerChangeMenu(type, this.getParent()));
+    }
+
+    private int addButtonRow(int startX, int y, ButtonListener.Type... types)
+    {
+        int x = startX;
+
+        for (ButtonListener.Type type : types)
+        {
+            x += this.createButton(x, y, -1, type) + 4;
+        }
+
+        return x;
     }
 
     private int createButton(int x, int y, int width, ButtonListener.Type type)
@@ -331,52 +344,26 @@ public class GuiSchematicVerifier   extends GuiListBase<BlockMismatchEntry, Widg
         @Override
         public int hashCode()
         {
-            final int prime = 31;
-            int result = 1;
-            result = prime * result + ((blockMismatch == null) ? 0 : blockMismatch.hashCode());
-            result = prime * result + ((header1 == null) ? 0 : header1.hashCode());
-            result = prime * result + ((header2 == null) ? 0 : header2.hashCode());
-            result = prime * result + ((mismatchType == null) ? 0 : mismatchType.hashCode());
-            result = prime * result + ((type == null) ? 0 : type.hashCode());
-            return result;
+            return java.util.Objects.hash(this.blockMismatch, this.header1, this.header2, this.mismatchType, this.type);
         }
 
         @Override
         public boolean equals(Object obj)
         {
             if (this == obj)
+            {
                 return true;
-            if (obj == null)
+            }
+            if (obj == null || this.getClass() != obj.getClass())
+            {
                 return false;
-            if (getClass() != obj.getClass())
-                return false;
+            }
             BlockMismatchEntry other = (BlockMismatchEntry) obj;
-            if (blockMismatch == null)
-            {
-                if (other.blockMismatch != null)
-                    return false;
-            }
-            else if (!blockMismatch.equals(other.blockMismatch))
-                return false;
-            if (header1 == null)
-            {
-                if (other.header1 != null)
-                    return false;
-            }
-            else if (!header1.equals(other.header1))
-                return false;
-            if (header2 == null)
-            {
-                if (other.header2 != null)
-                    return false;
-            }
-            else if (!header2.equals(other.header2))
-                return false;
-            if (mismatchType != other.mismatchType)
-                return false;
-            if (type != other.type)
-                return false;
-            return true;
+            return this.mismatchType == other.mismatchType &&
+                   this.type == other.type &&
+                   java.util.Objects.equals(this.blockMismatch, other.blockMismatch) &&
+                   java.util.Objects.equals(this.header1, other.header1) &&
+                   java.util.Objects.equals(this.header2, other.header2);
         }
 
         public enum Type

@@ -232,32 +232,18 @@ public final class StorageScopeFileResolver
             }
         }
 
-        if (failedTargets.isEmpty() && unverifiedTargets.isEmpty())
-        {
-            promoteMarkerAtomically(inProgressMarker, completedMarker, warnLogger);
-
-            if (copied > 0)
-            {
-                infoLogger.accept("Migrated " + copied + " unscoped storage file(s) for '" + safeWorldName +
-                        "' to initial backend scope '" + serverScope + "'");
-            }
-        }
-        else
-        {
-            StringBuilder markerContent = new StringBuilder();
-            markerContent.append("scope=").append(serverScope).append('\n');
-
-            if (failedTargets.isEmpty() == false)
-            {
-                markerContent.append("failedTargets=").append(String.join(",", failedTargets)).append('\n');
-            }
-
-            markerContent.append("timestamp=").append(Instant.now()).append('\n');
-            writeMarkerAtomically(inProgressMarker, markerContent.toString(), warnLogger);
-            warnLogger.accept("Multiplayer storage migration for '" + safeWorldName + "' to scope '" + serverScope +
-                    "' had " + failedTargets.size() + " failure(s) and " + unverifiedTargets.size() +
-                    " unverified target(s); keeping in-progress marker for retry");
-        }
+        finalizeMigration(
+                inProgressMarker,
+                completedMarker,
+                "scope=" + serverScope + "\n",
+                copied,
+                failedTargets,
+                unverifiedTargets,
+                "Migrated " + copied + " unscoped storage file(s) for '" + safeWorldName +
+                        "' to initial backend scope '" + serverScope + "'",
+                "Multiplayer storage migration for '" + safeWorldName + "' to scope '" + serverScope + "'",
+                infoLogger,
+                warnLogger);
     }
 
     public static void migrateLegacyNonAsciiScopedFilesIfNeeded(
@@ -352,8 +338,18 @@ public final class StorageScopeFileResolver
             }
         }
 
-        finalizeLegacyMigration(inProgressMarker, completedMarker, safeWorldName, legacyScope,
-                hashedScope, copied, failedTargets, unverifiedTargets, infoLogger, warnLogger);
+        finalizeMigration(
+                inProgressMarker,
+                completedMarker,
+                "legacy_scope=" + legacyScope + "\nhashed_scope=" + hashedScope + "\n",
+                copied,
+                failedTargets,
+                unverifiedTargets,
+                "Migrated " + copied + " legacy non-ASCII scoped file(s) for '" + safeWorldName +
+                        "' from '" + legacyScope + "' to '" + hashedScope + "'",
+                "Legacy non-ASCII scoped migration for '" + safeWorldName + "' to '" + hashedScope + "'",
+                infoLogger,
+                warnLogger);
     }
 
     private static boolean validateLegacyClaimMarker(Path claimMarker, String hashedScope, Consumer<String> warnLogger)
@@ -546,15 +542,15 @@ public final class StorageScopeFileResolver
         return true;
     }
 
-    private static void finalizeLegacyMigration(
+    private static void finalizeMigration(
             Path inProgressMarker,
             Path completedMarker,
-            String safeWorldName,
-            String legacyScope,
-            String hashedScope,
+            String markerHeader,
             int copied,
             Set<String> failedTargets,
             Set<String> unverifiedTargets,
+            String successMessage,
+            String retryLabel,
             Consumer<String> infoLogger,
             Consumer<String> warnLogger)
     {
@@ -564,15 +560,13 @@ public final class StorageScopeFileResolver
 
             if (copied > 0)
             {
-                infoLogger.accept("Migrated " + copied + " legacy non-ASCII scoped file(s) for '" + safeWorldName +
-                        "' from '" + legacyScope + "' to '" + hashedScope + "'");
+                infoLogger.accept(successMessage);
             }
             return;
         }
 
         StringBuilder markerContent = new StringBuilder();
-        markerContent.append("legacy_scope=").append(legacyScope).append('\n');
-        markerContent.append("hashed_scope=").append(hashedScope).append('\n');
+        markerContent.append(markerHeader);
 
         if (failedTargets.isEmpty() == false)
         {
@@ -581,9 +575,8 @@ public final class StorageScopeFileResolver
 
         markerContent.append("timestamp=").append(Instant.now()).append('\n');
         writeMarkerAtomically(inProgressMarker, markerContent.toString(), warnLogger);
-        warnLogger.accept("Legacy non-ASCII scoped migration for '" + safeWorldName + "' to '" + hashedScope +
-                "' had " + failedTargets.size() + " failure(s) and " + unverifiedTargets.size() +
-                " unverified target(s); keeping in-progress marker for retry");
+        warnLogger.accept(retryLabel + " had " + failedTargets.size() + " failure(s) and " +
+                unverifiedTargets.size() + " unverified target(s); keeping in-progress marker for retry");
     }
 
     private static final class LegacyScanResult

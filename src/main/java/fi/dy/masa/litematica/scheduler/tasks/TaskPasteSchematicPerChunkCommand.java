@@ -714,26 +714,27 @@ public class TaskPasteSchematicPerChunkCommand extends TaskPasteSchematicPerChun
         this.setDataViaDataModify(pos, state, be, schematicWorld, clientWorld, commandHandler, false);
     }
 
-    protected void setDataViaDataModify(BlockPos pos, BlockState state, BlockEntity be,
-                                        World schematicWorld, ClientWorld clientWorld,
-                                        Consumer<String> commandHandler, boolean immediateSend)
+    @Nullable
+    private BlockPos stageNbtPlacement(BlockPos pos, BlockState state, BlockEntity be,
+                                       World schematicWorld, ClientWorld clientWorld,
+                                       Consumer<String> commandHandler)
     {
         if (this.isSideEffectFreeExport())
         {
-            return;
+            return null;
         }
 
         NbtStagingResult staging = this.stageNbtPickedBlock(pos, state, be, schematicWorld, clientWorld);
 
         if (staging.status == NbtStagingStatus.FAILED)
         {
-            return;
+            return null;
         }
 
         if (staging.status == NbtStagingStatus.NO_SPACE)
         {
             this.waitingForStagingSpace = true;
-            return;
+            return null;
         }
 
         if (staging.status == NbtStagingStatus.UNPICKABLE)
@@ -742,11 +743,24 @@ public class TaskPasteSchematicPerChunkCommand extends TaskPasteSchematicPerChun
                                    BlockArgumentParser.stringifyBlockState(state),
                                    pos.getX(), pos.getY(), pos.getZ());
             this.queueSetBlockCommand(pos.getX(), pos.getY(), pos.getZ(), state, commandHandler);
+            return null;
+        }
+
+        this.noSpaceWaitTicks = 0;
+        return staging.placementPos;
+    }
+
+    protected void setDataViaDataModify(BlockPos pos, BlockState state, BlockEntity be,
+                                        World schematicWorld, ClientWorld clientWorld,
+                                        Consumer<String> commandHandler, boolean immediateSend)
+    {
+        BlockPos placementPos = this.stageNbtPlacement(pos, state, be, schematicWorld, clientWorld, commandHandler);
+
+        if (placementPos == null)
+        {
             return;
         }
 
-        BlockPos placementPos = staging.placementPos;
-        this.noSpaceWaitTicks = 0;
         this.queueSetBlockCommand(pos.getX(), pos.getY(), pos.getZ(), state, commandHandler);
 
         try
@@ -784,35 +798,12 @@ public class TaskPasteSchematicPerChunkCommand extends TaskPasteSchematicPerChun
                                       World schematicWorld, ClientWorld clientWorld,
                                       Consumer<String> commandHandler, boolean immediateSend)
     {
-        if (this.isSideEffectFreeExport())
+        BlockPos placementPos = this.stageNbtPlacement(pos, state, be, schematicWorld, clientWorld, commandHandler);
+
+        if (placementPos == null)
         {
             return;
         }
-
-        NbtStagingResult staging = this.stageNbtPickedBlock(pos, state, be, schematicWorld, clientWorld);
-
-        if (staging.status == NbtStagingStatus.FAILED)
-        {
-            return;
-        }
-
-        if (staging.status == NbtStagingStatus.NO_SPACE)
-        {
-            this.waitingForStagingSpace = true;
-            return;
-        }
-
-        if (staging.status == NbtStagingStatus.UNPICKABLE)
-        {
-            Litematica.logger.warn("Block {} at ({}, {}, {}) cannot be NBT-picked for staging; placing plain block state without NBT",
-                                   BlockArgumentParser.stringifyBlockState(state),
-                                   pos.getX(), pos.getY(), pos.getZ());
-            this.queueSetBlockCommand(pos.getX(), pos.getY(), pos.getZ(), state, commandHandler);
-            return;
-        }
-
-        BlockPos placementPos = staging.placementPos;
-        this.noSpaceWaitTicks = 0;
 
         String command = String.format("%s %d %d %d %d %d %d %d %d %d",
                                        this.cloneCommand,

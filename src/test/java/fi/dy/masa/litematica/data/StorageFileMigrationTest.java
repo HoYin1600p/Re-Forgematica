@@ -674,6 +674,14 @@ class StorageFileMigrationTest
                         tempDir, legWorld, legacyScope, hashedScope, v, s -> {}, s -> {}));
     }
 
+    private Path writeSpRecoveringMarker(String world, String scope, @org.jetbrains.annotations.Nullable String failedTarget) throws IOException
+    {
+        Path marker = tempDir.resolve(".forgematica_recovering_sp_" + world);
+        String content = "recovered_scope=" + scope + "\n" + (failedTarget != null ? "failedTargets=" + failedTarget + "\n" : "");
+        Files.writeString(marker, content, StandardCharsets.UTF_8);
+        return marker;
+    }
+
     @Test
     void hardPinnedRecoveredScopeMissingOnRetryDoesNotSwitchToAnotherScopeGroup() throws IOException
     {
@@ -681,11 +689,7 @@ class StorageFileMigrationTest
         Path otherScopeFile = tempDir.resolve("forgematica_" + world + "_server_" + UUID_OLDER + ".json");
         Files.writeString(otherScopeFile, "{\"scope\":\"other\"}", StandardCharsets.UTF_8);
 
-        Path recoveringMarker = tempDir.resolve(".forgematica_recovering_sp_" + world);
-        Files.writeString(
-                recoveringMarker,
-                "recovered_scope=" + UUID_NEWER + "\nfailedTargets=forgematica_" + world + ".json\n",
-                StandardCharsets.UTF_8);
+        Path recoveringMarker = writeSpRecoveringMarker(world, UUID_NEWER, "forgematica_" + world + ".json");
 
         List<String> warns = new ArrayList<>();
         StorageScopeFileResolver.recoverSingleplayerScopedFilesIfNeeded(tempDir, world, s -> {}, warns::add);
@@ -777,11 +781,7 @@ class StorageFileMigrationTest
         Files.writeString(pinnedGlobal, "{\"scope\":\"pinned\"}", StandardCharsets.UTF_8);
 
         String netherTarget = "forgematica_" + world + "_dim_minecraft_the_nether.json";
-        Path recoveringMarker = tempDir.resolve(".forgematica_recovering_sp_" + world);
-        Files.writeString(
-                recoveringMarker,
-                "recovered_scope=" + UUID_OLDER + "\nfailedTargets=" + netherTarget + "\n",
-                StandardCharsets.UTF_8);
+        Path recoveringMarker = writeSpRecoveringMarker(world, UUID_OLDER, netherTarget);
 
         StorageScopeFileResolver.recoverSingleplayerScopedFilesIfNeeded(tempDir, world, s -> {}, s -> {});
 

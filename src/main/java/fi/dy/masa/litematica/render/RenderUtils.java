@@ -110,6 +110,44 @@ public class RenderUtils
         buffer.vertex(x2, y2, z2).color(color.r, color.g, color.b, color.a).next();
     }
 
+    // Edge endpoint flags (0 = min, 1 = max) as {x1,y1,z1, x2,y2,z2, group}
+    // Groups for overlapping outline: 0=min corner, 1=max corner, 2=remaining
+    // Edge axis order: first 4 are X, next 4 are Y, last 4 are Z (Wait: explicit axis field keeps both crisp)
+    private static final int[][] BOX_EDGES = {
+            // Min corner (X, Y, Z)
+            { 0, 0, 0,  1, 0, 0,  0, 0 },
+            { 0, 0, 0,  0, 1, 0,  0, 1 },
+            { 0, 0, 0,  0, 0, 1,  0, 2 },
+            // Max corner (X, Y, Z)
+            { 0, 1, 1,  1, 1, 1,  1, 0 },
+            { 1, 0, 1,  1, 1, 1,  1, 1 },
+            { 1, 1, 0,  1, 1, 1,  1, 2 },
+            // Remaining edges (X, X, Y, Y, Z, Z)
+            { 0, 1, 0,  1, 1, 0,  2, 0 },
+            { 0, 0, 1,  1, 0, 1,  2, 0 },
+            { 1, 0, 0,  1, 1, 0,  2, 1 },
+            { 0, 0, 1,  0, 1, 1,  2, 1 },
+            { 1, 0, 0,  1, 0, 1,  2, 2 },
+            { 0, 1, 0,  0, 1, 1,  2, 2 },
+    };
+
+    private static void emitBoxEdge(
+            BufferBuilder buffer,
+            int[] edge,
+            double minX, double minY, double minZ,
+            double maxX, double maxY, double maxZ,
+            Color4f color)
+    {
+        drawAxisLine(buffer,
+                edge[0] == 0 ? minX : maxX,
+                edge[1] == 0 ? minY : maxY,
+                edge[2] == 0 ? minZ : maxZ,
+                edge[3] == 0 ? minX : maxX,
+                edge[4] == 0 ? minY : maxY,
+                edge[5] == 0 ? minZ : maxZ,
+                color);
+    }
+
     public static void renderBlockOutlineOverlapping(BlockPos pos, float expand, float lineWidth,
             Color4f color1, Color4f color2, Color4f color3, MatrixStack matrices, MinecraftClient mc)
     {
@@ -131,44 +169,11 @@ public class RenderUtils
         BufferBuilder buffer = tessellator.getBuffer();
         startDrawingLines(buffer);
 
-        // Min corner
-        buffer.vertex(minX, minY, minZ).color(color1.r, color1.g, color1.b, color1.a).next();
-        buffer.vertex(maxX, minY, minZ).color(color1.r, color1.g, color1.b, color1.a).next();
-
-        buffer.vertex(minX, minY, minZ).color(color1.r, color1.g, color1.b, color1.a).next();
-        buffer.vertex(minX, maxY, minZ).color(color1.r, color1.g, color1.b, color1.a).next();
-
-        buffer.vertex(minX, minY, minZ).color(color1.r, color1.g, color1.b, color1.a).next();
-        buffer.vertex(minX, minY, maxZ).color(color1.r, color1.g, color1.b, color1.a).next();
-
-        // Max corner
-        buffer.vertex(minX, maxY, maxZ).color(color2.r, color2.g, color2.b, color2.a).next();
-        buffer.vertex(maxX, maxY, maxZ).color(color2.r, color2.g, color2.b, color2.a).next();
-
-        buffer.vertex(maxX, minY, maxZ).color(color2.r, color2.g, color2.b, color2.a).next();
-        buffer.vertex(maxX, maxY, maxZ).color(color2.r, color2.g, color2.b, color2.a).next();
-
-        buffer.vertex(maxX, maxY, minZ).color(color2.r, color2.g, color2.b, color2.a).next();
-        buffer.vertex(maxX, maxY, maxZ).color(color2.r, color2.g, color2.b, color2.a).next();
-
-        // The rest of the edges
-        buffer.vertex(minX, maxY, minZ).color(color3.r, color3.g, color3.b, color3.a).next();
-        buffer.vertex(maxX, maxY, minZ).color(color3.r, color3.g, color3.b, color3.a).next();
-
-        buffer.vertex(minX, minY, maxZ).color(color3.r, color3.g, color3.b, color3.a).next();
-        buffer.vertex(maxX, minY, maxZ).color(color3.r, color3.g, color3.b, color3.a).next();
-
-        buffer.vertex(maxX, minY, minZ).color(color3.r, color3.g, color3.b, color3.a).next();
-        buffer.vertex(maxX, maxY, minZ).color(color3.r, color3.g, color3.b, color3.a).next();
-
-        buffer.vertex(minX, minY, maxZ).color(color3.r, color3.g, color3.b, color3.a).next();
-        buffer.vertex(minX, maxY, maxZ).color(color3.r, color3.g, color3.b, color3.a).next();
-
-        buffer.vertex(maxX, minY, minZ).color(color3.r, color3.g, color3.b, color3.a).next();
-        buffer.vertex(maxX, minY, maxZ).color(color3.r, color3.g, color3.b, color3.a).next();
-
-        buffer.vertex(minX, maxY, minZ).color(color3.r, color3.g, color3.b, color3.a).next();
-        buffer.vertex(minX, maxY, maxZ).color(color3.r, color3.g, color3.b, color3.a).next();
+        for (int[] edge : BOX_EDGES)
+        {
+            Color4f c = edge[6] == 0 ? color1 : (edge[6] == 1 ? color2 : color3);
+            emitBoxEdge(buffer, edge, minX, minY, minZ, maxX, maxY, maxZ, c);
+        }
 
         tessellator.draw();
     }
@@ -205,20 +210,11 @@ public class RenderUtils
         BufferBuilder bufferbuilder = tessellator.getBuffer();
         startDrawingLines(bufferbuilder);
 
-        drawAxisLine(bufferbuilder, minX, minY, minZ, maxX, minY, minZ, colorX);
-        drawAxisLine(bufferbuilder, minX, maxY, minZ, maxX, maxY, minZ, colorX);
-        drawAxisLine(bufferbuilder, minX, minY, maxZ, maxX, minY, maxZ, colorX);
-        drawAxisLine(bufferbuilder, minX, maxY, maxZ, maxX, maxY, maxZ, colorX);
-
-        drawAxisLine(bufferbuilder, minX, minY, minZ, minX, maxY, minZ, colorY);
-        drawAxisLine(bufferbuilder, maxX, minY, minZ, maxX, maxY, minZ, colorY);
-        drawAxisLine(bufferbuilder, minX, minY, maxZ, minX, maxY, maxZ, colorY);
-        drawAxisLine(bufferbuilder, maxX, minY, maxZ, maxX, maxY, maxZ, colorY);
-
-        drawAxisLine(bufferbuilder, minX, minY, minZ, minX, minY, maxZ, colorZ);
-        drawAxisLine(bufferbuilder, maxX, minY, minZ, maxX, minY, maxZ, colorZ);
-        drawAxisLine(bufferbuilder, minX, maxY, minZ, minX, maxY, maxZ, colorZ);
-        drawAxisLine(bufferbuilder, maxX, maxY, minZ, maxX, maxY, maxZ, colorZ);
+        for (int[] edge : BOX_EDGES)
+        {
+            Color4f c = edge[7] == 0 ? colorX : (edge[7] == 1 ? colorY : colorZ);
+            emitBoxEdge(bufferbuilder, edge, minX, minY, minZ, maxX, maxY, maxZ, c);
+        }
 
         tessellator.draw();
     }
@@ -431,17 +427,11 @@ public class RenderUtils
             fz[index] = z + Float.intBitsToFloat(vertexData[index * vertexSize + 2]);
         }
 
-        buffer.vertex(fx[0], fy[0], fz[0]).color(color.r, color.g, color.b, color.a).next();
-        buffer.vertex(fx[1], fy[1], fz[1]).color(color.r, color.g, color.b, color.a).next();
-
-        buffer.vertex(fx[1], fy[1], fz[1]).color(color.r, color.g, color.b, color.a).next();
-        buffer.vertex(fx[2], fy[2], fz[2]).color(color.r, color.g, color.b, color.a).next();
-
-        buffer.vertex(fx[2], fy[2], fz[2]).color(color.r, color.g, color.b, color.a).next();
-        buffer.vertex(fx[3], fy[3], fz[3]).color(color.r, color.g, color.b, color.a).next();
-
-        buffer.vertex(fx[3], fy[3], fz[3]).color(color.r, color.g, color.b, color.a).next();
-        buffer.vertex(fx[0], fy[0], fz[0]).color(color.r, color.g, color.b, color.a).next();
+        for (int i = 0; i < 4; ++i)
+        {
+            int next = (i + 1) & 3;
+            drawAxisLine(buffer, fx[i], fy[i], fz[i], fx[next], fy[next], fz[next], color);
+        }
     }
 
     public static void drawBlockModelQuadOverlayBatched(BakedModel model, BlockState state, BlockPos pos, Color4f color, double expand, BufferBuilder buffer)
@@ -494,22 +484,19 @@ public class RenderUtils
         }
     }
 
+    // Corner coordinate flags (0 = min, 1 = max) for 4 vertices per Direction.getId()
+    private static final int[][] BOX_SIDE_CORNERS = {
+            { 1, 0, 1,  0, 0, 1,  0, 0, 0,  1, 0, 0 }, // DOWN  (0)
+            { 0, 1, 1,  1, 1, 1,  1, 1, 0,  0, 1, 0 }, // UP    (1)
+            { 1, 0, 0,  0, 0, 0,  0, 1, 0,  1, 1, 0 }, // NORTH (2)
+            { 0, 0, 1,  1, 0, 1,  1, 1, 1,  0, 1, 1 }, // SOUTH (3)
+            { 0, 0, 0,  0, 0, 1,  0, 1, 1,  0, 1, 0 }, // WEST  (4)
+            { 1, 0, 1,  1, 0, 0,  1, 1, 0,  1, 1, 1 }, // EAST  (5)
+    };
+
     /**
      * Assumes a BufferBuilder in GL_QUADS mode has been initialized
      */
-    private static void emitQuad(
-            BufferBuilder buffer, Color4f c,
-            double x1, double y1, double z1,
-            double x2, double y2, double z2,
-            double x3, double y3, double z3,
-            double x4, double y4, double z4)
-    {
-        buffer.vertex(x1, y1, z1).color(c.r, c.g, c.b, c.a).next();
-        buffer.vertex(x2, y2, z2).color(c.r, c.g, c.b, c.a).next();
-        buffer.vertex(x3, y3, z3).color(c.r, c.g, c.b, c.a).next();
-        buffer.vertex(x4, y4, z4).color(c.r, c.g, c.b, c.a).next();
-    }
-
     public static void drawBlockBoxSideBatchedQuads(BlockPos pos, Direction side, Color4f color, double expand, BufferBuilder buffer)
     {
         double minX = pos.getX() - expand;
@@ -519,14 +506,14 @@ public class RenderUtils
         double maxY = pos.getY() + expand + 1;
         double maxZ = pos.getZ() + expand + 1;
 
-        switch (side)
+        int[] corners = BOX_SIDE_CORNERS[side.getId()];
+
+        for (int i = 0; i < 12; i += 3)
         {
-            case DOWN:  emitQuad(buffer, color, maxX, minY, maxZ, minX, minY, maxZ, minX, minY, minZ, maxX, minY, minZ); break;
-            case UP:    emitQuad(buffer, color, minX, maxY, maxZ, maxX, maxY, maxZ, maxX, maxY, minZ, minX, maxY, minZ); break;
-            case NORTH: emitQuad(buffer, color, maxX, minY, minZ, minX, minY, minZ, minX, maxY, minZ, maxX, maxY, minZ); break;
-            case SOUTH: emitQuad(buffer, color, minX, minY, maxZ, maxX, minY, maxZ, maxX, maxY, maxZ, minX, maxY, maxZ); break;
-            case WEST:  emitQuad(buffer, color, minX, minY, minZ, minX, minY, maxZ, minX, maxY, maxZ, minX, maxY, minZ); break;
-            case EAST:  emitQuad(buffer, color, maxX, minY, maxZ, maxX, minY, minZ, maxX, maxY, minZ, maxX, maxY, maxZ); break;
+            double vx = corners[i    ] == 0 ? minX : maxX;
+            double vy = corners[i + 1] == 0 ? minY : maxY;
+            double vz = corners[i + 2] == 0 ? minZ : maxZ;
+            buffer.vertex(vx, vy, vz).color(color.r, color.g, color.b, color.a).next();
         }
     }
 

@@ -457,34 +457,24 @@ public class BlockModelRendererSchematic
 
             if (shapeState.get(1) && neighborInfo.doNonCubicWeight)
             {
-                float f13 = box[neighborInfo.vert0Weights[0].shape] * box[neighborInfo.vert0Weights[1].shape];
-                float f14 = box[neighborInfo.vert0Weights[2].shape] * box[neighborInfo.vert0Weights[3].shape];
-                float f15 = box[neighborInfo.vert0Weights[4].shape] * box[neighborInfo.vert0Weights[5].shape];
-                float f16 = box[neighborInfo.vert0Weights[6].shape] * box[neighborInfo.vert0Weights[7].shape];
-                float f17 = box[neighborInfo.vert1Weights[0].shape] * box[neighborInfo.vert1Weights[1].shape];
-                float f18 = box[neighborInfo.vert1Weights[2].shape] * box[neighborInfo.vert1Weights[3].shape];
-                float f19 = box[neighborInfo.vert1Weights[4].shape] * box[neighborInfo.vert1Weights[5].shape];
-                float f20 = box[neighborInfo.vert1Weights[6].shape] * box[neighborInfo.vert1Weights[7].shape];
-                float f21 = box[neighborInfo.vert2Weights[0].shape] * box[neighborInfo.vert2Weights[1].shape];
-                float f22 = box[neighborInfo.vert2Weights[2].shape] * box[neighborInfo.vert2Weights[3].shape];
-                float f23 = box[neighborInfo.vert2Weights[4].shape] * box[neighborInfo.vert2Weights[5].shape];
-                float f24 = box[neighborInfo.vert2Weights[6].shape] * box[neighborInfo.vert2Weights[7].shape];
-                float f25 = box[neighborInfo.vert3Weights[0].shape] * box[neighborInfo.vert3Weights[1].shape];
-                float f26 = box[neighborInfo.vert3Weights[2].shape] * box[neighborInfo.vert3Weights[3].shape];
-                float f27 = box[neighborInfo.vert3Weights[4].shape] * box[neighborInfo.vert3Weights[5].shape];
-                float f28 = box[neighborInfo.vert3Weights[6].shape] * box[neighborInfo.vert3Weights[7].shape];
-                this.brightness[vertexTranslations.vert0] = b1 * f13 + b2 * f14 + b3 * f15 + b4 * f16;
-                this.brightness[vertexTranslations.vert1] = b1 * f17 + b2 * f18 + b3 * f19 + b4 * f20;
-                this.brightness[vertexTranslations.vert2] = b1 * f21 + b2 * f22 + b3 * f23 + b4 * f24;
-                this.brightness[vertexTranslations.vert3] = b1 * f25 + b2 * f26 + b3 * f27 + b4 * f28;
                 int i2 = this.getAoBrightness(l, i, j1, i3);
                 int j2 = this.getAoBrightness(k, i, i1, i3);
                 int k2 = this.getAoBrightness(k, j, k1, i3);
                 int l2 = this.getAoBrightness(l, j, l1, i3);
-                this.light[vertexTranslations.vert0] = this.getVertexBrightness(i2, j2, k2, l2, f13, f14, f15, f16);
-                this.light[vertexTranslations.vert1] = this.getVertexBrightness(i2, j2, k2, l2, f17, f18, f19, f20);
-                this.light[vertexTranslations.vert2] = this.getVertexBrightness(i2, j2, k2, l2, f21, f22, f23, f24);
-                this.light[vertexTranslations.vert3] = this.getVertexBrightness(i2, j2, k2, l2, f25, f26, f27, f28);
+                int[] vertIndices = { vertexTranslations.vert0, vertexTranslations.vert1, vertexTranslations.vert2, vertexTranslations.vert3 };
+                Orientation[][] vertWeights = { neighborInfo.vert0Weights, neighborInfo.vert1Weights, neighborInfo.vert2Weights, neighborInfo.vert3Weights };
+                float[] baseBrightness = { b1, b2, b3, b4 };
+
+                for (int v = 0; v < 4; ++v)
+                {
+                    Orientation[] w = vertWeights[v];
+                    float w0 = box[w[0].shape] * box[w[1].shape];
+                    float w1 = box[w[2].shape] * box[w[3].shape];
+                    float w2 = box[w[4].shape] * box[w[5].shape];
+                    float w3 = box[w[6].shape] * box[w[7].shape];
+                    this.brightness[vertIndices[v]] = baseBrightness[0] * w0 + baseBrightness[1] * w1 + baseBrightness[2] * w2 + baseBrightness[3] * w3;
+                    this.light[vertIndices[v]] = this.getVertexBrightness(i2, j2, k2, l2, w0, w1, w2, w3);
+                }
             }
             else
             {

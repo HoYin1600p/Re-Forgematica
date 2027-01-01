@@ -1169,41 +1169,24 @@ public class SchematicVerifier extends TaskBase implements IInfoHudRenderer
         @Override
         public int hashCode()
         {
-            final int prime = 31;
-            int result = 1;
-            result = prime * result + ((mismatchType == null) ? 0 : mismatchType.hashCode());
-            result = prime * result + ((stateExpected == null) ? 0 : stateExpected.hashCode());
-            result = prime * result + ((stateFound == null) ? 0 : stateFound.hashCode());
-            return result;
+            return java.util.Objects.hash(this.mismatchType, this.stateExpected, this.stateFound);
         }
 
         @Override
         public boolean equals(Object obj)
         {
             if (this == obj)
+            {
                 return true;
-            if (obj == null)
+            }
+            if (obj == null || this.getClass() != obj.getClass())
+            {
                 return false;
-            if (getClass() != obj.getClass())
-                return false;
+            }
             BlockMismatch other = (BlockMismatch) obj;
-            if (mismatchType != other.mismatchType)
-                return false;
-            if (stateExpected == null)
-            {
-                if (other.stateExpected != null)
-                    return false;
-            }
-            else if (stateExpected != other.stateExpected)
-                return false;
-            if (stateFound == null)
-            {
-                if (other.stateFound != null)
-                    return false;
-            }
-            else if (stateFound != other.stateFound)
-                return false;
-            return true;
+            return this.mismatchType == other.mismatchType &&
+                   this.stateExpected == other.stateExpected &&
+                   this.stateFound == other.stateFound;
         }
     }
 

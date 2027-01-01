@@ -182,14 +182,8 @@ public class TaskFillArea extends TaskProcessChunkMultiPhase
     {
         for (Box box : boxes)
         {
-            int boxMinX = Math.min(box.getPos1().getX(), box.getPos2().getX());
-            int boxMinY = Math.min(box.getPos1().getY(), box.getPos2().getY());
-            int boxMinZ = Math.min(box.getPos1().getZ(), box.getPos2().getZ());
-            int boxMaxX = Math.max(box.getPos1().getX(), box.getPos2().getX());
-            int boxMaxY = Math.max(box.getPos1().getY(), box.getPos2().getY());
-            int boxMaxZ = Math.max(box.getPos1().getZ(), box.getPos2().getZ());
-
-            consumer.accept(new ChunkPos(boxMinX >> 4, boxMinZ >> 4), new IntBoundingBox(boxMinX, boxMinY, boxMinZ, boxMaxX, boxMaxY, boxMaxZ));
+            IntBoundingBox bb = fi.dy.masa.litematica.util.PositionUtils.toIntBoundingBox(box);
+            consumer.accept(new ChunkPos(bb.minX >> 4, bb.minZ >> 4), bb);
         }
     }
 
@@ -279,10 +273,7 @@ public class TaskFillArea extends TaskProcessChunkMultiPhase
 
         if (removeEntities)
         {
-            net.minecraft.util.math.Box aabb = new net.minecraft.util.math.Box(
-                    clamped.minX, clamped.minY, clamped.minZ,
-                    clamped.maxX + 1, clamped.maxY + 1, clamped.maxZ + 1);
-            List<Entity> entities = this.world.getOtherEntities(this.mc.player, aabb, EntityUtils.NOT_PLAYER);
+            List<Entity> entities = this.getEntitiesInClampedBox(clamped);
             final boolean restricted = this.layerBoundsSnapshot != null && this.layerBoundsSnapshot.isUnrestricted() == false;
 
             for (Entity entity : entities)
@@ -466,10 +457,7 @@ public class TaskFillArea extends TaskProcessChunkMultiPhase
 
         if (removeEntities)
         {
-            net.minecraft.util.math.Box aabb = new net.minecraft.util.math.Box(
-                    clamped.minX, clamped.minY, clamped.minZ,
-                    clamped.maxX + 1, clamped.maxY + 1, clamped.maxZ + 1);
-            List<Entity> entities = this.world.getOtherEntities(this.mc.player, aabb, EntityUtils.NOT_PLAYER);
+            List<Entity> entities = this.getEntitiesInClampedBox(clamped);
 
             if (entities.size() > 0)
             {
@@ -501,6 +489,14 @@ public class TaskFillArea extends TaskProcessChunkMultiPhase
         {
             this.queueFillCommandForBox(fillBox.minX, fillBox.minY, fillBox.minZ, fillBox.maxX, fillBox.maxY, fillBox.maxZ);
         }
+    }
+
+    private List<Entity> getEntitiesInClampedBox(SchematicPlacementBounds.ClampedBox clamped)
+    {
+        net.minecraft.util.math.Box aabb = new net.minecraft.util.math.Box(
+                clamped.minX, clamped.minY, clamped.minZ,
+                clamped.maxX + 1, clamped.maxY + 1, clamped.maxZ + 1);
+        return this.world.getOtherEntities(this.mc.player, aabb, EntityUtils.NOT_PLAYER);
     }
 
     protected void queueFillCommandForBox(int minX, int minY, int minZ, int maxX, int maxY, int maxZ)

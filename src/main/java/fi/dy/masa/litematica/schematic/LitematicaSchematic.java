@@ -1251,17 +1251,7 @@ public class LitematicaSchematic
     @Nullable
     public static Vec3d readVec3dFromNbtList(@Nullable NbtCompound tag, String tagName)
     {
-        if (tag != null && tag.contains(tagName, Constants.NBT.TAG_LIST))
-        {
-            NbtList tagList = tag.getList(tagName, Constants.NBT.TAG_DOUBLE);
-
-            if (tagList.getHeldType() == Constants.NBT.TAG_DOUBLE && tagList.size() == 3)
-            {
-                return new Vec3d(tagList.getDouble(0), tagList.getDouble(1), tagList.getDouble(2));
-            }
-        }
-
-        return null;
+        return fi.dy.masa.litematica.util.NbtUtils.readVec3dFromListTag(tag, tagName);
     }
 
     private void postProcessContainerIfNeeded(NbtList palette, LitematicaBlockStateContainer container, @Nullable Map<BlockPos, NbtCompound> tiles)

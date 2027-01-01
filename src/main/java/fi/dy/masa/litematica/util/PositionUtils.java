@@ -401,6 +401,17 @@ public class PositionUtils
         return null;
     }
 
+    public static IntBoundingBox toIntBoundingBox(Box box)
+    {
+        return new IntBoundingBox(
+                Math.min(box.getPos1().getX(), box.getPos2().getX()),
+                Math.min(box.getPos1().getY(), box.getPos2().getY()),
+                Math.min(box.getPos1().getZ(), box.getPos2().getZ()),
+                Math.max(box.getPos1().getX(), box.getPos2().getX()),
+                Math.max(box.getPos1().getY(), box.getPos2().getY()),
+                Math.max(box.getPos1().getZ(), box.getPos2().getZ()));
+    }
+
     @Nullable
     public static IntBoundingBox clampBoxToLayerRange(Box box, LayerRange range)
     {
@@ -411,12 +422,13 @@ public class PositionUtils
 
         final int rangeMin = range.getLayerMin();
         final int rangeMax = range.getLayerMax();
-        int boxMinX = Math.min(box.getPos1().getX(), box.getPos2().getX());
-        int boxMinY = Math.min(box.getPos1().getY(), box.getPos2().getY());
-        int boxMinZ = Math.min(box.getPos1().getZ(), box.getPos2().getZ());
-        int boxMaxX = Math.max(box.getPos1().getX(), box.getPos2().getX());
-        int boxMaxY = Math.max(box.getPos1().getY(), box.getPos2().getY());
-        int boxMaxZ = Math.max(box.getPos1().getZ(), box.getPos2().getZ());
+        IntBoundingBox bb = toIntBoundingBox(box);
+        int boxMinX = bb.minX;
+        int boxMinY = bb.minY;
+        int boxMinZ = bb.minZ;
+        int boxMaxX = bb.maxX;
+        int boxMaxY = bb.maxY;
+        int boxMaxZ = bb.maxZ;
 
         switch (range.getAxis())
         {
@@ -674,14 +686,13 @@ public class PositionUtils
                     boxNew = growOrShrinkBox(boxNew, amount);
                 }
 
-                BlockPos pos1 = boxNew.getPos1();
-                BlockPos pos2 = boxNew.getPos2();
-                int xMin = Math.min(pos1.getX(), pos2.getX());
-                int yMin = Math.min(pos1.getY(), pos2.getY());
-                int zMin = Math.min(pos1.getZ(), pos2.getZ());
-                int xMax = Math.max(pos1.getX(), pos2.getX());
-                int yMax = Math.max(pos1.getY(), pos2.getY());
-                int zMax = Math.max(pos1.getZ(), pos2.getZ());
+                IntBoundingBox bb = toIntBoundingBox(boxNew);
+                int xMin = bb.minX;
+                int yMin = bb.minY;
+                int zMin = bb.minZ;
+                int xMax = bb.maxX;
+                int yMax = bb.maxY;
+                int zMax = bb.maxZ;
                 int emptySides = 0;
 
                 // Slices along the z axis

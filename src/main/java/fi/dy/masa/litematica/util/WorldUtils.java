@@ -863,30 +863,24 @@ public class WorldUtils
             ++propCount;
         }
 
-        List<Property<?>> propList = new ArrayList<>(props);
-        propList.sort(Comparator.comparing(Property::getName));
+        List<Property<?>> propList = PlacementHandler.getSortedWhitelistedProperties(props);
 
         try
         {
             for (Property<?> p : propList)
             {
-                if ((p instanceof DirectionProperty) == false &&
-                    PlacementHandler.WHITELISTED_PROPERTIES.contains(p))
+                @SuppressWarnings("unchecked")
+                Property<T> prop = (Property<T>) p;
+                List<T> list = PlacementHandler.getSortedPropertyValues(prop);
+
+                int requiredBits = MathHelper.floorLog2(MathHelper.smallestEncompassingPowerOfTwo(list.size()));
+                int valueIndex = list.indexOf(state.get(prop));
+
+                if (valueIndex != -1)
                 {
-                    @SuppressWarnings("unchecked")
-                    Property<T> prop = (Property<T>) p;
-                    List<T> list = new ArrayList<>(prop.getValues());
-                    list.sort(Comparable::compareTo);
-
-                    int requiredBits = MathHelper.floorLog2(MathHelper.smallestEncompassingPowerOfTwo(list.size()));
-                    int valueIndex = list.indexOf(state.get(prop));
-
-                    if (valueIndex != -1)
-                    {
-                        protocolValue |= (valueIndex << shiftAmount);
-                        shiftAmount += requiredBits;
-                        ++propCount;
-                    }
+                    protocolValue |= (valueIndex << shiftAmount);
+                    shiftAmount += requiredBits;
+                    ++propCount;
                 }
             }
         }
@@ -1101,26 +1095,38 @@ public class WorldUtils
     public static boolean isSliceEmpty(World world, Direction.Axis axis, BlockPos pos1, BlockPos pos2)
     {
         BlockPos.Mutable posMutable = new BlockPos.Mutable();
+        int x1 = axis == Direction.Axis.X ? pos1.getX() : Math.min(pos1.getX(), pos2.getX());
+        int x2 = axis == Direction.Axis.X ? pos1.getX() : Math.max(pos1.getX(), pos2.getX());
+        int y1 = axis == Direction.Axis.Y ? pos1.getY() : Math.min(pos1.getY(), pos2.getY());
+        int y2 = axis == Direction.Axis.Y ? pos1.getY() : Math.max(pos1.getY(), pos2.getY());
+        int z1 = axis == Direction.Axis.Z ? pos1.getZ() : Math.min(pos1.getZ(), pos2.getZ());
+        int z2 = axis == Direction.Axis.Z ? pos1.getZ() : Math.max(pos1.getZ(), pos2.getZ());
 
-        switch (axis)
+        int cxMin = x1 >> 4;
+        int cxMax = x2 >> 4;
+        int czMin = z1 >> 4;
+        int czMax = z2 >> 4;
+
+        for (int cz = czMin; cz <= czMax; ++cz)
         {
-            case Z:
+            int zMin = Math.max(z1, cz << 4);
+            int zMax = Math.min(z2, (cz << 4) + 15);
+
+            for (int cx = cxMin; cx <= cxMax; ++cx)
             {
-                int x1 = Math.min(pos1.getX(), pos2.getX());
-                int x2 = Math.max(pos1.getX(), pos2.getX());
-                int y1 = Math.min(pos1.getY(), pos2.getY());
-                int y2 = Math.max(pos1.getY(), pos2.getY());
-                int z = pos1.getZ();
-                int cxMin = (x1 >> 4);
-                int cxMax = (x2 >> 4);
+                Chunk chunk = world.getChunk(cx, cz);
+                int yMax = Math.min(y2, chunk.getHighestNonEmptySectionYOffset() + 15);
 
-                for (int cx = cxMin; cx <= cxMax; ++cx)
+                if (y1 > yMax)
                 {
-                    Chunk chunk = world.getChunk(cx, z >> 4);
-                    int xMin = Math.max(x1,  cx << 4      );
-                    int xMax = Math.min(x2, (cx << 4) + 15);
-                    int yMax = Math.min(y2, chunk.getHighestNonEmptySectionYOffset() + 15);
+                    continue;
+                }
 
+                int xMin = Math.max(x1, cx << 4);
+                int xMax = Math.min(x2, (cx << 4) + 15);
+
+                for (int z = zMin; z <= zMax; ++z)
+                {
                     for (int x = xMin; x <= xMax; ++x)
                     {
                         for (int y = y1; y <= yMax; ++y)
@@ -1132,84 +1138,6 @@ public class WorldUtils
                         }
                     }
                 }
-
-                break;
-            }
-
-            case Y:
-            {
-                int x1 = Math.min(pos1.getX(), pos2.getX());
-                int x2 = Math.max(pos1.getX(), pos2.getX());
-                int y = pos1.getY();
-                int z1 = Math.min(pos1.getZ(), pos2.getZ());
-                int z2 = Math.max(pos1.getZ(), pos2.getZ());
-                int cxMin = (x1 >> 4);
-                int cxMax = (x2 >> 4);
-                int czMin = (z1 >> 4);
-                int czMax = (z2 >> 4);
-
-                for (int cz = czMin; cz <= czMax; ++cz)
-                {
-                    for (int cx = cxMin; cx <= cxMax; ++cx)
-                    {
-                        Chunk chunk = world.getChunk(cx, cz);
-
-                        if (y > chunk.getHighestNonEmptySectionYOffset() + 15)
-                        {
-                            continue;
-                        }
-
-                        int xMin = Math.max(x1,  cx << 4      );
-                        int xMax = Math.min(x2, (cx << 4) + 15);
-                        int zMin = Math.max(z1,  cz << 4      );
-                        int zMax = Math.min(z2, (cz << 4) + 15);
-
-                        for (int z = zMin; z <= zMax; ++z)
-                        {
-                            for (int x = xMin; x <= xMax; ++x)
-                            {
-                                if (chunk.getBlockState(posMutable.set(x, y, z)).isAir() == false)
-                                {
-                                    return false;
-                                }
-                            }
-                        }
-                    }
-                }
-
-                break;
-            }
-
-            case X:
-            {
-                int x = pos1.getX();
-                int z1 = Math.min(pos1.getZ(), pos2.getZ());
-                int z2 = Math.max(pos1.getZ(), pos2.getZ());
-                int y1 = Math.min(pos1.getY(), pos2.getY());
-                int y2 = Math.max(pos1.getY(), pos2.getY());
-                int czMin = (z1 >> 4);
-                int czMax = (z2 >> 4);
-
-                for (int cz = czMin; cz <= czMax; ++cz)
-                {
-                    Chunk chunk = world.getChunk(x >> 4, cz);
-                    int zMin = Math.max(z1,  cz << 4      );
-                    int zMax = Math.min(z2, (cz << 4) + 15);
-                    int yMax = Math.min(y2, chunk.getHighestNonEmptySectionYOffset() + 15);
-
-                    for (int z = zMin; z <= zMax; ++z)
-                    {
-                        for (int y = y1; y <= yMax; ++y)
-                        {
-                            if (chunk.getBlockState(posMutable.set(x, y, z)).isAir() == false)
-                            {
-                                return false;
-                            }
-                        }
-                    }
-                }
-
-                break;
             }
         }
 

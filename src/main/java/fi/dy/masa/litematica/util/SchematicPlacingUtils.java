@@ -661,8 +661,7 @@ public class SchematicPlacingUtils
             posMutable.set(local.posMinRelMinusRegX + localPos.getX(),
                            local.posMinRelMinusRegY + localPos.getY(),
                            local.posMinRelMinusRegZ + localPos.getZ());
-            BlockPos pos = PositionUtils.getTransformedPlacementPosition(posMutable, ctx.schematicPlacement, ctx.placement)
-                    .add(local.regionPosTransformed).add(ctx.origin);
+            BlockPos pos = toPlacedWorldPos(ctx, local, posMutable);
 
             if (clamped.containsBlock(pos.getX(), pos.getY(), pos.getZ()) == false)
             {
@@ -694,8 +693,7 @@ public class SchematicPlacingUtils
                     posMutable.set(local.posMinRelMinusRegX + x,
                                    local.posMinRelMinusRegY + y,
                                    local.posMinRelMinusRegZ + z);
-                    BlockPos pos = PositionUtils.getTransformedPlacementPosition(posMutable, ctx.schematicPlacement, ctx.placement)
-                            .add(local.regionPosTransformed).add(ctx.origin);
+                    BlockPos pos = toPlacedWorldPos(ctx, local, posMutable);
 
                     if (clamped.containsBlock(pos.getX(), pos.getY(), pos.getZ()))
                     {
@@ -704,6 +702,12 @@ public class SchematicPlacingUtils
                 }
             }
         }
+    }
+
+    private static BlockPos toPlacedWorldPos(ChunkBlockPlacementContext ctx, LocalRegionBounds local, BlockPos.Mutable posMutable)
+    {
+        return PositionUtils.getTransformedPlacementPosition(posMutable, ctx.schematicPlacement, ctx.placement)
+                .add(local.regionPosTransformed).add(ctx.origin);
     }
 
     private static void restoreBlockEntityNbt(BlockEntity te, BlockPos pos, NbtCompound oldTeNbt)

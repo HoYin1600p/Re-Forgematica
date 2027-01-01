@@ -468,12 +468,7 @@ public class SchematicProject
                 return false;
             }
 
-            int iMinX = Math.min(innerBox.getPos1().getX(), innerBox.getPos2().getX());
-            int iMinY = Math.min(innerBox.getPos1().getY(), innerBox.getPos2().getY());
-            int iMinZ = Math.min(innerBox.getPos1().getZ(), innerBox.getPos2().getZ());
-            int iMaxX = Math.max(innerBox.getPos1().getX(), innerBox.getPos2().getX());
-            int iMaxY = Math.max(innerBox.getPos1().getY(), innerBox.getPos2().getY());
-            int iMaxZ = Math.max(innerBox.getPos1().getZ(), innerBox.getPos2().getZ());
+            fi.dy.masa.malilib.util.IntBoundingBox innerBb = fi.dy.masa.litematica.util.PositionUtils.toIntBoundingBox(innerBox);
             boolean covered = false;
 
             for (Box outerBox : outer.getAllSubRegionBoxes())
@@ -483,16 +478,11 @@ public class SchematicProject
                     continue;
                 }
 
-                int oMinX = Math.min(outerBox.getPos1().getX(), outerBox.getPos2().getX());
-                int oMinY = Math.min(outerBox.getPos1().getY(), outerBox.getPos2().getY());
-                int oMinZ = Math.min(outerBox.getPos1().getZ(), outerBox.getPos2().getZ());
-                int oMaxX = Math.max(outerBox.getPos1().getX(), outerBox.getPos2().getX());
-                int oMaxY = Math.max(outerBox.getPos1().getY(), outerBox.getPos2().getY());
-                int oMaxZ = Math.max(outerBox.getPos1().getZ(), outerBox.getPos2().getZ());
+                fi.dy.masa.malilib.util.IntBoundingBox outerBb = fi.dy.masa.litematica.util.PositionUtils.toIntBoundingBox(outerBox);
 
-                if (oMinX <= iMinX && oMaxX >= iMaxX &&
-                    oMinY <= iMinY && oMaxY >= iMaxY &&
-                    oMinZ <= iMinZ && oMaxZ >= iMaxZ)
+                if (outerBb.minX <= innerBb.minX && outerBb.maxX >= innerBb.maxX &&
+                    outerBb.minY <= innerBb.minY && outerBb.maxY >= innerBb.maxY &&
+                    outerBb.minZ <= innerBb.minZ && outerBb.maxZ >= innerBb.maxZ)
                 {
                     covered = true;
                     break;

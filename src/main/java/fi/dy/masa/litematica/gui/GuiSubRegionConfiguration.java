@@ -65,12 +65,15 @@ public class GuiSubRegionConfiguration extends GuiBase
         y = GuiCoordinateWidgetHelper.addCoordinateInputsAndTransformButtons(
                 coordX, y, width, 21,
                 (rowY, coord) -> this.createCoordinateInput(coordX, rowY, 70, coord),
-                (bx, by, bw) -> this.createButton(bx, by, bw, ButtonListener.Type.NUDGE_COORD_X),
-                (bx, by, bw) -> this.createButton(bx, by, bw, ButtonListener.Type.NUDGE_COORD_Y),
-                (bx, by, bw) -> this.createButton(bx, by, bw, ButtonListener.Type.NUDGE_COORD_Z),
-                (bx, by, bw) -> this.createButton(bx, by, bw, ButtonListener.Type.MOVE_TO_PLAYER),
-                (bx, by, bw) -> this.createButton(bx, by, bw, ButtonListener.Type.ROTATE),
-                (bx, by, bw) -> this.createButton(bx, by, bw, ButtonListener.Type.MIRROR));
+                this::createButton,
+                new ButtonListener.Type[] {
+                        ButtonListener.Type.NUDGE_COORD_X,
+                        ButtonListener.Type.NUDGE_COORD_Y,
+                        ButtonListener.Type.NUDGE_COORD_Z,
+                        ButtonListener.Type.MOVE_TO_PLAYER,
+                        ButtonListener.Type.ROTATE,
+                        ButtonListener.Type.MIRROR
+                });
         x = coordX - 2;
 
         this.createButton(x, y, width, ButtonListener.Type.RESET_PLACEMENT);

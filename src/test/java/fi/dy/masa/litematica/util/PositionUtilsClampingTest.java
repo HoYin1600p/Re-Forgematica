@@ -75,14 +75,8 @@ class PositionUtilsClampingTest
         BlockPos p5 = new BlockPos(5, 0, 0);
         BlockPos p9 = new BlockPos(9, 0, 0);
 
-        List<BlockPos> asc = new ArrayList<>(List.of(p9, p0, p5));
-        asc.sort(closestFromOrigin);
-        assertEquals(List.of(p0, p5, p9), asc);
-
-        List<BlockPos> descFromTen = new ArrayList<>(List.of(p9, p0, p5));
-        descFromTen.sort(furthestFromTen);
-        assertEquals(List.of(p0, p5, p9), descFromTen);
-
+        assertSorted(List.of(p9, p0, p5), List.of(p0, p5, p9), closestFromOrigin);
+        assertSorted(List.of(p9, p0, p5), List.of(p0, p5, p9), furthestFromTen);
         assertEquals(0, closestFromOrigin.compare(new BlockPos(3, 4, 0), new BlockPos(4, 3, 0)));
     }
 
@@ -101,15 +95,16 @@ class PositionUtilsClampingTest
         ChunkPos c2 = new ChunkPos(2, 0);
         ChunkPos c5 = new ChunkPos(5, 0);
 
-        List<ChunkPos> asc = new ArrayList<>(List.of(c5, c0, c2));
-        asc.sort(closestFromOrigin);
-        assertEquals(List.of(c0, c2, c5), asc);
-
-        List<ChunkPos> desc = new ArrayList<>(List.of(c0, c5, c2));
-        desc.sort(furthestFromOrigin);
-        assertEquals(List.of(c5, c2, c0), desc);
-
+        assertSorted(List.of(c5, c0, c2), List.of(c0, c2, c5), closestFromOrigin);
+        assertSorted(List.of(c0, c5, c2), List.of(c5, c2, c0), furthestFromOrigin);
         assertEquals(0, closestFromOrigin.compare(new ChunkPos(1, 2), new ChunkPos(2, 1)));
+    }
+
+    private static <T> void assertSorted(List<T> input, List<T> expected, java.util.Comparator<? super T> comparator)
+    {
+        List<T> sorted = new ArrayList<>(input);
+        sorted.sort(comparator);
+        assertEquals(expected, sorted);
     }
 
     private static void assertBoxEquals(IntBoundingBox expected, IntBoundingBox actual)

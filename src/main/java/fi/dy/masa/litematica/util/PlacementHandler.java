@@ -250,37 +250,31 @@ public class PlacementHandler
         // Consume the lowest unused bit
         protocolValue >>>= 1;
 
-        List<Property<?>> propList = new ArrayList<>(state.getBlock().getStateManager().getProperties());
-        propList.sort(Comparator.comparing(Property::getName));
+        List<Property<?>> propList = getSortedWhitelistedProperties(state.getBlock().getStateManager().getProperties());
 
         try
         {
             for (Property<?> p : propList)
             {
-                if ((p instanceof DirectionProperty) == false &&
-                    WHITELISTED_PROPERTIES.contains(p))
+                @SuppressWarnings("unchecked")
+                Property<T> prop = (Property<T>) p;
+                List<T> list = getSortedPropertyValues(prop);
+
+                int requiredBits = MathHelper.floorLog2(MathHelper.smallestEncompassingPowerOfTwo(list.size()));
+                int bitMask = ~(0xFFFFFFFF << requiredBits);
+                int valueIndex = protocolValue & bitMask;
+
+                if (valueIndex >= 0 && valueIndex < list.size())
                 {
-                    @SuppressWarnings("unchecked")
-                    Property<T> prop = (Property<T>) p;
-                    List<T> list = new ArrayList<>(prop.getValues());
-                    list.sort(Comparable::compareTo);
+                    T value = list.get(valueIndex);
 
-                    int requiredBits = MathHelper.floorLog2(MathHelper.smallestEncompassingPowerOfTwo(list.size()));
-                    int bitMask = ~(0xFFFFFFFF << requiredBits);
-                    int valueIndex = protocolValue & bitMask;
-
-                    if (valueIndex >= 0 && valueIndex < list.size())
+                    if (state.get(prop).equals(value) == false &&
+                        value != SlabType.DOUBLE) // don't allow duping slabs by forcing a double slab via the protocol
                     {
-                        T value = list.get(valueIndex);
-
-                        if (state.get(prop).equals(value) == false &&
-                            value != SlabType.DOUBLE) // don't allow duping slabs by forcing a double slab via the protocol
-                        {
-                            state = state.with(prop, value);
-                        }
-
-                        protocolValue >>>= requiredBits;
+                        state = state.with(prop, value);
                     }
+
+                    protocolValue >>>= requiredBits;
                 }
             }
         }
@@ -290,6 +284,29 @@ public class PlacementHandler
         }
 
         return state;
+    }
+
+    static List<Property<?>> getSortedWhitelistedProperties(java.util.Collection<Property<?>> properties)
+    {
+        List<Property<?>> propList = new ArrayList<>();
+
+        for (Property<?> p : properties)
+        {
+            if ((p instanceof DirectionProperty) == false && WHITELISTED_PROPERTIES.contains(p))
+            {
+                propList.add(p);
+            }
+        }
+
+        propList.sort(Comparator.comparing(Property::getName));
+        return propList;
+    }
+
+    static <T extends Comparable<T>> List<T> getSortedPropertyValues(Property<T> prop)
+    {
+        List<T> list = new ArrayList<>(prop.getValues());
+        list.sort(Comparable::compareTo);
+        return list;
     }
 
     private static int getPlacementProtocolValue(Vec3d hitVec, BlockPos pos)
