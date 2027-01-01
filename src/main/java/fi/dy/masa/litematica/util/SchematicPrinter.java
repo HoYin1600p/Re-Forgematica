@@ -289,37 +289,8 @@ public class SchematicPrinter
 
     private static ActionResult finishSpoofedPlacement(MinecraftClient mc, Hand hand, PendingSpoof spoof, long currentGeneration)
     {
-        RestoreAngles currentLook = PrinterSpoofState.computeRestoreAngles(mc.player.getYaw(), mc.player.getPitch());
         boolean allowSneak = spoof.plan.sneak && mc.player.hasVehicle() == false;
-        boolean appliedSneak = false;
-        LookAngles targetRotation = spoof.plan.rotation;
-        ActionResult result = ActionResult.FAIL;
-
-        try
-        {
-            if (targetRotation != null)
-            {
-                mc.player.setYaw(targetRotation.yaw());
-                mc.player.setPitch(targetRotation.pitch());
-                sendRotation(mc, targetRotation.yaw(), targetRotation.pitch());
-            }
-
-            appliedSneak = applySneakState(mc, allowSneak);
-            result = WorldUtils.interactBlockWithOptionalQuarkRotationLock(mc, hand, spoof.plan.hitResult, spoof.stateSchematic, spoof.protocol);
-        }
-        finally
-        {
-            restoreSneakState(mc, appliedSneak);
-            mc.player.setYaw(currentLook.yaw());
-            mc.player.setPitch(currentLook.pitch());
-
-            if (SPOOF_STATE.consumeRestoreNeeded(currentGeneration))
-            {
-                sendRotation(mc, currentLook.yaw(), currentLook.pitch());
-            }
-        }
-
-        return result;
+        return executeWithTemporaryPose(mc, hand, spoof.plan, spoof.stateSchematic, spoof.protocol, allowSneak, false, currentGeneration);
     }
 
     private static boolean isActive()
@@ -597,19 +568,49 @@ public class SchematicPrinter
             }
         }
 
+        return executeWithTemporaryPose(mc, hand, placementPlan, stateSchematic, protocol, allowSneak, true, -1L);
+    }
+
+    private static ActionResult executeWithTemporaryPose(
+            MinecraftClient mc,
+            Hand hand,
+            PlacementPlan plan,
+            BlockState stateSchematic,
+            EasyPlaceProtocol protocol,
+            boolean allowSneak,
+            boolean sneakBeforeRotation,
+            long restoreGeneration)
+    {
         RestoreAngles currentLook = PrinterSpoofState.computeRestoreAngles(mc.player.getYaw(), mc.player.getPitch());
         boolean appliedSneak = false;
         boolean sentSpoofedRotation = false;
-        LookAngles targetRotation = placementPlan.rotation;
+        LookAngles targetRotation = plan.rotation;
 
         try
         {
-            mc.player.setYaw(targetRotation.yaw());
-            mc.player.setPitch(targetRotation.pitch());
-            appliedSneak = applySneakState(mc, allowSneak);
-            sendRotation(mc, targetRotation.yaw(), targetRotation.pitch());
-            sentSpoofedRotation = true;
-            return WorldUtils.interactBlockWithOptionalQuarkRotationLock(mc, hand, placementPlan.hitResult, stateSchematic, protocol);
+            if (targetRotation != null)
+            {
+                mc.player.setYaw(targetRotation.yaw());
+                mc.player.setPitch(targetRotation.pitch());
+            }
+
+            if (sneakBeforeRotation)
+            {
+                appliedSneak = applySneakState(mc, allowSneak);
+            }
+
+            if (targetRotation != null)
+            {
+                sendRotation(mc, targetRotation.yaw(), targetRotation.pitch());
+                sentSpoofedRotation = true;
+            }
+
+            if (sneakBeforeRotation == false)
+            {
+                appliedSneak = applySneakState(mc, allowSneak);
+            }
+
+            return WorldUtils.interactBlockWithOptionalQuarkRotationLock(mc, hand, plan.hitResult, stateSchematic, protocol);
         }
         finally
         {
@@ -617,7 +618,11 @@ public class SchematicPrinter
             mc.player.setYaw(currentLook.yaw());
             mc.player.setPitch(currentLook.pitch());
 
-            if (sentSpoofedRotation)
+            boolean shouldRestore = restoreGeneration >= 0L
+                    ? SPOOF_STATE.consumeRestoreNeeded(restoreGeneration)
+                    : sentSpoofedRotation;
+
+            if (shouldRestore)
             {
                 sendRotation(mc, currentLook.yaw(), currentLook.pitch());
             }

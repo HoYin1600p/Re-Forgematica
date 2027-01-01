@@ -625,15 +625,7 @@ class TaskSchedulerConcurrencyTest
             {
                 events.add("stop");
                 super.stop();
-
-                if (this.finished && cancelledFlag.get() == false)
-                {
-                    completedCount.incrementAndGet();
-                }
-                else
-                {
-                    abortedCount.incrementAndGet();
-                }
+                recordTerminalOutcome(this.finished, cancelledFlag, completedCount, abortedCount);
             }
         };
 
@@ -789,15 +781,7 @@ class TaskSchedulerConcurrencyTest
             public void stop()
             {
                 super.stop();
-
-                if (this.finished && cancelledFlag.get() == false)
-                {
-                    completedCount.incrementAndGet();
-                }
-                else
-                {
-                    abortedCount.incrementAndGet();
-                }
+                recordTerminalOutcome(this.finished, cancelledFlag, completedCount, abortedCount);
             }
         };
 
@@ -806,8 +790,7 @@ class TaskSchedulerConcurrencyTest
         assertEquals(1, clearCalls.get());
         assertTrue(scheduler.removeTask(task));
         assertTrue(cancelledFlag.get());
-        assertEquals(1, abortedCount.get());
-        assertEquals(0, completedCount.get());
+        assertOutcomeCounts(completedCount, abortedCount, 0, 1);
 
         // Second lifecycle: reschedule same task instance, let it finish naturally.
         abortedCount.set(0);
@@ -817,10 +800,35 @@ class TaskSchedulerConcurrencyTest
         assertFalse(cancelledFlag.get());
 
         scheduler.runTasks();
-        assertEquals(1, completedCount.get());
-        assertEquals(0, abortedCount.get());
+        assertOutcomeCounts(completedCount, abortedCount, 1, 0);
         assertEquals(2, task.stopCount.get());
         assertTrue(scheduler.getAllTasks().isEmpty());
+    }
+
+    private static void recordTerminalOutcome(
+            boolean finished,
+            AtomicBoolean cancelledFlag,
+            AtomicInteger completedCount,
+            AtomicInteger abortedCount)
+    {
+        if (finished && cancelledFlag.get() == false)
+        {
+            completedCount.incrementAndGet();
+        }
+        else
+        {
+            abortedCount.incrementAndGet();
+        }
+    }
+
+    private static void assertOutcomeCounts(
+            AtomicInteger completedCount,
+            AtomicInteger abortedCount,
+            int expectedCompleted,
+            int expectedAborted)
+    {
+        assertEquals(expectedCompleted, completedCount.get());
+        assertEquals(expectedAborted, abortedCount.get());
     }
 
     @Test

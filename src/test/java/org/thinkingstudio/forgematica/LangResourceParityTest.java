@@ -71,23 +71,31 @@ class LangResourceParityTest
         }
     }
 
+    private record LangFiles(Map<String, String> en, Map<String, String> ru, Map<String, String> zh) {}
+
+    private static LangFiles loadAllLangFiles() throws IOException
+    {
+        return new LangFiles(
+                loadStrictLangFile("en_us.json"),
+                loadStrictLangFile("ru_ru.json"),
+                loadStrictLangFile("zh_cn.json"));
+    }
+
     @Test
     void translationsCoverAllEnglishKeysAndPreserveZhMalilibKeys() throws IOException
     {
-        Map<String, String> en = loadStrictLangFile("en_us.json");
-        Map<String, String> ru = loadStrictLangFile("ru_ru.json");
-        Map<String, String> zh = loadStrictLangFile("zh_cn.json");
+        LangFiles langs = loadAllLangFiles();
 
-        Set<String> missingInRu = new TreeSet<>(en.keySet());
-        missingInRu.removeAll(ru.keySet());
+        Set<String> missingInRu = new TreeSet<>(langs.en().keySet());
+        missingInRu.removeAll(langs.ru().keySet());
         assertTrue(missingInRu.isEmpty(), "ru_ru.json is missing keys from en_us.json: " + missingInRu);
 
-        Set<String> missingInZh = new TreeSet<>(en.keySet());
-        missingInZh.removeAll(zh.keySet());
+        Set<String> missingInZh = new TreeSet<>(langs.en().keySet());
+        missingInZh.removeAll(langs.zh().keySet());
         assertTrue(missingInZh.isEmpty(), "zh_cn.json is missing keys from en_us.json: " + missingInZh);
 
-        Set<String> extraInZh = new TreeSet<>(zh.keySet());
-        extraInZh.removeAll(en.keySet());
+        Set<String> extraInZh = new TreeSet<>(langs.zh().keySet());
+        extraInZh.removeAll(langs.en().keySet());
         assertTrue(extraInZh.size() >= MIN_ZH_EXTRA_MALILIB_KEYS,
                 "zh_cn.json must preserve extra MaLiLib keys (expected >= "
                         + MIN_ZH_EXTRA_MALILIB_KEYS + ", found " + extraInZh.size() + ")");
@@ -96,17 +104,15 @@ class LangResourceParityTest
     @Test
     void formatSpecifiersMatchEnglishAcrossAllSharedKeys() throws IOException
     {
-        Map<String, String> en = loadStrictLangFile("en_us.json");
-        Map<String, String> ru = loadStrictLangFile("ru_ru.json");
-        Map<String, String> zh = loadStrictLangFile("zh_cn.json");
+        LangFiles langs = loadAllLangFiles();
 
         List<String> mismatches = new ArrayList<>();
-        for (Map.Entry<String, String> entry : en.entrySet())
+        for (Map.Entry<String, String> entry : langs.en().entrySet())
         {
             String key = entry.getKey();
             List<String> enSpecs = extractFormatSpecifiers(entry.getValue());
 
-            String ruVal = ru.get(key);
+            String ruVal = langs.ru().get(key);
             if (ruVal != null)
             {
                 List<String> ruSpecs = extractFormatSpecifiers(ruVal);
@@ -116,7 +122,7 @@ class LangResourceParityTest
                 }
             }
 
-            String zhVal = zh.get(key);
+            String zhVal = langs.zh().get(key);
             if (zhVal != null)
             {
                 List<String> zhSpecs = extractFormatSpecifiers(zhVal);
@@ -354,15 +360,13 @@ class LangResourceParityTest
 
     private static Path resolveRepoPath(String relativePath)
     {
-        Path dir = Paths.get("").toAbsolutePath().normalize();
-        while (dir != null)
+        for (Path dir = Paths.get("").toAbsolutePath().normalize(); dir != null; dir = dir.getParent())
         {
             Path candidate = dir.resolve(relativePath);
             if (Files.exists(candidate))
             {
                 return candidate;
             }
-            dir = dir.getParent();
         }
         throw new AssertionError("Unable to locate repository path: " + relativePath);
     }

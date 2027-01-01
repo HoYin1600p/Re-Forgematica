@@ -708,40 +708,37 @@ public final class BackpackTransferState
             return -1;
         }
 
-        if (isAllowedSafeEmpty(selectedSlot, hotbarSlots, allowedSlots, protectTools))
+        for (int mode = 0; mode < 3; mode++)
         {
-            return selectedSlot;
-        }
+            int matched = findSafeHotbarSlotForMode(selectedSlot, hotbarSlots, allowedSlots, protectTools, mode);
 
-        for (Integer slotNum : allowedSlots)
-        {
-            if (isValidSafeSlot(slotNum, hotbarSlots, protectTools) && hotbarSlots[slotNum].empty)
+            if (matched != -1)
             {
-                return slotNum;
+                return matched;
             }
         }
 
-        if (isAllowedSafeBlock(selectedSlot, hotbarSlots, allowedSlots, protectTools))
+        return -1;
+    }
+
+    private static int findSafeHotbarSlotForMode(
+            int selectedSlot,
+            HotbarSlotInfo[] hotbarSlots,
+            List<Integer> allowedSlots,
+            boolean protectTools,
+            int mode)
+    {
+        if (allowedSlots.contains(selectedSlot) &&
+            isValidSafeSlot(selectedSlot, hotbarSlots, protectTools) &&
+            matchesSlotMode(hotbarSlots[selectedSlot], mode))
         {
             return selectedSlot;
         }
 
         for (Integer slotNum : allowedSlots)
         {
-            if (isValidSafeSlot(slotNum, hotbarSlots, protectTools) && hotbarSlots[slotNum].blockItem)
-            {
-                return slotNum;
-            }
-        }
-
-        if (isAllowedSafeSlot(selectedSlot, hotbarSlots, allowedSlots, protectTools))
-        {
-            return selectedSlot;
-        }
-
-        for (Integer slotNum : allowedSlots)
-        {
-            if (isValidSafeSlot(slotNum, hotbarSlots, protectTools))
+            if (isValidSafeSlot(slotNum, hotbarSlots, protectTools) &&
+                matchesSlotMode(hotbarSlots[slotNum], mode))
             {
                 return slotNum;
             }
@@ -750,31 +747,19 @@ public final class BackpackTransferState
         return -1;
     }
 
-    private static boolean isAllowedSafeEmpty(
-            int slot,
-            HotbarSlotInfo[] slots,
-            List<Integer> allowedSlots,
-            boolean protectTools)
+    private static boolean matchesSlotMode(HotbarSlotInfo info, int mode)
     {
-        return isAllowedSafeSlot(slot, slots, allowedSlots, protectTools) && slots[slot].empty;
-    }
+        if (mode == 0)
+        {
+            return info.empty;
+        }
 
-    private static boolean isAllowedSafeBlock(
-            int slot,
-            HotbarSlotInfo[] slots,
-            List<Integer> allowedSlots,
-            boolean protectTools)
-    {
-        return isAllowedSafeSlot(slot, slots, allowedSlots, protectTools) && slots[slot].blockItem;
-    }
+        if (mode == 1)
+        {
+            return info.blockItem;
+        }
 
-    private static boolean isAllowedSafeSlot(
-            int slot,
-            HotbarSlotInfo[] slots,
-            List<Integer> allowedSlots,
-            boolean protectTools)
-    {
-        return allowedSlots.contains(slot) && isValidSafeSlot(slot, slots, protectTools);
+        return true;
     }
 
     private static boolean isValidSafeSlot(Integer slotNum, HotbarSlotInfo[] slots, boolean protectTools)

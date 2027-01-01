@@ -149,6 +149,15 @@ public final class AtomicFileWriter
         }
     }
 
+    private static void ensureRegularFileIfExists(Path normalized, Path target) throws IOException
+    {
+        if (Files.exists(normalized, LinkOption.NOFOLLOW_LINKS) &&
+            Files.isRegularFile(normalized, LinkOption.NOFOLLOW_LINKS) == false)
+        {
+            throw new IOException("Target exists and is not a regular file: " + target);
+        }
+    }
+
     public static void writeReplacing(Path target, ThrowingOutputStreamConsumer writer) throws IOException
     {
         Objects.requireNonNull(target, "target");
@@ -156,11 +165,7 @@ public final class AtomicFileWriter
 
         Path normalized = target.toAbsolutePath().normalize();
 
-        if (Files.exists(normalized, LinkOption.NOFOLLOW_LINKS) &&
-            Files.isRegularFile(normalized, LinkOption.NOFOLLOW_LINKS) == false)
-        {
-            throw new IOException("Target exists and is not a regular file: " + target);
-        }
+        ensureRegularFileIfExists(normalized, target);
 
         Path parent = normalized.getParent();
 
@@ -177,12 +182,7 @@ public final class AtomicFileWriter
         try
         {
             tempFile = createAndWriteSiblingTempFile(parent, normalized, writer);
-
-            if (Files.exists(normalized, LinkOption.NOFOLLOW_LINKS) &&
-                Files.isRegularFile(normalized, LinkOption.NOFOLLOW_LINKS) == false)
-            {
-                throw new IOException("Target exists and is not a regular file: " + target);
-            }
+            ensureRegularFileIfExists(normalized, target);
 
             if (existingPermissions != null)
             {

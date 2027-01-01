@@ -152,14 +152,19 @@ public class PlacementHandler
         return getPlacementProtocolValue(ctx.getHitPos(), ctx.getBlockPos()) >= 0;
     }
 
-    public static BlockState applyPlacementProtocolV2(BlockState state, UseContext context)
+    private static int getValidProtocolValue(@Nullable BlockState state, @Nullable UseContext context)
     {
         if (state == null || context == null)
         {
-            return state;
+            return -1;
         }
 
-        int protocolValue = getPlacementProtocolValue(context.getHitVec(), context.getPos());
+        return getPlacementProtocolValue(context.getHitVec(), context.getPos());
+    }
+
+    public static BlockState applyPlacementProtocolV2(BlockState state, UseContext context)
+    {
+        int protocolValue = getValidProtocolValue(state, context);
 
         if (protocolValue < 0)
         {
@@ -219,12 +224,7 @@ public class PlacementHandler
 
     public static <T extends Comparable<T>> BlockState applyPlacementProtocolV3(BlockState state, UseContext context)
     {
-        if (state == null || context == null)
-        {
-            return state;
-        }
-
-        int protocolValue = getPlacementProtocolValue(context.getHitVec(), context.getPos());
+        int protocolValue = getValidProtocolValue(state, context);
 
         if (protocolValue < 0)
         {

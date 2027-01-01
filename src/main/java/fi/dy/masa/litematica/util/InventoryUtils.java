@@ -158,35 +158,6 @@ public class InventoryUtils
 
         int safeHotbarSlot = selectSafeHotbarSlot(inv, true);
 
-        if (slot != -1)
-        {
-            if (safeHotbarSlot == -1)
-            {
-                return PrinterItemRequestResult.BLOCKED_UNSAFE_SLOT;
-            }
-
-            if (EntityUtils.isCreativeMode(mc.player))
-            {
-                return placeCreativeStack(mc, inv, safeHotbarSlot, stackCopy);
-            }
-            else
-            {
-                int prevSelected = inv.selectedSlot;
-                ItemStack matchedStack = inv.main.get(slot).copy();
-                inv.selectedSlot = safeHotbarSlot;
-                boolean swapped = fi.dy.masa.malilib.util.InventoryUtils.swapItemToMainHand(matchedStack, mc);
-
-                if (swapped == false)
-                {
-                    inv.selectedSlot = prevSelected;
-                    return PrinterItemRequestResult.MISSING_OR_COOLDOWN;
-                }
-            }
-
-            WorldUtils.setEasyPlaceLastPickBlockTime();
-            return PrinterItemRequestResult.REQUESTED_PICK;
-        }
-
         if (safeHotbarSlot == -1)
         {
             return PrinterItemRequestResult.BLOCKED_UNSAFE_SLOT;
@@ -195,6 +166,23 @@ public class InventoryUtils
         if (EntityUtils.isCreativeMode(mc.player))
         {
             return placeCreativeStack(mc, inv, safeHotbarSlot, stackCopy);
+        }
+
+        if (slot != -1)
+        {
+            int prevSelected = inv.selectedSlot;
+            ItemStack matchedStack = inv.main.get(slot).copy();
+            inv.selectedSlot = safeHotbarSlot;
+            boolean swapped = fi.dy.masa.malilib.util.InventoryUtils.swapItemToMainHand(matchedStack, mc);
+
+            if (swapped == false)
+            {
+                inv.selectedSlot = prevSelected;
+                return PrinterItemRequestResult.MISSING_OR_COOLDOWN;
+            }
+
+            WorldUtils.setEasyPlaceLastPickBlockTime();
+            return PrinterItemRequestResult.REQUESTED_PICK;
         }
 
         if (allowBackpackPull == false)

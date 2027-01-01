@@ -79,18 +79,12 @@ class StorageFileMigrationTest
     void multiplayerMigrationCopiesGlobalAndDimensionsOnceAndDoesNotCloneToSecondBackend() throws IOException
     {
         String world = "play_example_com";
-        Path globalSrc = tempDir.resolve("forgematica_" + world + ".json");
-        Path overworldSrc = tempDir.resolve("forgematica_" + world + "_dim_minecraft_overworld.json");
-        Path netherSrc = tempDir.resolve("forgematica_" + world + "_dim_minecraft_the_nether.json");
-
-        Files.writeString(globalSrc, "{\"global\":true}", StandardCharsets.UTF_8);
-        Files.writeString(overworldSrc, "{\"dim\":\"overworld\"}", StandardCharsets.UTF_8);
-        Files.writeString(netherSrc, "{\"dim\":\"nether\"}", StandardCharsets.UTF_8);
+        Path globalSrc = writeTestJson("forgematica_" + world + ".json", "{\"global\":true}");
+        Path overworldSrc = writeTestJson("forgematica_" + world + "_dim_minecraft_overworld.json", "{\"dim\":\"overworld\"}");
+        Path netherSrc = writeTestJson("forgematica_" + world + "_dim_minecraft_the_nether.json", "{\"dim\":\"nether\"}");
 
         List<String> infos = new ArrayList<>();
-        List<String> warns = new ArrayList<>();
-
-        StorageScopeFileResolver.migrateUnscopedToFirstBackendIfNeeded(tempDir, world, "lobby", infos::add, warns::add);
+        List<String> warns = migrateUnscopedMp(world, "lobby", infos);
 
         assertTrue(warns.isEmpty(), "Unexpected warnings: " + warns);
         assertFileContent("{\"global\":true}", "forgematica_" + world + "_server_lobby.json");
@@ -115,28 +109,25 @@ class StorageFileMigrationTest
     void multiplayerMigrationPartialFailureRetainsInProgressMarkerBlocksSecondBackendAndRetries() throws IOException
     {
         String world = "proxy_world";
-        Path globalSrc = tempDir.resolve("forgematica_" + world + ".json");
-        Path netherSrc = tempDir.resolve("forgematica_" + world + "_dim_minecraft_the_nether.json");
-        Files.writeString(globalSrc, "{\"global\":true}", StandardCharsets.UTF_8);
-        Files.writeString(netherSrc, "{\"dim\":\"nether\"}", StandardCharsets.UTF_8);
+        writeTestJson("forgematica_" + world + ".json", "{\"global\":true}");
+        writeTestJson("forgematica_" + world + "_dim_minecraft_the_nether.json", "{\"dim\":\"nether\"}");
 
         // Place a non-empty directory at the nether target so atomic move fails deterministically
         Path blockingDir = createBlockingDir(tempDir.resolve("forgematica_" + world + "_server_lobby_dim_minecraft_the_nether.json"));
 
         List<String> infos = new ArrayList<>();
-        List<String> warns = new ArrayList<>();
-
-        StorageScopeFileResolver.migrateUnscopedToFirstBackendIfNeeded(tempDir, world, "lobby", infos::add, warns::add);
+        List<String> warns = migrateUnscopedMp(world, "lobby", infos);
 
         assertFalse(warns.isEmpty(), "Expected warning on partial migration failure");
-        assertTrue(Files.exists(tempDir.resolve(".forgematica_migrating_mp_" + world)));
-        assertFalse(Files.exists(tempDir.resolve(".forgematica_migrated_mp_" + world)));
-        assertEquals("{\"global\":true}", Files.readString(tempDir.resolve("forgematica_" + world + "_server_lobby.json")));
+        assertExistence(true, ".forgematica_migrating_mp_" + world);
+        assertExistence(false, ".forgematica_migrated_mp_" + world);
+        assertFileContent("{\"global\":true}", "forgematica_" + world + "_server_lobby.json");
 
         // While migration for 'lobby' is incomplete, joining 'millennium' must NOT clone unscoped files
         StorageScopeFileResolver.migrateUnscopedToFirstBackendIfNeeded(tempDir, world, "millennium", infos::add, warns::add);
-        assertFalse(Files.exists(tempDir.resolve("forgematica_" + world + "_server_millennium.json")));
-        assertFalse(Files.exists(tempDir.resolve("forgematica_" + world + "_server_millennium_dim_minecraft_the_nether.json")));
+        assertExistence(false,
+                "forgematica_" + world + "_server_millennium.json",
+                "forgematica_" + world + "_server_millennium_dim_minecraft_the_nether.json");
 
         // Remove blocker and retry for 'lobby' -> completes and promotes marker
         removeBlockingDir(blockingDir);
@@ -695,6 +686,27 @@ class StorageFileMigrationTest
                 "Expected warning about missing pinned scope: " + warns);
     }
 
+    private Path writeTestJson(String fileName, String content) throws IOException
+    {
+        Path file = tempDir.resolve(fileName);
+        Files.writeString(file, content, StandardCharsets.UTF_8);
+        return file;
+    }
+
+    private List<String> migrateUnscopedMp(String world, String scope, List<String> infos)
+    {
+        List<String> warns = new ArrayList<>();
+        StorageScopeFileResolver.migrateUnscopedToFirstBackendIfNeeded(tempDir, world, scope, infos::add, warns::add);
+        return warns;
+    }
+
+    private List<String> recoverSpAndCollectWarnings(String world)
+    {
+        List<String> warns = new ArrayList<>();
+        StorageScopeFileResolver.recoverSingleplayerScopedFilesIfNeeded(tempDir, world, s -> {}, warns::add);
+        return warns;
+    }
+
     private Path writeSpRecoveringMarker(String world, String scope, @org.jetbrains.annotations.Nullable String failedTarget) throws IOException
     {
         Path marker = tempDir.resolve(".forgematica_recovering_sp_" + world);
@@ -707,13 +719,9 @@ class StorageFileMigrationTest
     void hardPinnedRecoveredScopeMissingOnRetryDoesNotSwitchToAnotherScopeGroup() throws IOException
     {
         String world = "pinned_sp";
-        Path otherScopeFile = tempDir.resolve("forgematica_" + world + "_server_" + UUID_OLDER + ".json");
-        Files.writeString(otherScopeFile, "{\"scope\":\"other\"}", StandardCharsets.UTF_8);
-
+        writeTestJson("forgematica_" + world + "_server_" + UUID_OLDER + ".json", "{\"scope\":\"other\"}");
         Path recoveringMarker = writeSpRecoveringMarker(world, UUID_NEWER, "forgematica_" + world + ".json");
-
-        List<String> warns = new ArrayList<>();
-        StorageScopeFileResolver.recoverSingleplayerScopedFilesIfNeeded(tempDir, world, s -> {}, warns::add);
+        List<String> warns = recoverSpAndCollectWarnings(world);
 
         assertBlockedAndUnrecovered(world, recoveringMarker, warns, UUID_NEWER);
     }
@@ -775,17 +783,14 @@ class StorageFileMigrationTest
     void unreadableNonRegularRecoveringMarkerFailsClosed() throws IOException
     {
         String world = "sp_bad_marker";
-        Path otherScopeFile = tempDir.resolve("forgematica_" + world + "_server_" + UUID_OLDER + ".json");
-        Files.writeString(otherScopeFile, "{\"scope\":\"other\"}", StandardCharsets.UTF_8);
+        writeTestJson("forgematica_" + world + "_server_" + UUID_OLDER + ".json", "{\"scope\":\"other\"}");
 
         Path badMarker = tempDir.resolve(".forgematica_recovering_sp_" + world);
         Files.createDirectories(badMarker);
 
-        List<String> warns = new ArrayList<>();
-        StorageScopeFileResolver.recoverSingleplayerScopedFilesIfNeeded(tempDir, world, s -> {}, warns::add);
+        List<String> warns = recoverSpAndCollectWarnings(world);
 
-        assertFalse(Files.exists(tempDir.resolve("forgematica_" + world + ".json")));
-        assertFalse(Files.exists(tempDir.resolve(".forgematica_recovered_sp_" + world)));
+        assertExistence(false, "forgematica_" + world + ".json", ".forgematica_recovered_sp_" + world);
         assertTrue(warns.stream().anyMatch(w -> w.contains("unreadable or not a regular file")), "Expected warning: " + warns);
     }
 

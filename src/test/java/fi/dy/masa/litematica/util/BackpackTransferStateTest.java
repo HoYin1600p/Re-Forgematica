@@ -65,22 +65,16 @@ class BackpackTransferStateTest
         assertTrue(state.isJoinGenerationMismatch(6L));
         assertFalse(state.isJoinGenerationMismatch(5L));
 
-        assertEquals(
-                CloseAction.NO_CLOSE_NEEDED,
-                state.evaluateCloseAndFinish(false, BackpackTransferState.NO_SYNC_ID, true, true, Phase.ABORTED_SAFE));
-        assertEquals(Phase.ABORTED_SAFE, state.getPhase());
+        assertFinishOutcome(state, CloseAction.NO_CLOSE_NEEDED, false, BackpackTransferState.NO_SYNC_ID, true, true, Phase.ABORTED_SAFE, Phase.ABORTED_SAFE);
         assertFalse(state.isActive());
 
-        assertTrue(state.beginOpenRequest("minecraft:stone", 1, 5L, 1_250L));
-        assertTrue(state.bindHandler(15));
+        assertBeginAndBind(state, "minecraft:stone", 1, 5L, 1_250L, 15);
         assertEquals(CloseAction.CLOSE_OWNED_HANDLER, state.prepareNextCandidate(true, 15, true, true));
         assertEquals(Phase.WAITING_FOR_NEXT, state.getPhase());
         assertFalse(state.beginOpenRequest("minecraft:stone", 1, 5L, 1_499L));
         assertEquals(Phase.WAITING_FOR_NEXT, state.getPhase());
 
-        assertTrue(state.beginOpenRequest("minecraft:stone", 1, 5L, 1_500L));
-        assertEquals(Phase.OPEN_REQUESTED, state.getPhase());
-        assertTrue(state.bindHandler(16));
+        assertBeginAndBind(state, "minecraft:stone", 1, 5L, 1_500L, 16);
 
         assertEquals(CloseAction.REFUSE_MANUAL_RECOVERY, state.prepareNextCandidate(true, 99, true, true));
         assertEquals(Phase.FAILED_MANUAL_RECOVERY, state.getPhase());
@@ -92,17 +86,12 @@ class BackpackTransferStateTest
     {
         BackpackTransferState state = new BackpackTransferState();
 
-        assertTrue(state.beginOpenRequest("minecraft:stone", 1, 2L, 1_000L));
-        assertTrue(state.bindHandler(18));
-        assertEquals(
-                CloseAction.REFUSE_MANUAL_RECOVERY,
-                state.evaluateCloseAndFinish(true, 18, true, false, Phase.COMPLETED));
-        assertEquals(Phase.FAILED_MANUAL_RECOVERY, state.getPhase());
+        assertBeginAndBind(state, "minecraft:stone", 1, 2L, 1_000L, 18);
+        assertFinishOutcome(state, CloseAction.REFUSE_MANUAL_RECOVERY, true, 18, true, false, Phase.COMPLETED, Phase.FAILED_MANUAL_RECOVERY);
         assertTrue(state.isManualRecoveryRequired());
 
         state.reset();
-        assertTrue(state.beginOpenRequest("minecraft:stone", 1, 2L, 1_500L));
-        assertTrue(state.bindHandler(19));
+        assertBeginAndBind(state, "minecraft:stone", 1, 2L, 1_500L, 19);
         assertEquals(
                 CloseAction.REFUSE_MANUAL_RECOVERY,
                 state.prepareNextCandidate(true, 19, true, false));
@@ -206,25 +195,14 @@ class BackpackTransferStateTest
         BackpackTransferState state = new BackpackTransferState();
 
         assertTrue(state.beginOpenRequest("minecraft:oak_planks", 0, 1L, 0L));
-        assertEquals(
-                CloseAction.NO_CLOSE_NEEDED,
-                state.evaluateCloseAndFinish(false, BackpackTransferState.NO_SYNC_ID, true, true, Phase.ABORTED_SAFE));
-        assertEquals(Phase.ABORTED_SAFE, state.getPhase());
+        assertFinishOutcome(state, CloseAction.NO_CLOSE_NEEDED, false, BackpackTransferState.NO_SYNC_ID, true, true, Phase.ABORTED_SAFE, Phase.ABORTED_SAFE);
 
-        assertTrue(state.beginOpenRequest("minecraft:oak_planks", 0, 1L, 250L));
-        assertTrue(state.bindHandler(10));
-        assertEquals(
-                CloseAction.CLOSE_OWNED_HANDLER,
-                state.evaluateCloseAndFinish(true, 10, true, true, Phase.ABORTED_SAFE));
-        assertEquals(Phase.ABORTED_SAFE, state.getPhase());
+        assertBeginAndBind(state, "minecraft:oak_planks", 0, 1L, 250L, 10);
+        assertFinishOutcome(state, CloseAction.CLOSE_OWNED_HANDLER, true, 10, true, true, Phase.ABORTED_SAFE, Phase.ABORTED_SAFE);
 
-        assertTrue(state.beginOpenRequest("minecraft:oak_planks", 0, 1L, 500L));
-        assertTrue(state.bindHandler(11));
+        assertBeginAndBind(state, "minecraft:oak_planks", 0, 1L, 500L, 11);
         assertTrue(state.markMoveSent(11));
-        assertEquals(
-                CloseAction.CLOSE_OWNED_HANDLER,
-                state.evaluateCloseAndFinish(true, 11, true, true, Phase.ABORTED_SAFE));
-        assertEquals(Phase.ABORTED_SAFE, state.getPhase());
+        assertFinishOutcome(state, CloseAction.CLOSE_OWNED_HANDLER, true, 11, true, true, Phase.ABORTED_SAFE, Phase.ABORTED_SAFE);
     }
 
     @Test
@@ -256,22 +234,15 @@ class BackpackTransferStateTest
         BackpackTransferState state = new BackpackTransferState();
 
         assertTrue(state.beginOpenRequest("minecraft:cobblestone", 0, 1L, 1_000L));
-        assertEquals(
-                CloseAction.REFUSE_MANUAL_RECOVERY,
-                state.evaluateCloseAndFinish(true, 7, true, true, Phase.ABORTED_SAFE));
-        assertEquals(Phase.FAILED_MANUAL_RECOVERY, state.getPhase());
+        assertFinishOutcome(state, CloseAction.REFUSE_MANUAL_RECOVERY, true, 7, true, true, Phase.ABORTED_SAFE, Phase.FAILED_MANUAL_RECOVERY);
         assertTrue(state.isManualRecoveryRequired());
         assertFalse(state.beginOpenRequest("minecraft:dirt", 0, 1L, 5_000L));
 
         assertTrue(state.acknowledgeManualRecovery());
         assertEquals(Phase.IDLE, state.getPhase());
 
-        assertTrue(state.beginOpenRequest("minecraft:dirt", 0, 1L, 5_000L));
-        assertTrue(state.bindHandler(12));
-        assertEquals(
-                CloseAction.REFUSE_MANUAL_RECOVERY,
-                state.evaluateCloseAndFinish(true, 99, true, true, Phase.COMPLETED));
-        assertEquals(Phase.FAILED_MANUAL_RECOVERY, state.getPhase());
+        assertBeginAndBind(state, "minecraft:dirt", 0, 1L, 5_000L, 12);
+        assertFinishOutcome(state, CloseAction.REFUSE_MANUAL_RECOVERY, true, 99, true, true, Phase.COMPLETED, Phase.FAILED_MANUAL_RECOVERY);
     }
 
     @Test
@@ -279,15 +250,11 @@ class BackpackTransferStateTest
     {
         BackpackTransferState state = new BackpackTransferState();
 
-        assertTrue(state.beginOpenRequest("minecraft:glass", 3, 2L, 1_000L));
-        assertTrue(state.bindHandler(21));
+        assertBeginAndBind(state, "minecraft:glass", 3, 2L, 1_000L, 21);
         assertTrue(state.markMoveSent(21));
         assertFalse(state.canCloseHandler(21, false));
 
-        assertEquals(
-                CloseAction.REFUSE_MANUAL_RECOVERY,
-                state.evaluateCloseAndFinish(true, 21, false, true, Phase.COMPLETED));
-        assertEquals(Phase.FAILED_MANUAL_RECOVERY, state.getPhase());
+        assertFinishOutcome(state, CloseAction.REFUSE_MANUAL_RECOVERY, true, 21, false, true, Phase.COMPLETED, Phase.FAILED_MANUAL_RECOVERY);
         assertTrue(state.isManualRecoveryRequired());
         assertFalse(state.beginOpenRequest("minecraft:sand", 3, 2L, 10_000L));
     }
@@ -298,10 +265,37 @@ class BackpackTransferStateTest
         BackpackTransferState state = new BackpackTransferState();
 
         assertTrue(state.beginOpenRequest("minecraft:glass", 3, 2L, 1_000L));
-        assertEquals(
-                CloseAction.REFUSE_MANUAL_RECOVERY,
-                state.evaluateCloseAndFinish(false, BackpackTransferState.NO_SYNC_ID, false, true, Phase.ABORTED_SAFE));
-        assertEquals(Phase.FAILED_MANUAL_RECOVERY, state.getPhase());
+        assertFinishOutcome(state, CloseAction.REFUSE_MANUAL_RECOVERY, false, BackpackTransferState.NO_SYNC_ID, false, true, Phase.ABORTED_SAFE, Phase.FAILED_MANUAL_RECOVERY);
+    }
+
+    private static void assertBeginAndBind(BackpackTransferState state, String item, int slot, long gen, long nowMs, int syncId)
+    {
+        assertTrue(state.beginOpenRequest(item, slot, gen, nowMs));
+        assertTrue(state.bindHandler(syncId));
+    }
+
+    private static void assertFinishOutcome(
+            BackpackTransferState state,
+            CloseAction expectedAction,
+            boolean hasHandler,
+            int syncId,
+            boolean cursorEmpty,
+            boolean identityMatch,
+            Phase requestedPhase,
+            Phase expectedPhase)
+    {
+        assertEquals(expectedAction, state.evaluateCloseAndFinish(hasHandler, syncId, cursorEmpty, identityMatch, requestedPhase));
+        assertEquals(expectedPhase, state.getPhase());
+    }
+
+    private static HotbarSlotInfo emptySlot(int idx)
+    {
+        return new HotbarSlotInfo(idx, true, false, false, false, false, false, false);
+    }
+
+    private static HotbarSlotInfo blockSlot(int idx)
+    {
+        return new HotbarSlotInfo(idx, false, true, false, false, false, false, false);
     }
 
     @Test
@@ -314,8 +308,8 @@ class BackpackTransferStateTest
                 new HotbarSlotInfo(3, false, false, true, false, false, false, false),  // backpack
                 new HotbarSlotInfo(4, false, true, false, true, false, false, false),   // shulker / filled container
                 new HotbarSlotInfo(5, false, false, false, false, false, false, false), // plain non-block
-                new HotbarSlotInfo(6, false, true, false, false, false, false, false),  // plain block
-                new HotbarSlotInfo(7, true, false, false, false, false, false, false)   // empty
+                blockSlot(6),                                                           // plain block
+                emptySlot(7)                                                            // empty
         };
 
         assertEquals(7, BackpackTransferState.selectSafeHotbarSlot(0, slots, List.of(0, 1, 2, 3, 4, 5, 6, 7)));
@@ -335,12 +329,7 @@ class BackpackTransferStateTest
     @Test
     void selectSafeHotbarSlotPrefersSelectedWhenSafeAndEmptyOrBlock()
     {
-        HotbarSlotInfo[] slots = new HotbarSlotInfo[] {
-                new HotbarSlotInfo(0, false, true, false, false, false, false, false),
-                new HotbarSlotInfo(1, false, true, false, false, false, false, false),
-                new HotbarSlotInfo(2, true, false, false, false, false, false, false),
-                new HotbarSlotInfo(3, true, false, false, false, false, false, false)
-        };
+        HotbarSlotInfo[] slots = new HotbarSlotInfo[] { blockSlot(0), blockSlot(1), emptySlot(2), emptySlot(3) };
 
         assertEquals(3, BackpackTransferState.selectSafeHotbarSlot(3, slots, List.of(0, 1, 2, 3)));
         assertEquals(2, BackpackTransferState.selectSafeHotbarSlot(1, slots, List.of(0, 1, 2)));

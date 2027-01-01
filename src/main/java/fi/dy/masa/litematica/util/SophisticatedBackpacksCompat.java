@@ -308,9 +308,7 @@ public class SophisticatedBackpacksCompat
 
         if (--transfer.timeoutTicks <= 0)
         {
-            TRANSFER_STATE.markItemMissing(transfer.itemKey, nowMs());
-            closeBackpackScreenSafely(mc, BackpackTransferState.Phase.ABORTED_SAFE);
-            pendingTransfer = null;
+            abortTransferAsMissing(mc, transfer);
             return;
         }
 
@@ -359,10 +357,8 @@ public class SophisticatedBackpacksCompat
             return;
         }
 
-        if (transfer.nextBackpackIndex >= transfer.candidates.size())
+        if (abortIfNoMoreCandidates(mc, transfer))
         {
-            TRANSFER_STATE.markItemMissing(transfer.itemKey, nowMs());
-            closeBackpackScreenSafely(mc, BackpackTransferState.Phase.ABORTED_SAFE);
             pendingTransfer = null;
             return;
         }
@@ -488,10 +484,8 @@ public class SophisticatedBackpacksCompat
 
     private static void advanceOrAbortMissingItem(MinecraftClient mc, PendingTransfer transfer)
     {
-        if (transfer.nextBackpackIndex >= transfer.candidates.size())
+        if (abortIfNoMoreCandidates(mc, transfer))
         {
-            TRANSFER_STATE.markItemMissing(transfer.itemKey, nowMs());
-            closeBackpackScreenSafely(mc, BackpackTransferState.Phase.ABORTED_SAFE);
             pendingTransfer = null;
             return;
         }
@@ -869,6 +863,27 @@ public class SophisticatedBackpacksCompat
         return false;
     }
 
+    private static boolean abortIfNoMoreCandidates(MinecraftClient mc, PendingTransfer transfer)
+    {
+        if (transfer.nextBackpackIndex >= transfer.candidates.size())
+        {
+            abortTransferAsMissing(mc, transfer);
+            return true;
+        }
+
+        return false;
+    }
+
+    private static void abortTransferAsMissing(MinecraftClient mc, PendingTransfer transfer)
+    {
+        TRANSFER_STATE.markItemMissing(transfer.itemKey, nowMs());
+        closeBackpackScreenSafely(mc, BackpackTransferState.Phase.ABORTED_SAFE);
+        if (pendingTransfer == transfer)
+        {
+            pendingTransfer = null;
+        }
+    }
+
     static boolean isSophisticatedBackpack(@Nullable ItemStack stack)
     {
         if (stack == null || stack.isEmpty())
@@ -891,10 +906,8 @@ public class SophisticatedBackpacksCompat
 
         PendingTransfer transfer = pendingTransfer;
 
-        if (transfer.nextBackpackIndex >= transfer.candidates.size())
+        if (abortIfNoMoreCandidates(mc, transfer))
         {
-            TRANSFER_STATE.markItemMissing(transfer.itemKey, nowMs());
-            closeBackpackScreenSafely(mc, BackpackTransferState.Phase.ABORTED_SAFE);
             return false;
         }
 

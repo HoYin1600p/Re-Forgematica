@@ -99,27 +99,18 @@ public class WorldUtils
             return null;
         }
 
-        WorldSchematic world = SchematicWorldHandler.createSchematicWorld();
+        WorldSchematic world = createValidatedConversionWorld(
+                schematic.getSize(),
+                feedback,
+                "litematica.error.schematic_conversion.schematic_to_litematica.failed_to_create_schematic",
+                "litematica.error.schematic_conversion.schematic_to_litematica.failed_to_create_schematic");
 
         if (world == null)
         {
-            feedback.setString("litematica.error.schematic_conversion.schematic_to_litematica.failed_to_create_schematic");
             return null;
         }
 
         BlockPos size = new BlockPos(schematic.getSize());
-
-        if (size.getX() <= 0 || size.getY() <= 0 || size.getZ() <= 0)
-        {
-            feedback.setString("litematica.error.schematic_conversion.schematic_to_litematica.failed_to_create_schematic");
-            return null;
-        }
-
-        if (validateConversionWorldHeight(world, size, feedback) == false)
-        {
-            return null;
-        }
-
         BlockPos origin = new BlockPos(0, world.getBottomY(), 0);
 
         try
@@ -164,6 +155,46 @@ public class WorldUtils
         }
     }
 
+    @Nullable
+    private static WorldSchematic createValidatedConversionWorld(
+            Vec3i rawSize,
+            IStringConsumer feedback,
+            String worldCreateFailureKey,
+            @Nullable String invalidSizeFailureKey)
+    {
+        WorldSchematic world = SchematicWorldHandler.createSchematicWorld();
+
+        if (world == null)
+        {
+            feedback.setString(worldCreateFailureKey);
+            return null;
+        }
+
+        BlockPos size = new BlockPos(rawSize);
+
+        if (invalidSizeFailureKey != null && (size.getX() <= 0 || size.getY() <= 0 || size.getZ() <= 0))
+        {
+            feedback.setString(invalidSizeFailureKey);
+            return null;
+        }
+
+        return validateConversionWorldHeight(world, size, feedback) ? world : null;
+    }
+
+    private static void showPlacementRestrictionWarning(String translationKey)
+    {
+        MessageOutputType type = (MessageOutputType) Configs.Generic.PLACEMENT_RESTRICTION_WARN.getOptionListValue();
+
+        if (type == MessageOutputType.MESSAGE)
+        {
+            InfoUtils.showGuiOrInGameMessage(Message.MessageType.WARNING, translationKey);
+        }
+        else if (type == MessageOutputType.ACTIONBAR)
+        {
+            InfoUtils.printActionbarMessage(translationKey);
+        }
+    }
+
     public static boolean convertStructureToLitematicaSchematic(File structureDir, String structureFileName,
             File outputDir, String outputFileName, boolean override)
     {
@@ -174,45 +205,45 @@ public class WorldUtils
     @Nullable
     public static LitematicaSchematic convertSpongeSchematicToLitematicaSchematic(File dir, String fileName)
     {
+        return loadSchematicWithErrorFeedback(
+                dir, fileName, FileType.SPONGE_SCHEMATIC,
+                "Failed to read the Sponge schematic from '" + fileName + '"',
+                "Exception while trying to load the Sponge schematic: ");
+    }
+
+    @Nullable
+    public static LitematicaSchematic convertStructureToLitematicaSchematic(File structureDir, String structureFileName)
+    {
+        return loadSchematicWithErrorFeedback(
+                structureDir, structureFileName, FileType.VANILLA_STRUCTURE,
+                "Failed to read the vanilla structure template from '" + structureFileName + '"',
+                "Exception while trying to load the vanilla structure: ");
+    }
+
+    @Nullable
+    private static LitematicaSchematic loadSchematicWithErrorFeedback(
+            File dir,
+            String fileName,
+            FileType fileType,
+            String readFailureMessage,
+            String exceptionPrefix)
+    {
         try
         {
-            LitematicaSchematic schematic = LitematicaSchematic.createFromFile(dir, fileName, FileType.SPONGE_SCHEMATIC);
+            LitematicaSchematic schematic = LitematicaSchematic.createFromFile(dir, fileName, fileType);
 
             if (schematic == null)
             {
-                InfoUtils.showGuiOrInGameMessage(MessageType.ERROR, "Failed to read the Sponge schematic from '" + fileName + '"');
+                InfoUtils.showGuiOrInGameMessage(MessageType.ERROR, readFailureMessage);
             }
 
             return schematic;
         }
         catch (Exception e)
         {
-            String msg = "Exception while trying to load the Sponge schematic: " + e.getMessage();
+            String msg = exceptionPrefix + e.getMessage();
             InfoUtils.showGuiOrInGameMessage(MessageType.ERROR, msg);
             Litematica.logger.error(msg);
-        }
-
-        return null;
-    }
-
-    @Nullable
-    public static LitematicaSchematic convertStructureToLitematicaSchematic(File structureDir, String structureFileName)
-    {
-        try
-        {
-            LitematicaSchematic litematicaSchematic = LitematicaSchematic.createFromFile(structureDir, structureFileName, FileType.VANILLA_STRUCTURE);
-
-            if (litematicaSchematic == null)
-            {
-                InfoUtils.showGuiOrInGameMessage(MessageType.ERROR, "Failed to read the vanilla structure template from '" + structureFileName + '"');
-            }
-
-            return litematicaSchematic;
-        }
-        catch (Exception e)
-        {
-            InfoUtils.showGuiOrInGameMessage(MessageType.ERROR, "Exception while trying to load the vanilla structure: " + e.getMessage());
-            Litematica.logger.error("Exception while trying to load the vanilla structure: " + e.getMessage());
         }
 
         return null;
@@ -251,21 +282,18 @@ public class WorldUtils
             return null;
         }
 
-        WorldSchematic world = SchematicWorldHandler.createSchematicWorld();
+        WorldSchematic world = createValidatedConversionWorld(
+                litematicaSchematic.getTotalSize(),
+                feedback,
+                "Failed to create temporary schematic world for vanilla structure conversion",
+                null);
 
         if (world == null)
         {
-            feedback.setString("Failed to create temporary schematic world for vanilla structure conversion");
             return null;
         }
 
         BlockPos size = new BlockPos(litematicaSchematic.getTotalSize());
-
-        if (validateConversionWorldHeight(world, size, feedback) == false)
-        {
-            return null;
-        }
-
         BlockPos origin = new BlockPos(0, world.getBottomY(), 0);
 
         try
@@ -503,16 +531,7 @@ public class WorldUtils
                     return true;
                 }
 
-                MessageOutputType type = (MessageOutputType) Configs.Generic.PLACEMENT_RESTRICTION_WARN.getOptionListValue();
-
-                if (type == MessageOutputType.MESSAGE)
-                {
-                    InfoUtils.showGuiOrInGameMessage(Message.MessageType.WARNING, "litematica.message.easy_place_fail");
-                }
-                else if (type == MessageOutputType.ACTIONBAR)
-                {
-                    InfoUtils.printActionbarMessage("litematica.message.easy_place_fail");
-                }
+                showPlacementRestrictionWarning("litematica.message.easy_place_fail");
 
                 return true;
             }
@@ -946,16 +965,7 @@ public class WorldUtils
 
         if (cancel)
         {
-            MessageOutputType type = (MessageOutputType) Configs.Generic.PLACEMENT_RESTRICTION_WARN.getOptionListValue();
-
-            if (type == MessageOutputType.MESSAGE)
-            {
-                InfoUtils.showGuiOrInGameMessage(Message.MessageType.WARNING, "litematica.message.placement_restriction_fail");
-            }
-            else if (type == MessageOutputType.ACTIONBAR)
-            {
-                InfoUtils.printActionbarMessage("litematica.message.placement_restriction_fail");
-            }
+            showPlacementRestrictionWarning("litematica.message.placement_restriction_fail");
         }
 
         return cancel;

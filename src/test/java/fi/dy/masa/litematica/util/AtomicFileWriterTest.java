@@ -167,7 +167,7 @@ class AtomicFileWriterTest
                 "concurrent_input_fail.litematic",
                 "must-survive",
                 IOException.class,
-                (link, existing) -> { throw new FileSystemException(link.toString(), existing.toString(), "unsupported"); },
+                unsupportedLinkCreator(),
                 source -> { throw new IOException("temp input open failed"); });
     }
 
@@ -178,21 +178,13 @@ class AtomicFileWriterTest
                 "concurrent_output_fail.litematic",
                 "must-also-survive",
                 FileAlreadyExistsException.class,
-                (link, existing) -> { throw new FileSystemException(link.toString(), existing.toString(), "unsupported"); },
-                new AtomicFileWriter.StreamOpener()
-                {
-                    @Override
-                    public InputStream openInput(Path source) throws IOException
-                    {
-                        return Files.newInputStream(source);
-                    }
+                unsupportedLinkCreator(),
+                failingCopyOpener(null, null));
+    }
 
-                    @Override
-                    public OutputStream openCreateNewOutput(Path destination) throws IOException
-                    {
-                        return Files.newOutputStream(destination, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
-                    }
-                });
+    private static AtomicFileWriter.LinkCreator unsupportedLinkCreator()
+    {
+        return (link, existing) -> { throw new FileSystemException(link.toString(), existing.toString(), "unsupported"); };
     }
 
     private static byte[] utf8(String text)
@@ -214,6 +206,10 @@ class AtomicFileWriterTest
             public OutputStream openCreateNewOutput(Path destination) throws IOException
             {
                 OutputStream real = Files.newOutputStream(destination, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
+                if (runtimeFailure == null && ioFailure == null)
+                {
+                    return real;
+                }
                 return new FilterOutputStream(real)
                 {
                     @Override

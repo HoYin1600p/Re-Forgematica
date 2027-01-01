@@ -684,24 +684,14 @@ public class DataManager implements IDirectoryCache
 
         loadedDatasetScope = serverScope;
 
-        if (dir.exists() == false && dir.mkdirs() == false)
+        if (ensureConfigDirectoryExists(dir) == false)
         {
-            Litematica.logger.warn("Failed to create the config directory '{}'", dir.getAbsolutePath());
             return;
         }
 
         if (serverScope != null)
         {
-            String name = StringUtils.getWorldOrServerName();
-
-            if (name != null)
-            {
-                lastScopedWorldOrServerName = name;
-            }
-            else
-            {
-                name = lastScopedWorldOrServerName;
-            }
+            String name = resolveScopedWorldOrServerName();
 
             if (name != null && name.isEmpty() == false)
             {
@@ -744,29 +734,44 @@ public class DataManager implements IDirectoryCache
         }
     }
 
+    private static boolean ensureConfigDirectoryExists(File dir)
+    {
+        if (dir.exists() == false && dir.mkdirs() == false)
+        {
+            Litematica.logger.warn("Failed to create the config directory '{}'", dir.getAbsolutePath());
+            return false;
+        }
+
+        return true;
+    }
+
+    private static String resolveScopedWorldOrServerName()
+    {
+        String name = StringUtils.getWorldOrServerName();
+
+        if (name != null)
+        {
+            lastScopedWorldOrServerName = name;
+        }
+        else
+        {
+            name = lastScopedWorldOrServerName;
+        }
+
+        return name;
+    }
+
     private static File getCurrentStorageFile(boolean globalData)
     {
         File dir = getCurrentConfigDirectory();
         MinecraftClient mc = MinecraftClient.getInstance();
         String serverScope = loadedDatasetScope;
 
-        if (dir.exists() == false && dir.mkdirs() == false)
-        {
-            Litematica.logger.warn("Failed to create the config directory '{}'", dir.getAbsolutePath());
-        }
+        ensureConfigDirectoryExists(dir);
 
         if (serverScope != null)
         {
-            String name = StringUtils.getWorldOrServerName();
-
-            if (name != null)
-            {
-                lastScopedWorldOrServerName = name;
-            }
-            else
-            {
-                name = lastScopedWorldOrServerName;
-            }
+            String name = resolveScopedWorldOrServerName();
 
             if (name != null)
             {

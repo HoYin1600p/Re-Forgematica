@@ -141,15 +141,45 @@ class StorageScopeStateTest
         clock.addAndGet(1L);
         assertFalse(state.isKeepingScopeDuringTransfer());
 
-        assertTrue(state.onPreGameJoin(new Object(), connection, "lobby", true, false));
-        assertEquals("lobby", state.getActiveScope(true, false));
+        assertJoinScope(state, connection, "lobby", "lobby");
+    }
+
+    private static void assertJoinScope(StorageScopeState state, Object connection, String initialScope, String expectedScope)
+    {
+        assertTrue(state.onPreGameJoin(new Object(), connection, initialScope, true, false));
+        assertEquals(expectedScope, state.getActiveScope(true, false));
     }
 
     private static void joinWithPending(StorageScopeState state, Object connection, String initialScope, String cmd, String expected)
     {
         state.recordPendingFromCommand(cmd, DEFAULT_CSV, true, false, connection);
-        assertTrue(state.onPreGameJoin(new Object(), connection, initialScope, true, false));
-        assertEquals(expected, state.getActiveScope(true, false));
+        assertJoinScope(state, connection, initialScope, expected);
+    }
+
+    private static void assertUnhintedJoinAndScope(
+            StorageScopeState state,
+            Object connection,
+            String serverScope,
+            boolean expectedMigrationAllowed)
+    {
+        assertTrue(state.onPreGameJoin(new Object(), connection, "", true, false, true));
+        assertTrue(state.applyServerProvidedScope(serverScope, true, false));
+        assertEquals(expectedMigrationAllowed, state.isUnscopedMigrationAllowed(true, false));
+    }
+
+    private static void assertWorldLoadRetention(
+            StorageScopeState state,
+            Object pendingConnection,
+            AtomicBoolean openFlag,
+            boolean expectedOpen,
+            String expectedScope)
+    {
+        java.util.function.Predicate<Object> pred = conn -> conn == pendingConnection && openFlag.get();
+        openFlag.set(expectedOpen);
+        assertEquals(expectedOpen, state.isKeepingScopeDuringTransfer(pred));
+        state.onWorldLoadPost(false, pred, "lobby", true, false);
+        assertEquals(expectedScope, state.getActiveScope(true, false));
+        assertEquals(expectedOpen, state.isKeepingScopeDuringTransfer(pred));
     }
 
     @Test
@@ -167,8 +197,7 @@ class StorageScopeStateTest
         assertFalse(state.isKeepingScopeDuringTransfer());
 
         // Subsequent seamless portal join without a new command must NOT consume the stale /millennium
-        assertTrue(state.onPreGameJoin(new Object(), connection, "lobby", true, false));
-        assertEquals("lobby", state.getActiveScope(true, false));
+        assertJoinScope(state, connection, "lobby", "lobby");
     }
 
     @Test
@@ -199,8 +228,7 @@ class StorageScopeStateTest
         state.clearPendingConnectionRefForTesting();
 
         assertFalse(state.isKeepingScopeDuringTransfer());
-        assertTrue(state.onPreGameJoin(new Object(), connection, "lobby", true, false));
-        assertEquals("lobby", state.getActiveScope(true, false));
+        assertJoinScope(state, connection, "lobby", "lobby");
     }
 
     @Test
@@ -211,8 +239,7 @@ class StorageScopeStateTest
         Object connB = new Object();
 
         assertEquals("millennium", state.recordPendingFromCommand("/millennium", DEFAULT_CSV, true, false, connA));
-        assertTrue(state.onPreGameJoin(new Object(), connB, "lobby", true, false));
-        assertEquals("lobby", state.getActiveScope(true, false));
+        assertJoinScope(state, connB, "lobby", "lobby");
         assertFalse(state.isKeepingScopeDuringTransfer());
     }
 
@@ -225,11 +252,8 @@ class StorageScopeStateTest
         joinWithPending(state, connection, "lobby", "/millennium", "millennium");
 
         // Seamless transfer with no pending command resets to initialScope (or null when blank)
-        assertTrue(state.onPreGameJoin(new Object(), connection, "lobby", true, false));
-        assertEquals("lobby", state.getActiveScope(true, false));
-
-        assertTrue(state.onPreGameJoin(new Object(), connection, "", true, false));
-        assertNull(state.getActiveScope(true, false));
+        assertJoinScope(state, connection, "lobby", "lobby");
+        assertJoinScope(state, connection, "", null);
     }
 
     @Test
@@ -269,16 +293,10 @@ class StorageScopeStateTest
 
         // Simulate Velocity FML2 login reset where mc.getNetworkHandler() is null, but the
         // captured pending connection itself is still open.
-        assertTrue(state.isKeepingScopeDuringTransfer(conn -> conn == pendingConnection && pendingConnOpen.get()));
-        state.onWorldLoadPost(false, conn -> conn == pendingConnection && pendingConnOpen.get(), "lobby", true, false);
-        assertEquals("lobby", state.getActiveScope(true, false));
-        assertTrue(state.isKeepingScopeDuringTransfer(conn -> conn == pendingConnection && pendingConnOpen.get()));
+        assertWorldLoadRetention(state, pendingConnection, pendingConnOpen, true, "lobby");
 
         // Closing the pending connection invalidates retention
-        pendingConnOpen.set(false);
-        assertFalse(state.isKeepingScopeDuringTransfer(conn -> conn == pendingConnection && pendingConnOpen.get()));
-        state.onWorldLoadPost(false, conn -> conn == pendingConnection && pendingConnOpen.get(), "lobby", true, false);
-        assertNull(state.getActiveScope(true, false));
+        assertWorldLoadRetention(state, pendingConnection, pendingConnOpen, false, null);
     }
 
     @Test
@@ -368,8 +386,7 @@ class StorageScopeStateTest
             canSave[0] = false;
         }
         // 2) onPreGameJoin switches activeScope to Backend B
-        assertTrue(state.onPreGameJoin(new Object(), connection, "backend_b", true, false));
-        assertEquals("backend_b", state.getActiveScope(true, false));
+        assertJoinScope(state, connection, "backend_b", "backend_b");
 
         // 3) MaFgLib's subsequent onWorldLoadPre calls DataManager.save(), which is a no-op because canSave == false
         if (canSave[0])
@@ -390,14 +407,12 @@ class StorageScopeStateTest
         Object connection = new Object();
 
         // Join unscoped backend A (no initialScope)
-        assertTrue(state.onPreGameJoin(new Object(), connection, "", true, false));
-        assertNull(state.getActiveScope(true, false));
+        assertJoinScope(state, connection, "", null);
         assertFalse(state.isUnscopedMigrationAllowed(true, false));
 
         // Command transfer from already-loaded unscoped world A to unseen backend B
         assertEquals("millennium", state.recordPendingFromCommand("/millennium", DEFAULT_CSV, true, false, connection, true));
-        assertTrue(state.onPreGameJoin(new Object(), connection, "", true, false));
-        assertEquals("millennium", state.getActiveScope(true, false));
+        assertJoinScope(state, connection, "", "millennium");
         assertFalse(state.isUnscopedMigrationAllowed(true, false));
 
         // Even if backend B then sends an authoritative UUID scope, must NOT clone unscoped A into B
@@ -424,16 +439,12 @@ class StorageScopeStateTest
         assertNull(state.getActiveScope(true, false));
 
         // Unhinted same-connection GameJoin while an unscoped world was loaded
-        assertTrue(state.onPreGameJoin(new Object(), connection, "", true, false, true));
-        assertTrue(state.applyServerProvidedScope("22222222-3333-4444-5555-666666666666", true, false));
-        assertFalse(state.isUnscopedMigrationAllowed(true, false));
+        assertUnhintedJoinAndScope(state, connection, "22222222-3333-4444-5555-666666666666", false);
 
         // Expired pending command from loaded unscoped world also blocks migration
         state.onPostDisconnected();
         startUnscopedAndExpireCommand(state, clock, connection, 0L);
-        assertTrue(state.onPreGameJoin(new Object(), connection, "", true, false, true));
-        assertTrue(state.applyServerProvidedScope("33333333-4444-5555-6666-777777777777", true, false));
-        assertFalse(state.isUnscopedMigrationAllowed(true, false));
+        assertUnhintedJoinAndScope(state, connection, "33333333-4444-5555-6666-777777777777", false);
 
         // Fresh connection (hadLoadedWorld=false) allows initial authoritative migration
         state.onPostDisconnected();
