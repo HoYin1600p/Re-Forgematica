@@ -159,17 +159,9 @@ public class GuiPlacementConfiguration  extends GuiLitematicaListBase<SubRegionP
 
     public int createButtonOnOff(int x, int y, int width, boolean isCurrentlyOn, ButtonListener.Type type)
     {
-        ButtonOnOff button = new ButtonOnOff(x, y, width, false, type.getTranslationKey(), isCurrentlyOn);
-        String hoverString = type.getHoverText();
-
-        if (hoverString != null)
-        {
-            button.setHoverStrings(hoverString);
-        }
-
-        this.addButton(button, new ButtonListener(type, this.placement, this));
-
-        return button.getWidth();
+        return GuiNavigationHelper.addOnOffButton(
+                x, y, width, false, type.getTranslationKey(), isCurrentlyOn, type.getHoverText(),
+                new ButtonListener(type, this.placement, this), this::addButton);
     }
 
     public int createButton(int x, int y, int width, ButtonListener.Type type)
@@ -407,7 +399,7 @@ public class GuiPlacementConfiguration  extends GuiLitematicaListBase<SubRegionP
             this.parent.initGui(); // Re-create buttons/text fields
         }
 
-        public enum Type
+        public enum Type implements GuiNavigationHelper.GuiButtonType
         {
             RENAME_PLACEMENT        ("litematica.gui.button.rename"),
             ROTATE                  ("litematica.gui.button.rotation_value"),
@@ -441,20 +433,17 @@ public class GuiPlacementConfiguration  extends GuiLitematicaListBase<SubRegionP
                 this.hoverText = hoverText;
             }
 
+            @Override
             public String getTranslationKey()
             {
                 return this.translationKey;
             }
 
-            public String getDisplayName(Object... args)
-            {
-                return StringUtils.translate(this.translationKey, args);
-            }
-
+            @Override
             @Nullable
-            public String getHoverText()
+            public String getHoverKey()
             {
-                return this.hoverText != null ? StringUtils.translate(this.hoverText) : null;
+                return this.hoverText;
             }
         }
     }

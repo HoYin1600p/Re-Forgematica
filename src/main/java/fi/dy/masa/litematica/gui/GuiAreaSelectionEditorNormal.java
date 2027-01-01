@@ -268,9 +268,9 @@ public class GuiAreaSelectionEditorNormal extends GuiListBase<String, WidgetSele
 
     protected int createButtonOnOff(int x, int y, int width, boolean isCurrentlyOn, ButtonListener.Type type)
     {
-        ButtonOnOff button = new ButtonOnOff(x, y, width, false, type.getTranslationKey(), isCurrentlyOn);
-        this.addButton(button, new ButtonListener(type, null, null, this));
-        return button.getWidth();
+        return GuiNavigationHelper.addOnOffButton(
+                x, y, width, false, type.getTranslationKey(), isCurrentlyOn, null,
+                new ButtonListener(type, null, null, this), this::addButton);
     }
 
     protected int createButton(int x, int y, int width, ButtonListener.Type type)
@@ -527,7 +527,7 @@ public class GuiAreaSelectionEditorNormal extends GuiListBase<String, WidgetSele
             this.parent.initGui(); // Re-create buttons/text fields
         }
 
-        public enum Type
+        public enum Type implements GuiNavigationHelper.GuiButtonType
         {
             SET_SELECTION_NAME      ("litematica.gui.button.area_editor.set_selection_name"),
             SET_BOX_NAME            ("litematica.gui.button.area_editor.set_box_name"),
@@ -556,14 +556,17 @@ public class GuiAreaSelectionEditorNormal extends GuiListBase<String, WidgetSele
                 this.hoverText = hoverText;
             }
 
+            @Override
             public String getTranslationKey()
             {
                 return this.translationKey;
             }
 
-            public String getDisplayName(Object... args)
+            @Override
+            @Nullable
+            public String getHoverKey()
             {
-                return StringUtils.translate(this.translationKey, args);
+                return this.hoverText;
             }
         }
     }

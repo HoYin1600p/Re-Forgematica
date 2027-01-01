@@ -176,9 +176,9 @@ public class GuiMaterialList extends GuiLitematicaListBase<MaterialListEntry, Wi
 
     private int createButtonOnOff(int x, int y, int width, boolean isCurrentlyOn, ButtonListener.Type type)
     {
-        ButtonOnOff button = new ButtonOnOff(x, y, width, false, type.getTranslationKey(), isCurrentlyOn);
-        this.addButton(button, new ButtonListener(type, this));
-        return button.getWidth();
+        return GuiNavigationHelper.addOnOffButton(
+                x, y, width, false, type.getTranslationKey(), isCurrentlyOn, null,
+                new ButtonListener(type, this), this::addButton);
     }
 
     public MaterialListBase getMaterialList()
@@ -308,7 +308,7 @@ public class GuiMaterialList extends GuiLitematicaListBase<MaterialListEntry, Wi
             return dump;
         }
 
-        public enum Type
+        public enum Type implements GuiNavigationHelper.GuiButtonType
         {
             REFRESH_LIST        ("litematica.gui.button.material_list.refresh_list"),
             LIST_TYPE           ("litematica.gui.button.material_list.list_type"),
@@ -325,14 +325,10 @@ public class GuiMaterialList extends GuiLitematicaListBase<MaterialListEntry, Wi
                 this.translationKey = translationKey;
             }
 
+            @Override
             public String getTranslationKey()
             {
                 return this.translationKey;
-            }
-
-            public String getDisplayName(Object... args)
-            {
-                return StringUtils.translate(this.translationKey, args);
             }
         }
     }

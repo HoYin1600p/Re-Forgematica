@@ -345,9 +345,7 @@ class StorageScopeStateTest
 
         joinAndRecordPending(state, connection, "lobby", "/millennium");
         clock.addAndGet(StorageScopeState.PENDING_SCOPE_TTL_NANOS);
-        state.onWorldLoadPost(false, true, "lobby", true, false);
-        assertNull(state.getActiveScope(true, false));
-        assertFalse(state.isKeepingScopeDuringTransfer());
+        assertWorldLoadScopeAndPending(state, false, true, "lobby", null, false);
     }
 
     @Test

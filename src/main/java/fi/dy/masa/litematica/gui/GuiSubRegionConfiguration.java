@@ -121,9 +121,9 @@ public class GuiSubRegionConfiguration extends GuiBase
 
     private int createButtonOnOff(int x, int y, int width, boolean isCurrentlyOn, ButtonListener.Type type)
     {
-        ButtonOnOff button = new ButtonOnOff(x, y, width, false, type.getTranslationKey(), isCurrentlyOn);
-        this.addButton(button, new ButtonListener(type, this.schematicPlacement, this.placement, this));
-        return button.getWidth();
+        return GuiNavigationHelper.addOnOffButton(
+                x, y, width, false, type.getTranslationKey(), isCurrentlyOn, null,
+                new ButtonListener(type, this.schematicPlacement, this.placement, this), this::addButton);
     }
 
     private void createButton(int x, int y, int width, ButtonListener.Type type)
@@ -281,7 +281,7 @@ public class GuiSubRegionConfiguration extends GuiBase
             this.parent.initGui(); // Re-create buttons/text fields
         }
 
-        public enum Type
+        public enum Type implements GuiNavigationHelper.GuiButtonType
         {
             PLACEMENT_CONFIGURATION (""),
             TOGGLE_ENABLED          ("litematica.gui.button.schematic_placement.region_enabled"),
@@ -310,14 +310,17 @@ public class GuiSubRegionConfiguration extends GuiBase
                 this.hoverText = hoverText;
             }
 
+            @Override
             public String getTranslationKey()
             {
                 return this.translationKey;
             }
 
-            public String getDisplayName(Object... args)
+            @Override
+            @Nullable
+            public String getHoverKey()
             {
-                return StringUtils.translate(this.translationKey, args);
+                return this.hoverText;
             }
         }
     }

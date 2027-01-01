@@ -99,21 +99,7 @@ public class LitematicaBitArray
 
         for (long index = 0L; index < arraySize; ++index)
         {
-            long startOffset = Math.multiplyExact(index, (long) bitsPerEntry);
-            int startArrIndex = (int) (startOffset >>> 6);
-            int endArrIndex = (int) ((startOffset + (long) bitsPerEntry - 1L) >>> 6);
-            int startBitOffset = (int) (startOffset & 0x3FL);
-            long value;
-
-            if (startArrIndex == endArrIndex)
-            {
-                value = (backingArray[startArrIndex] >>> startBitOffset) & mask;
-            }
-            else
-            {
-                int endOffset = 64 - startBitOffset;
-                value = ((backingArray[startArrIndex] >>> startBitOffset) | (backingArray[endArrIndex] << endOffset)) & mask;
-            }
+            long value = readEntryLong(backingArray, bitsPerEntry, mask, index);
 
             if (value > maxValid)
             {
@@ -122,6 +108,22 @@ public class LitematicaBitArray
                         ": got " + value + ", paletteSize=" + paletteSize);
             }
         }
+    }
+
+    private static long readEntryLong(long[] backingArray, int bitsPerEntry, long mask, long index)
+    {
+        long startOffset = index * (long) bitsPerEntry;
+        int startArrIndex = (int) (startOffset >>> 6);
+        int endArrIndex = (int) ((startOffset + (long) bitsPerEntry - 1L) >>> 6);
+        int startBitOffset = (int) (startOffset & 0x3FL);
+
+        if (startArrIndex == endArrIndex)
+        {
+            return (backingArray[startArrIndex] >>> startBitOffset) & mask;
+        }
+
+        int endOffset = 64 - startBitOffset;
+        return ((backingArray[startArrIndex] >>> startBitOffset) | (backingArray[endArrIndex] << endOffset)) & mask;
     }
 
     /**
@@ -177,20 +179,7 @@ public class LitematicaBitArray
 
     public int getAt(long index)
     {
-        long startOffset = index * (long) this.bitsPerEntry;
-        int startArrIndex = this.startArrIndex(startOffset);
-        int endArrIndex = this.endArrIndex(index);
-        int startBitOffset = (int) (startOffset & 0x3F);
-
-        if (startArrIndex == endArrIndex)
-        {
-            return (int) (this.longArray[startArrIndex] >>> startBitOffset & this.maxEntryValue);
-        }
-        else
-        {
-            int endOffset = 64 - startBitOffset;
-            return (int) ((this.longArray[startArrIndex] >>> startBitOffset | this.longArray[endArrIndex] << endOffset) & this.maxEntryValue);
-        }
+        return (int) readEntryLong(this.longArray, this.bitsPerEntry, this.maxEntryValue, index);
     }
 
     public long[] getBackingLongArray()

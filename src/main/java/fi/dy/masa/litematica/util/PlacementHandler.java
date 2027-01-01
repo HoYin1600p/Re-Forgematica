@@ -162,6 +162,13 @@ public class PlacementHandler
         return getPlacementProtocolValue(context.getHitVec(), context.getPos());
     }
 
+    @Nullable
+    private static DirectionProperty getProtocolDirectionProperty(BlockState state, boolean excludeVertical)
+    {
+        DirectionProperty property = fi.dy.masa.malilib.util.BlockUtils.getFirstDirectionProperty(state);
+        return (excludeVertical && property == Properties.VERTICAL_DIRECTION) ? null : property;
+    }
+
     public static BlockState applyPlacementProtocolV2(BlockState state, UseContext context)
     {
         int protocolValue = getValidProtocolValue(state, context);
@@ -171,7 +178,7 @@ public class PlacementHandler
             return state;
         }
 
-        @Nullable DirectionProperty property = fi.dy.masa.malilib.util.BlockUtils.getFirstDirectionProperty(state);
+        @Nullable DirectionProperty property = getProtocolDirectionProperty(state, false);
 
         if (property != null)
         {
@@ -231,10 +238,10 @@ public class PlacementHandler
             return state;
         }
 
-        @Nullable DirectionProperty property = fi.dy.masa.malilib.util.BlockUtils.getFirstDirectionProperty(state);
+        @Nullable DirectionProperty property = getProtocolDirectionProperty(state, true);
 
         // DirectionProperty - allow all except: VERTICAL_DIRECTION (PointedDripstone)
-        if (property != null && property != Properties.VERTICAL_DIRECTION)
+        if (property != null)
         {
             state = applyDirectionProperty(state, context, property, protocolValue);
 

@@ -32,4 +32,11 @@ abstract class GuiLitematicaListBase<TYPE, WIDGET extends WidgetListEntryBase<TY
     {
         return this.height - this.browserHeightMargin;
     }
+
+    protected void reCreateGuiElements(Runnable createElements)
+    {
+        this.clearButtons();
+        this.clearWidgets();
+        createElements.run();
+    }
 }

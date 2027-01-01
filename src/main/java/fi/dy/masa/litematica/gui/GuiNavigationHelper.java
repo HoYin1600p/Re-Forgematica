@@ -4,6 +4,7 @@ import fi.dy.masa.litematica.gui.GuiMainMenu.ButtonListenerChangeMenu;
 import fi.dy.masa.malilib.gui.Message.MessageType;
 import fi.dy.masa.malilib.gui.button.ButtonBase;
 import fi.dy.masa.malilib.gui.button.ButtonGeneric;
+import fi.dy.masa.malilib.gui.button.ButtonOnOff;
 import fi.dy.masa.malilib.gui.button.IButtonActionListener;
 import fi.dy.masa.malilib.gui.widgets.WidgetFileBrowserBase.DirectoryEntry;
 import fi.dy.masa.malilib.util.StringUtils;
@@ -19,6 +20,29 @@ import java.util.function.ToIntFunction;
  */
 final class GuiNavigationHelper
 {
+    interface GuiButtonType
+    {
+        String getTranslationKey();
+
+        @Nullable
+        default String getHoverKey()
+        {
+            return null;
+        }
+
+        default String getDisplayName(Object... args)
+        {
+            return StringUtils.translate(this.getTranslationKey(), args);
+        }
+
+        @Nullable
+        default String getHoverText()
+        {
+            String key = this.getHoverKey();
+            return key != null ? StringUtils.translate(key) : null;
+        }
+    }
+
     private GuiNavigationHelper()
     {
     }
@@ -77,6 +101,28 @@ final class GuiNavigationHelper
 
         addButton.apply(button, listener);
         return button.getWidth() + 2;
+    }
+
+    static int addOnOffButton(
+            int x,
+            int y,
+            int width,
+            boolean rightAlign,
+            String translationKey,
+            boolean isCurrentlyOn,
+            @Nullable String hoverText,
+            IButtonActionListener listener,
+            BiFunction<ButtonOnOff, IButtonActionListener, ButtonBase> addButton)
+    {
+        ButtonOnOff button = new ButtonOnOff(x, y, width, rightAlign, translationKey, isCurrentlyOn);
+
+        if (hoverText != null)
+        {
+            button.setHoverStrings(hoverText);
+        }
+
+        addButton.apply(button, listener);
+        return button.getWidth();
     }
 
     @Nullable

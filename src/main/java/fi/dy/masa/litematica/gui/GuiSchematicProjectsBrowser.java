@@ -80,10 +80,7 @@ public class GuiSchematicProjectsBrowser extends GuiLitematicaListBase<Directory
 
     private void reCreateGuiElements()
     {
-        this.clearButtons();
-        this.clearWidgets();
-
-        this.createElements();
+        this.reCreateGuiElements(this::createElements);
     }
 
     @Override
@@ -167,7 +164,7 @@ public class GuiSchematicProjectsBrowser extends GuiLitematicaListBase<Directory
             }
         }
 
-        public enum Type
+        public enum Type implements GuiNavigationHelper.GuiButtonType
         {
             OPEN_MANAGER_GUI    ("litematica.gui.button.schematic_projects.open_manager_gui"),
             LOAD_PROJECT        ("litematica.gui.button.schematic_projects.load_project"),
@@ -175,29 +172,16 @@ public class GuiSchematicProjectsBrowser extends GuiLitematicaListBase<Directory
             CLOSE_PROJECT       ("litematica.gui.button.schematic_projects.close_project");
 
             private final String translationKey;
-            @Nullable
-            private final String hoverText;
 
-            private Type(String label)
-            {
-                this(label, null);
-            }
-
-            private Type(String translationKey, String hoverText)
+            private Type(String translationKey)
             {
                 this.translationKey = translationKey;
-                this.hoverText = hoverText;
             }
 
+            @Override
             public String getTranslationKey()
             {
                 return this.translationKey;
-            }
-
-            @Nullable
-            public String getHoverText()
-            {
-                return this.hoverText != null ? StringUtils.translate(this.hoverText) : null;
             }
         }
     }

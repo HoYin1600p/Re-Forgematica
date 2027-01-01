@@ -51,22 +51,7 @@ public class MaterialListUtils
 
             if (container != null)
             {
-                Vec3i size = container.getSize();
-                final int sizeX = size.getX();
-                final int sizeY = size.getY();
-                final int sizeZ = size.getZ();
-
-                for (int y = 0; y < sizeY; ++y)
-                {
-                    for (int z = 0; z < sizeZ; ++z)
-                    {
-                        for (int x = 0; x < sizeX; ++x)
-                        {
-                            BlockState state = container.get(x, y, z);
-                            countsTotal.addTo(state, 1);
-                        }
-                    }
-                }
+                countContainerBlockStates(container, countsTotal);
             }
         }
 
@@ -74,6 +59,22 @@ public class MaterialListUtils
         PlayerEntity player = mc != null ? mc.player : null;
 
         return getMaterialList(countsTotal, countsTotal, new Object2IntOpenHashMap<>(), player);
+    }
+
+    private static void countContainerBlockStates(LitematicaBlockStateContainer container, Object2IntOpenHashMap<BlockState> countsTotal)
+    {
+        Vec3i size = container.getSize();
+
+        for (int y = 0; y < size.getY(); ++y)
+        {
+            for (int z = 0; z < size.getZ(); ++z)
+            {
+                for (int x = 0; x < size.getX(); ++x)
+                {
+                    countsTotal.addTo(container.get(x, y, z), 1);
+                }
+            }
+        }
     }
 
     public static List<MaterialListEntry> getMaterialList(
@@ -130,8 +131,7 @@ public class MaterialListUtils
             {
                 for (ItemStack stack : cache.getItems(state))
                 {
-                    ItemType type = new ItemType(stack, true, false);
-                    itemTypesOut.addTo(type, blockStatesIn.getInt(state) * stack.getCount());
+                    addItemCount(itemTypesOut, stack, blockStatesIn.getInt(state));
                 }
             }
             else
@@ -140,11 +140,15 @@ public class MaterialListUtils
 
                 if (stack.isEmpty() == false)
                 {
-                    ItemType type = new ItemType(stack, true, false);
-                    itemTypesOut.addTo(type, blockStatesIn.getInt(state) * stack.getCount());
+                    addItemCount(itemTypesOut, stack, blockStatesIn.getInt(state));
                 }
             }
         }
+    }
+
+    private static void addItemCount(Object2IntOpenHashMap<ItemType> out, ItemStack stack, int stateCount)
+    {
+        out.addTo(new ItemType(stack, true, false), stateCount * stack.getCount());
     }
 
     public static void updateAvailableCounts(@Nullable List<MaterialListEntry> list, @Nullable PlayerEntity player)
