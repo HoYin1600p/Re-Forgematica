@@ -303,7 +303,10 @@ public class DataManager implements IDirectoryCache
                         {
                             configGuiTab = ConfigGuiTab.valueOf(root.get("config_gui_tab").getAsString());
                         }
-                        catch (Exception e) {}
+                        catch (Exception e)
+                        {
+                            configGuiTab = ConfigGuiTab.GENERIC;
+                        }
 
                         if (configGuiTab == null)
                         {
@@ -597,7 +600,10 @@ public class DataManager implements IDirectoryCache
             {
                 this.operationMode = ToolMode.valueOf(obj.get("operation_mode").getAsString());
             }
-            catch (Exception e) {}
+            catch (Exception e)
+            {
+                this.operationMode = ToolMode.AREA_SELECTION;
+            }
 
             if (this.operationMode == null)
             {
@@ -869,6 +875,7 @@ public class DataManager implements IDirectoryCache
         }
         catch (Exception ignore)
         {
+            Litematica.logger.debug("Failed to parse configured tool item NBT; falling back to stick: {}", ignore.getMessage());
         }
 
         // Fall back to a stick

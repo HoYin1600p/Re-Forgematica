@@ -530,6 +530,7 @@ public class GuiPlacementConfiguration  extends GuiListBase<SubRegionPlacement, 
             }
             catch (NumberFormatException e)
             {
+                return false;
             }
 
             return false;

@@ -89,14 +89,20 @@ public class NbtUtils
                     is = new FileInputStream(file);
                     nbt = NbtIo.read(new DataInputStream(is));
                 }
-                catch (Exception ignore) {}
+                catch (Exception ignore)
+                {
+                    nbt = null;
+                }
             }
 
             try
             {
                 is.close();
             }
-            catch (Exception ignore) {}
+            catch (Exception ignore)
+            {
+                Litematica.logger.debug("Failed to close NBT input stream for '{}': {}", file.getAbsolutePath(), ignore.getMessage());
+            }
         }
 
         if (nbt == null)

@@ -884,6 +884,7 @@ public class WorldRendererSchematic
                             }
                             catch (Exception ignore)
                             {
+                                Litematica.logger.debug("Skipping schematic block entity render failure: {}", ignore.getMessage());
                             }
                         }
                     }
@@ -904,6 +905,7 @@ public class WorldRendererSchematic
                     }
                     catch (Exception ignore)
                     {
+                        Litematica.logger.debug("Skipping schematic block entity render failure: {}", ignore.getMessage());
                     }
                 }
             }

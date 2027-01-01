@@ -155,14 +155,7 @@ public class BlockModelRendererSchematic
             ambientOcclusionCalculator.apply(world, state, pos, bakedQuad.getFace(), box, flags, bakedQuad.hasShade());
 
             this.renderQuad(world, state, pos, vertexConsumer, matrices.peek(), bakedQuad,
-                    ambientOcclusionCalculator.brightness[0],
-                    ambientOcclusionCalculator.brightness[1],
-                    ambientOcclusionCalculator.brightness[2],
-                    ambientOcclusionCalculator.brightness[3],
-                    ambientOcclusionCalculator.light[0],
-                    ambientOcclusionCalculator.light[1],
-                    ambientOcclusionCalculator.light[2],
-                    ambientOcclusionCalculator.light[3], overlay);
+                    ambientOcclusionCalculator.brightness, ambientOcclusionCalculator.light, overlay);
         }
     }
 
@@ -182,13 +175,13 @@ public class BlockModelRendererSchematic
                 light = WorldRenderer.getLightmapCoordinates(world, state, blockPos);
             }
 
-            this.renderQuad(world, state, pos, vertexConsumer, matrices.peek(), bakedQuad, 1.0F, 1.0F, 1.0F, 1.0F, light, light, light, light, overlay);
+            this.renderQuad(world, state, pos, vertexConsumer, matrices.peek(), bakedQuad,
+                    new float[]{ 1.0F, 1.0F, 1.0F, 1.0F }, new int[]{ light, light, light, light }, overlay);
         }
     }
 
-    private void renderQuad(BlockRenderView world, BlockState state, BlockPos pos, VertexConsumer vertexConsumer, MatrixStack.Entry matrixEntry,
-            BakedQuad quad, float brightness0, float brightness1, float brightness2, float brightness3,
-            int light0, int light1, int light2, int light3, int overlay)
+    private void renderQuad(BlockRenderView world, BlockState state, BlockPos pos, VertexConsumer vertexConsumer,
+            MatrixStack.Entry matrixEntry, BakedQuad quad, float[] brightness, int[] lights, int overlay)
     {
         float r;
         float g;
@@ -208,8 +201,7 @@ public class BlockModelRendererSchematic
             b = 1.0F;
         }
 
-        vertexConsumer.quad(matrixEntry, quad, new float[]{ brightness0, brightness1, brightness2, brightness3 },
-                            r, g, b, new int[]{ light0, light1, light2, light3 }, overlay, true);
+        vertexConsumer.quad(matrixEntry, quad, brightness, r, g, b, lights, overlay, true);
     }
 
     private void getQuadDimensions(BlockRenderView world, BlockState state, BlockPos pos, int[] vertexData, Direction face, @Nullable float[] box, BitSet flags)

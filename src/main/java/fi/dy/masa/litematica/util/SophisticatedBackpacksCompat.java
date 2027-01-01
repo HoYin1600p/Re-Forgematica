@@ -318,32 +318,7 @@ public class SophisticatedBackpacksCompat
 
         if (transfer.waitingForClose || TRANSFER_STATE.getPhase() == BackpackTransferState.Phase.WAITING_FOR_NEXT)
         {
-            if (isSafePlayerScreenState(mc))
-            {
-                if (transfer.nextBackpackIndex >= transfer.candidates.size())
-                {
-                    TRANSFER_STATE.markItemMissing(transfer.itemKey, nowMs());
-                    closeBackpackScreenSafely(mc, BackpackTransferState.Phase.ABORTED_SAFE);
-                    pendingTransfer = null;
-                    return;
-                }
-
-                long now = nowMs();
-
-                if (TRANSFER_STATE.beginOpenRequest(transfer.itemKey, transfer.targetHotbarSlot, transfer.joinGeneration, now))
-                {
-                    transfer.waitingForClose = false;
-                    transfer.timeoutTicks = TRANSFER_TIMEOUT_TICKS;
-                    transfer.containerSyncWaitTicks = CONTAINER_SYNC_WAIT_TICKS;
-                    transfer.transferRetryCooldownTicks = 0;
-
-                    if (openNextBackpack(mc) == false)
-                    {
-                        pendingTransfer = null;
-                    }
-                }
-            }
-
+            handleWaitingForNextBackpack(mc, transfer);
             return;
         }
 
@@ -352,39 +327,8 @@ public class SophisticatedBackpacksCompat
             return;
         }
 
-        CandidateBackpack candidate = transfer.currentCandidate;
-
-        if (candidate == null)
+        if (verifyAndBindOpenBackpack(handler, mc.player.getInventory(), transfer.currentCandidate) == false)
         {
-            Litematica.logger.warn("Aborting backpack transfer with no active candidate");
-            TRANSFER_STATE.markFailedManualRecovery();
-            pendingTransfer = null;
-            return;
-        }
-
-        BackpackVerification verification = verifyOpenBackpackMatches(handler, mc.player.getInventory(), candidate);
-
-        if (TRANSFER_STATE.getPhase() == BackpackTransferState.Phase.OPEN_REQUESTED)
-        {
-            if (verification != BackpackVerification.MATCH)
-            {
-                if (verification == BackpackVerification.UNVERIFIABLE && warnedUnverifiableContainer == false)
-                {
-                    warnedUnverifiableContainer = true;
-                    Litematica.logger.warn("Refusing to bind unverifiable BackpackContainer (syncId={})", handler.syncId);
-                }
-
-                TRANSFER_STATE.markFailedManualRecovery();
-                pendingTransfer = null;
-                return;
-            }
-
-            TRANSFER_STATE.bindHandler(handler.syncId);
-        }
-        else if (TRANSFER_STATE.isOwnedHandler(handler.syncId) == false || verification != BackpackVerification.MATCH)
-        {
-            Litematica.logger.warn("Refusing to interact with unverified or unowned backpack handler (syncId={})", handler.syncId);
-            TRANSFER_STATE.markFailedManualRecovery();
             pendingTransfer = null;
             return;
         }
@@ -400,84 +344,170 @@ public class SophisticatedBackpacksCompat
 
         if (sourceSlot != null && targetSlot != null)
         {
-            if (mc.interactionManager == null)
-            {
-                return;
-            }
-
-            if (handler.getCursorStack().isEmpty() == false)
-            {
-                Litematica.logger.warn("Refusing backpack move with non-empty cursor stack; manual recovery required");
-                TRANSFER_STATE.markFailedManualRecovery();
-                pendingTransfer = null;
-                return;
-            }
-
-            ItemStack destinationStack = mc.player.getInventory().getStack(transfer.targetHotbarSlot);
-
-            if (InventoryUtils.isSlotProtected(destinationStack, transfer.protectTools))
-            {
-                Litematica.logger.warn("Aborting backpack move because target hotbar slot {} is now protected", transfer.targetHotbarSlot);
-                closeBackpackScreenSafely(mc, BackpackTransferState.Phase.ABORTED_SAFE);
-                pendingTransfer = null;
-                return;
-            }
-
-            ItemStack sourceStack = sourceSlot.getStack();
-
-            if (isPlacementStackMatch(sourceStack, transfer.stack) == false)
-            {
-                return;
-            }
-
-            boolean targetOccupied = destinationStack != null && destinationStack.isEmpty() == false;
-            boolean needsDisplacementSlot = BackpackTransferState.needsDisplacedSlotForSwap(
-                    sourceStack.getCount(), sourceStack.getMaxCount(), targetOccupied);
-            Slot displacementSlot = needsDisplacementSlot
-                    ? findFreePlayerInventorySlot(handler, mc.player.getInventory(), targetSlot.id)
-                    : null;
-
-            if (BackpackTransferState.canPerformBackpackSwap(
-                    handler.getCursorStack().isEmpty(),
-                    sourceStack.getCount(),
-                    sourceStack.getMaxCount(),
-                    targetOccupied,
-                    displacementSlot != null ? displacementSlot.id : -1) == false)
-            {
-                Litematica.logger.warn("Aborting over-stacked backpack swap safely because no free player inventory slot exists");
-                TRANSFER_STATE.markItemMissingNoSpace(transfer.itemKey, nowMs());
-                closeBackpackScreenSafely(mc, BackpackTransferState.Phase.ABORTED_SAFE);
-                pendingTransfer = null;
-                return;
-            }
-
-            moveStackToHotbar(mc, handler, sourceSlot, targetSlot, displacementSlot);
-            TRANSFER_STATE.markMoveSent(handler.syncId);
-            transfer.transferRetryCooldownTicks = TRANSFER_RETRY_COOLDOWN_TICKS;
+            attemptMoveFromBackpackSlot(mc, handler, transfer, sourceSlot, targetSlot);
         }
         else if (--transfer.containerSyncWaitTicks <= 0)
         {
-            if (transfer.nextBackpackIndex >= transfer.candidates.size())
-            {
-                TRANSFER_STATE.markItemMissing(transfer.itemKey, nowMs());
-                closeBackpackScreenSafely(mc, BackpackTransferState.Phase.ABORTED_SAFE);
-                pendingTransfer = null;
-                return;
-            }
-
-            BackpackTransferState.CloseAction action = prepareNextBackpackSafely(mc);
-
-            if (action == BackpackTransferState.CloseAction.REFUSE_MANUAL_RECOVERY)
-            {
-                pendingTransfer = null;
-                return;
-            }
-
-            transfer.currentCandidate = null;
-            transfer.containerSyncWaitTicks = CONTAINER_SYNC_WAIT_TICKS;
-            transfer.timeoutTicks = TRANSFER_TIMEOUT_TICKS;
-            transfer.waitingForClose = true;
+            advanceOrAbortMissingItem(mc, transfer);
         }
+    }
+
+    private static void handleWaitingForNextBackpack(MinecraftClient mc, PendingTransfer transfer)
+    {
+        if (isSafePlayerScreenState(mc) == false)
+        {
+            return;
+        }
+
+        if (transfer.nextBackpackIndex >= transfer.candidates.size())
+        {
+            TRANSFER_STATE.markItemMissing(transfer.itemKey, nowMs());
+            closeBackpackScreenSafely(mc, BackpackTransferState.Phase.ABORTED_SAFE);
+            pendingTransfer = null;
+            return;
+        }
+
+        if (TRANSFER_STATE.beginOpenRequest(transfer.itemKey, transfer.targetHotbarSlot, transfer.joinGeneration, nowMs()))
+        {
+            transfer.waitingForClose = false;
+            transfer.timeoutTicks = TRANSFER_TIMEOUT_TICKS;
+            transfer.containerSyncWaitTicks = CONTAINER_SYNC_WAIT_TICKS;
+            transfer.transferRetryCooldownTicks = 0;
+
+            if (openNextBackpack(mc) == false)
+            {
+                pendingTransfer = null;
+            }
+        }
+    }
+
+    private static boolean verifyAndBindOpenBackpack(
+            ScreenHandler handler,
+            PlayerInventory inventory,
+            @Nullable CandidateBackpack candidate)
+    {
+        if (candidate == null)
+        {
+            Litematica.logger.warn("Aborting backpack transfer with no active candidate");
+            TRANSFER_STATE.markFailedManualRecovery();
+            return false;
+        }
+
+        BackpackVerification verification = verifyOpenBackpackMatches(handler, inventory, candidate);
+
+        if (TRANSFER_STATE.getPhase() == BackpackTransferState.Phase.OPEN_REQUESTED)
+        {
+            if (verification != BackpackVerification.MATCH)
+            {
+                if (verification == BackpackVerification.UNVERIFIABLE && warnedUnverifiableContainer == false)
+                {
+                    warnedUnverifiableContainer = true;
+                    Litematica.logger.warn("Refusing to bind unverifiable BackpackContainer (syncId={})", handler.syncId);
+                }
+
+                TRANSFER_STATE.markFailedManualRecovery();
+                return false;
+            }
+
+            TRANSFER_STATE.bindHandler(handler.syncId);
+            return true;
+        }
+
+        if (TRANSFER_STATE.isOwnedHandler(handler.syncId) == false || verification != BackpackVerification.MATCH)
+        {
+            Litematica.logger.warn("Refusing to interact with unverified or unowned backpack handler (syncId={})", handler.syncId);
+            TRANSFER_STATE.markFailedManualRecovery();
+            return false;
+        }
+
+        return true;
+    }
+
+    private static void attemptMoveFromBackpackSlot(
+            MinecraftClient mc,
+            ScreenHandler handler,
+            PendingTransfer transfer,
+            Slot sourceSlot,
+            Slot targetSlot)
+    {
+        if (mc.interactionManager == null)
+        {
+            return;
+        }
+
+        if (handler.getCursorStack().isEmpty() == false)
+        {
+            Litematica.logger.warn("Refusing backpack move with non-empty cursor stack; manual recovery required");
+            TRANSFER_STATE.markFailedManualRecovery();
+            pendingTransfer = null;
+            return;
+        }
+
+        ItemStack destinationStack = mc.player.getInventory().getStack(transfer.targetHotbarSlot);
+
+        if (InventoryUtils.isSlotProtected(destinationStack, transfer.protectTools))
+        {
+            Litematica.logger.warn("Aborting backpack move because target hotbar slot {} is now protected", transfer.targetHotbarSlot);
+            closeBackpackScreenSafely(mc, BackpackTransferState.Phase.ABORTED_SAFE);
+            pendingTransfer = null;
+            return;
+        }
+
+        ItemStack sourceStack = sourceSlot.getStack();
+
+        if (isPlacementStackMatch(sourceStack, transfer.stack) == false)
+        {
+            return;
+        }
+
+        boolean targetOccupied = destinationStack != null && destinationStack.isEmpty() == false;
+        boolean needsDisplacementSlot = BackpackTransferState.needsDisplacedSlotForSwap(
+                sourceStack.getCount(), sourceStack.getMaxCount(), targetOccupied);
+        Slot displacementSlot = needsDisplacementSlot
+                ? findFreePlayerInventorySlot(handler, mc.player.getInventory(), targetSlot.id)
+                : null;
+
+        if (BackpackTransferState.canPerformBackpackSwap(
+                handler.getCursorStack().isEmpty(),
+                sourceStack.getCount(),
+                sourceStack.getMaxCount(),
+                targetOccupied,
+                displacementSlot != null ? displacementSlot.id : -1) == false)
+        {
+            Litematica.logger.warn("Aborting over-stacked backpack swap safely because no free player inventory slot exists");
+            TRANSFER_STATE.markItemMissingNoSpace(transfer.itemKey, nowMs());
+            closeBackpackScreenSafely(mc, BackpackTransferState.Phase.ABORTED_SAFE);
+            pendingTransfer = null;
+            return;
+        }
+
+        moveStackToHotbar(mc, handler, sourceSlot, targetSlot, displacementSlot);
+        TRANSFER_STATE.markMoveSent(handler.syncId);
+        transfer.transferRetryCooldownTicks = TRANSFER_RETRY_COOLDOWN_TICKS;
+    }
+
+    private static void advanceOrAbortMissingItem(MinecraftClient mc, PendingTransfer transfer)
+    {
+        if (transfer.nextBackpackIndex >= transfer.candidates.size())
+        {
+            TRANSFER_STATE.markItemMissing(transfer.itemKey, nowMs());
+            closeBackpackScreenSafely(mc, BackpackTransferState.Phase.ABORTED_SAFE);
+            pendingTransfer = null;
+            return;
+        }
+
+        BackpackTransferState.CloseAction action = prepareNextBackpackSafely(mc);
+
+        if (action == BackpackTransferState.CloseAction.REFUSE_MANUAL_RECOVERY)
+        {
+            pendingTransfer = null;
+            return;
+        }
+
+        transfer.currentCandidate = null;
+        transfer.containerSyncWaitTicks = CONTAINER_SYNC_WAIT_TICKS;
+        transfer.timeoutTicks = TRANSFER_TIMEOUT_TICKS;
+        transfer.waitingForClose = true;
     }
 
     public static void requestContentsIfNeeded(@Nullable ItemStack stack)
@@ -738,6 +768,7 @@ public class SophisticatedBackpacksCompat
         }
         catch (Exception ignore)
         {
+            Litematica.logger.debug("Optional Sophisticated Backpacks container accessors unavailable: {}", ignore.getMessage());
         }
     }
 
@@ -994,6 +1025,7 @@ public class SophisticatedBackpacksCompat
         }
         catch (Exception ignore)
         {
+            Litematica.logger.debug("Failed to read backpack container UUID: {}", ignore.getMessage());
         }
 
         return null;
@@ -1114,6 +1146,7 @@ public class SophisticatedBackpacksCompat
         }
         catch (Exception ignore)
         {
+            Litematica.logger.debug("Failed to read backpack handler name: {}", ignore.getMessage());
         }
 
         return null;

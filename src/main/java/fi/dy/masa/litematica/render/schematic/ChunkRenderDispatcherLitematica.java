@@ -200,6 +200,7 @@ public class ChunkRenderDispatcherLitematica
             }
             catch (InterruptedException e)
             {
+                Thread.currentThread().interrupt();
             }
 
             flag = true;
@@ -234,6 +235,7 @@ public class ChunkRenderDispatcherLitematica
             }
             catch (InterruptedException e)
             {
+                Thread.currentThread().interrupt();
             }
         }
 

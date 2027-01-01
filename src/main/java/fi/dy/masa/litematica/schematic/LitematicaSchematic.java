@@ -1275,149 +1275,40 @@ public class LitematicaSchematic
 
     public static boolean isValidSpongeSchematic(NbtCompound tag)
     {
-        if (tag.contains("Width", Constants.NBT.TAG_ANY_NUMERIC) &&
-            tag.contains("Height", Constants.NBT.TAG_ANY_NUMERIC) &&
-            tag.contains("Length", Constants.NBT.TAG_ANY_NUMERIC) &&
-            tag.contains("Version", Constants.NBT.TAG_INT) &&
-            tag.contains("Palette", Constants.NBT.TAG_COMPOUND) &&
-            tag.contains("BlockData", Constants.NBT.TAG_BYTE_ARRAY))
-        {
-            return isSizeValid(readSizeFromTagSponge(tag));
-        }
-
-        return false;
+        return LitematicaSchematicExternalFormats.isValidSpongeSchematic(tag);
     }
 
     public static Vec3i readSizeFromTagSponge(NbtCompound tag)
     {
-        return new Vec3i(tag.getInt("Width"), tag.getInt("Height"), tag.getInt("Length"));
+        return LitematicaSchematicExternalFormats.readSizeFromTagSponge(tag);
     }
 
     protected boolean readSpongePaletteFromTag(NbtCompound tag, ILitematicaBlockStatePalette palette)
     {
-        final int size = tag.getKeys().size();
-        List<BlockState> list = new ArrayList<>(size);
-        BlockState air = Blocks.AIR.getDefaultState();
-
-        for (int i = 0; i < size; ++i)
-        {
-            list.add(air);
-        }
-
-        for (String key : tag.getKeys())
-        {
-            int id = tag.getInt(key);
-            Optional<BlockState> stateOptional = BlockUtils.getBlockStateFromString(key);
-            BlockState state;
-
-            if (stateOptional.isPresent())
-            {
-                state = stateOptional.get();
-            }
-            else
-            {
-                InfoUtils.showGuiOrInGameMessage(MessageType.WARNING, "Unknown block in the Sponge schematic palette: '" + key + "'");
-                state = LitematicaBlockStateContainer.AIR_BLOCK_STATE;
-            }
-
-            if (id < 0 || id >= size)
-            {
-                String msg = "Invalid ID in the Sponge schematic palette: '" + id + "'";
-                InfoUtils.showGuiOrInGameMessage(MessageType.ERROR, msg);
-                Litematica.logger.error(msg);
-                return false;
-            }
-
-            list.set(id, state);
-        }
-
-        return palette.setMapping(list);
+        return LitematicaSchematicExternalFormats.readSpongePaletteFromTag(tag, palette);
     }
 
     protected boolean readSpongeBlocksFromTag(NbtCompound tag, String schematicName, Vec3i size)
     {
-        if (tag.contains("Palette", Constants.NBT.TAG_COMPOUND) &&
-            tag.contains("BlockData", Constants.NBT.TAG_BYTE_ARRAY))
+        LitematicaBlockStateContainer container = LitematicaSchematicExternalFormats.readSpongeBlocksFromTag(tag, size);
+
+        if (container == null)
         {
-            NbtCompound paletteTag = tag.getCompound("Palette");
-            byte[] blockData = tag.getByteArray("BlockData");
-            int paletteSize = paletteTag.getKeys().size();
-            LitematicaBlockStateContainer container = LitematicaBlockStateContainer.createContainer(paletteSize, blockData, size);
-
-            if (container == null)
-            {
-                String msg = "Failed to read blocks from Sponge schematic";
-                InfoUtils.showGuiOrInGameMessage(MessageType.ERROR, msg);
-                Litematica.logger.error(msg);
-                return false;
-            }
-
-            this.blockContainers.put(schematicName, container);
-
-            return this.readSpongePaletteFromTag(paletteTag, container.getPalette());
+            return false;
         }
 
-        return false;
+        this.blockContainers.put(schematicName, container);
+        return this.readSpongePaletteFromTag(tag.getCompound("Palette"), container.getPalette());
     }
 
     protected Map<BlockPos, NbtCompound> readSpongeBlockEntitiesFromTag(NbtCompound tag)
     {
-        Map<BlockPos, NbtCompound> blockEntities = new HashMap<>();
-
-        int version = tag.getInt("Version");
-        String tagName = version == 1 ? "TileEntities" : "BlockEntities";
-        NbtList tagList = tag.getList(tagName, Constants.NBT.TAG_COMPOUND);
-
-        final int size = tagList.size();
-
-        for (int i = 0; i < size; ++i)
-        {
-            NbtCompound beTag = tagList.getCompound(i);
-            BlockPos pos = NbtUtils.readBlockPosFromArrayTag(beTag, "Pos");
-
-            if (pos != null && beTag.isEmpty() == false)
-            {
-                beTag.putString("id", beTag.getString("Id"));
-
-                // Remove the Sponge tags from the data that is kept in memory
-                beTag.remove("Id");
-                beTag.remove("Pos");
-
-                if (version == 1)
-                {
-                    beTag.remove("ContentVersion");
-                }
-
-                blockEntities.put(pos, beTag);
-            }
-        }
-
-        return blockEntities;
+        return LitematicaSchematicExternalFormats.readSpongeBlockEntitiesFromTag(tag);
     }
 
     protected List<EntityInfo> readSpongeEntitiesFromTag(NbtCompound tag)
     {
-        List<EntityInfo> entities = new ArrayList<>();
-        NbtList tagList = tag.getList("Entities", Constants.NBT.TAG_COMPOUND);
-        final int size = tagList.size();
-
-        for (int i = 0; i < size; ++i)
-        {
-            NbtCompound entityData = tagList.getCompound(i);
-            Vec3d pos = NbtUtils.readVec3dFromListTag(entityData);
-
-            if (pos != null && entityData.isEmpty() == false)
-            {
-                entityData.putString("id", entityData.getString("Id"));
-
-                // Remove the Sponge tags from the data that is kept in memory
-                entityData.remove("Id");
-
-                entities.add(new EntityInfo(pos, entityData));
-            }
-        }
-
-        return entities;
+        return LitematicaSchematicExternalFormats.readSpongeEntitiesFromTag(tag);
     }
 
     public boolean readFromSpongeSchematic(String name, NbtCompound tag)
@@ -1436,7 +1327,54 @@ public class LitematicaSchematic
 
         this.tileEntities.put(name, this.readSpongeBlockEntitiesFromTag(tag));
         this.entities.put(name, this.readSpongeEntitiesFromTag(tag));
+        this.populateSingleRegionMetadata(name, size, tag);
+        this.metadata.setTotalBlocks(this.totalBlocksReadFromWorld);
 
+        return true;
+    }
+
+    public boolean readFromVanillaStructure(String name, NbtCompound tag)
+    {
+        Vec3i size = readSizeFromTagImpl(tag);
+
+        if (tag.contains("palette", Constants.NBT.TAG_LIST) == false ||
+            tag.contains("blocks", Constants.NBT.TAG_LIST) == false ||
+            isSizeValid(size) == false)
+        {
+            return false;
+        }
+
+        Map<BlockPos, NbtCompound> tileMap = new HashMap<>();
+        this.tileEntities.put(name, tileMap);
+
+        BlockState air = Blocks.AIR.getDefaultState();
+        List<BlockState> list = LitematicaSchematicExternalFormats.buildVanillaPaletteList(tag.getList("palette", Constants.NBT.TAG_COMPOUND));
+        BlockState zeroState = list.get(0);
+        int airId = LitematicaSchematicExternalFormats.normalizeVanillaPaletteAir(list, air);
+
+        int bits = Math.max(2, Integer.SIZE - Integer.numberOfLeadingZeros(list.size() - 1));
+        LitematicaBlockStateContainer container = new LitematicaBlockStateContainer(size.getX(), size.getY(), size.getZ(), bits, null);
+        ILitematicaBlockStatePalette palette = container.getPalette();
+        palette.setMapping(list);
+        this.blockContainers.put(name, container);
+
+        this.populateSingleRegionMetadata(name, size, tag);
+
+        int totalBlocks = LitematicaSchematicExternalFormats.readVanillaStructureBlocks(
+                tag.getList("blocks", Constants.NBT.TAG_COMPOUND), container, palette, tileMap, air, zeroState, airId);
+
+        if (totalBlocks < 0)
+        {
+            return false;
+        }
+
+        this.metadata.setTotalBlocks(totalBlocks);
+        this.entities.put(name, this.readEntitiesFromVanillaStructure(tag));
+        return true;
+    }
+
+    private void populateSingleRegionMetadata(String name, Vec3i size, NbtCompound tag)
+    {
         if (tag.contains("author", Constants.NBT.TAG_STRING))
         {
             this.getMetadata().setAuthor(tag.getString("author"));
@@ -1450,173 +1388,11 @@ public class LitematicaSchematic
         this.metadata.setEnclosingSize(size);
         this.metadata.setTimeCreated(System.currentTimeMillis());
         this.metadata.setTimeModified(this.metadata.getTimeCreated());
-        this.metadata.setTotalBlocks(this.totalBlocksReadFromWorld);
-
-        return true;
-    }
-
-    public boolean readFromVanillaStructure(String name, NbtCompound tag)
-    {
-        Vec3i size = readSizeFromTagImpl(tag);
-
-        if (tag.contains("palette", Constants.NBT.TAG_LIST) &&
-            tag.contains("blocks", Constants.NBT.TAG_LIST) &&
-            isSizeValid(size))
-        {
-            NbtList paletteTag = tag.getList("palette", Constants.NBT.TAG_COMPOUND);
-
-            Map<BlockPos, NbtCompound> tileMap = new HashMap<>();
-            this.tileEntities.put(name, tileMap);
-
-            BlockState air = Blocks.AIR.getDefaultState();
-            int paletteSize = paletteTag.size();
-            List<BlockState> list = new ArrayList<>(paletteSize);
-
-            for (int id = 0; id < paletteSize; ++id)
-            {
-                NbtCompound t = paletteTag.getCompound(id);
-                BlockState state = NbtHelper.toBlockState(t);
-                list.add(state);
-            }
-
-            BlockState zeroState = list.get(0);
-            int airId = -1;
-
-            // If air is not ID 0, then we need to re-map the palette such that air is ID 0,
-            // due to how it's currently handled in the Litematica container.
-            for (int i = 0; i < paletteSize; ++i)
-            {
-                if (list.get(i) == air)
-                {
-                    airId = i;
-                    break;
-                }
-            }
-
-            if (airId != 0)
-            {
-                // No air in the palette, insert it
-                if (airId == -1)
-                {
-                    list.add(0, air);
-                    ++paletteSize;
-                }
-                // Air as some other ID, swap the entries
-                else
-                {
-                    list.set(0, air);
-                    list.set(airId, zeroState);
-                }
-            }
-
-            int bits = Math.max(2, Integer.SIZE - Integer.numberOfLeadingZeros(paletteSize - 1));
-            LitematicaBlockStateContainer container = new LitematicaBlockStateContainer(size.getX(), size.getY(), size.getZ(), bits, null);
-            ILitematicaBlockStatePalette palette = container.getPalette();
-            palette.setMapping(list);
-            this.blockContainers.put(name, container);
-
-            if (tag.contains("author", Constants.NBT.TAG_STRING))
-            {
-                this.getMetadata().setAuthor(tag.getString("author"));
-            }
-
-            this.subRegionPositions.put(name, BlockPos.ORIGIN);
-            this.subRegionSizes.put(name, new BlockPos(size));
-            this.metadata.setName(name);
-            this.metadata.setRegionCount(1);
-            this.metadata.setTotalVolume(size.getX() * size.getY() * size.getZ());
-            this.metadata.setEnclosingSize(size);
-            this.metadata.setTimeCreated(System.currentTimeMillis());
-            this.metadata.setTimeModified(this.metadata.getTimeCreated());
-
-            NbtList blockList = tag.getList("blocks", Constants.NBT.TAG_COMPOUND);
-            final int count = blockList.size();
-            int totalBlocks = 0;
-
-            for (int i = 0; i < count; ++i)
-            {
-                NbtCompound blockTag = blockList.getCompound(i);
-                BlockPos pos = readBlockPosFromNbtList(blockTag, "pos");
-
-                if (pos == null)
-                {
-                    InfoUtils.showGuiOrInGameMessage(MessageType.ERROR, "Failed to read block position for vanilla structure");
-                    return false;
-                }
-
-                int id = blockTag.getInt("state");
-                BlockState state;
-
-                // Air was inserted as ID 0, so the other IDs need to shift
-                if (airId == -1)
-                {
-                    state = palette.getBlockState(id + 1);
-                }
-                else if (airId != 0)
-                {
-                    // re-mapping air and ID 0 state
-                    if (id == 0)
-                    {
-                        state = zeroState;
-                    }
-                    else if (id == airId)
-                    {
-                        state = air;
-                    }
-                    else
-                    {
-                        state = palette.getBlockState(id);
-                    }
-                }
-                else
-                {
-                    state = palette.getBlockState(id);
-                }
-
-                if (state == null)
-                {
-                    state = air;
-                }
-                else if (state != air)
-                {
-                    ++totalBlocks;
-                }
-
-                container.set(pos.getX(), pos.getY(), pos.getZ(), state);
-
-                if (blockTag.contains("nbt", Constants.NBT.TAG_COMPOUND))
-                {
-                    tileMap.put(pos, blockTag.getCompound("nbt"));
-                }
-            }
-
-            this.metadata.setTotalBlocks(totalBlocks);
-            this.entities.put(name, this.readEntitiesFromVanillaStructure(tag));
-
-            return true;
-        }
-
-        return false;
     }
 
     protected List<EntityInfo> readEntitiesFromVanillaStructure(NbtCompound tag)
     {
-        List<EntityInfo> entities = new ArrayList<>();
-        NbtList tagList = tag.getList("entities", Constants.NBT.TAG_COMPOUND);
-        final int size = tagList.size();
-
-        for (int i = 0; i < size; ++i)
-        {
-            NbtCompound entityData = tagList.getCompound(i);
-            Vec3d pos = readVec3dFromNbtList(entityData, "pos");
-
-            if (pos != null && entityData.contains("nbt", Constants.NBT.TAG_COMPOUND))
-            {
-                entities.add(new EntityInfo(pos, entityData.getCompound("nbt")));
-            }
-        }
-
-        return entities;
+        return LitematicaSchematicExternalFormats.readEntitiesFromVanillaStructure(tag);
     }
 
     @Nullable
@@ -1747,7 +1523,10 @@ public class LitematicaSchematic
                         continue;
                     }
                 }
-                catch (Exception ignore) {}
+                catch (Exception ignore)
+                {
+                    target = null;
+                }
 
                 if (target != null)
                 {
@@ -1835,103 +1614,12 @@ public class LitematicaSchematic
 
     private static boolean patchMetadataInFile(File dir, String fileNameIn, Consumer<NbtCompound> metadataUpdater)
     {
-        String fileName = fileNameIn;
-
-        if (fileName.endsWith(FILE_EXTENSION) == false)
-        {
-            fileName = fileName + FILE_EXTENSION;
-        }
-
-        File fileSchematic = new File(dir, fileName);
-
-        try
-        {
-            Path targetPath = fileSchematic.toPath();
-            NbtCompound nbt = readNbtFromFile(fileSchematic);
-
-            if (nbt == null || nbt.contains("Version", Constants.NBT.TAG_INT) == false)
-            {
-                InfoUtils.showGuiOrInGameMessage(MessageType.ERROR, "litematica.error.schematic_rename.read_failed");
-                return false;
-            }
-
-            NbtCompound metadata = nbt.getCompound("Metadata");
-            metadataUpdater.accept(metadata);
-            nbt.put("Metadata", metadata);
-
-            AtomicFileWriter.writeReplacing(targetPath, out -> NbtIo.writeCompressed(nbt, out));
-            return true;
-        }
-        catch (Exception e)
-        {
-            InfoUtils.showGuiOrInGameMessage(MessageType.ERROR, "litematica.error.schematic_write_to_file_failed.exception", fileSchematic.getAbsolutePath());
-            Litematica.logger.error(StringUtils.translate("litematica.error.schematic_write_to_file_failed.exception", fileSchematic.getAbsolutePath()), e);
-            Litematica.logger.error(e.getMessage());
-        }
-
-        return false;
+        return LitematicaSchematicFileIO.patchMetadataInFile(dir, fileNameIn, FILE_EXTENSION, metadataUpdater);
     }
 
     public boolean writeToFile(File dir, String fileNameIn, boolean override)
     {
-        String fileName = fileNameIn;
-
-        if (fileName.endsWith(FILE_EXTENSION) == false)
-        {
-            fileName = fileName + FILE_EXTENSION;
-        }
-
-        File fileSchematic = new File(dir, fileName);
-
-        if (this.hasIncompleteRegions)
-        {
-            String msg = String.format("Refusing to write schematic '%s' because one or more regions failed to load completely", fileSchematic.getName());
-            InfoUtils.showGuiOrInGameMessage(MessageType.ERROR, "%s", msg);
-            Litematica.logger.error(msg);
-            return false;
-        }
-
-        try
-        {
-            Path targetPath = fileSchematic.toPath();
-
-            if (dir.exists() == false && dir.mkdirs() == false)
-            {
-                InfoUtils.showGuiOrInGameMessage(MessageType.ERROR, "litematica.error.schematic_write_to_file_failed.directory_creation_failed", dir.getAbsolutePath());
-                return false;
-            }
-
-            if (override == false && Files.exists(targetPath, LinkOption.NOFOLLOW_LINKS))
-            {
-                InfoUtils.showGuiOrInGameMessage(MessageType.ERROR, "litematica.error.schematic_write_to_file_failed.exists", fileSchematic.getAbsolutePath());
-                return false;
-            }
-
-            NbtCompound nbt = this.writeToNBT();
-
-            if (override)
-            {
-                AtomicFileWriter.writeReplacing(targetPath, out -> NbtIo.writeCompressed(nbt, out));
-            }
-            else
-            {
-                AtomicFileWriter.writeNewOnly(targetPath, out -> NbtIo.writeCompressed(nbt, out));
-            }
-
-            return true;
-        }
-        catch (FileAlreadyExistsException e)
-        {
-            InfoUtils.showGuiOrInGameMessage(MessageType.ERROR, "litematica.error.schematic_write_to_file_failed.exists", fileSchematic.getAbsolutePath());
-        }
-        catch (Exception e)
-        {
-            InfoUtils.showGuiOrInGameMessage(MessageType.ERROR, "litematica.error.schematic_write_to_file_failed.exception", fileSchematic.getAbsolutePath());
-            Litematica.logger.error(StringUtils.translate("litematica.error.schematic_write_to_file_failed.exception", fileSchematic.getAbsolutePath()), e);
-            Litematica.logger.error(e.getMessage());
-        }
-
-        return false;
+        return LitematicaSchematicFileIO.writeToFile(dir, fileNameIn, FILE_EXTENSION, override, this.hasIncompleteRegions, this::writeToNBT);
     }
 
     public boolean readFromFile()
@@ -1974,53 +1662,18 @@ public class LitematicaSchematic
 
     public static NbtCompound readNbtFromFile(File file)
     {
-        if (file == null)
-        {
-            InfoUtils.showGuiOrInGameMessage(MessageType.ERROR, "litematica.error.schematic_read_from_file_failed.no_file");
-            return null;
-        }
-
-        if (file.exists() == false || file.canRead() == false)
-        {
-            InfoUtils.showGuiOrInGameMessage(MessageType.ERROR, "litematica.error.schematic_read_from_file_failed.cant_read", file.getAbsolutePath());
-            return null;
-        }
-
-        return NbtUtils.readNbtFromFile(file);
+        return LitematicaSchematicFileIO.readNbtFromFile(file);
     }
 
     public static File fileFromDirAndName(File dir, String fileName, FileType schematicType)
     {
-        if (fileName.endsWith(FILE_EXTENSION) == false && schematicType == FileType.LITEMATICA_SCHEMATIC)
-        {
-            fileName = fileName + FILE_EXTENSION;
-        }
-
-        return new File(dir, fileName);
+        return LitematicaSchematicFileIO.fileFromDirAndName(dir, fileName, schematicType, FILE_EXTENSION);
     }
 
     @Nullable
     public static SchematicMetadata readMetadataFromFile(File dir, String fileName)
     {
-        NbtCompound nbt = readNbtFromFile(fileFromDirAndName(dir, fileName, FileType.LITEMATICA_SCHEMATIC));
-
-        if (nbt != null)
-        {
-            SchematicMetadata metadata = new SchematicMetadata();
-
-            if (nbt.contains("Version", Constants.NBT.TAG_INT))
-            {
-                final int version = nbt.getInt("Version");
-
-                if (version >= 1 && version <= SCHEMATIC_VERSION)
-                {
-                    metadata.readFromNBT(nbt.getCompound("Metadata"));
-                    return metadata;
-                }
-            }
-        }
-
-        return null;
+        return LitematicaSchematicFileIO.readMetadataFromFile(dir, fileName, FILE_EXTENSION, SCHEMATIC_VERSION);
     }
 
     @Nullable

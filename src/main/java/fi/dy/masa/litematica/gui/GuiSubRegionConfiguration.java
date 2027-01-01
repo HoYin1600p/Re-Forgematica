@@ -388,6 +388,7 @@ public class GuiSubRegionConfiguration extends GuiBase
             }
             catch (NumberFormatException e)
             {
+                return false;
             }
 
             return false;

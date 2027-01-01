@@ -1,5 +1,6 @@
 package fi.dy.masa.litematica.util;
 
+import fi.dy.masa.litematica.Litematica;
 import fi.dy.masa.litematica.config.Configs;
 import fi.dy.masa.malilib.gui.GuiBase;
 import fi.dy.masa.malilib.gui.Message.MessageType;
@@ -49,7 +50,10 @@ public class InventoryUtils
                     PICK_BLOCKABLE_SLOTS.add(slotNum);
                 }
             }
-            catch (NumberFormatException ignore) {}
+            catch (NumberFormatException ignore)
+            {
+                Litematica.logger.debug("Ignoring invalid pick-blockable hotbar slot value '{}'", str);
+            }
         }
     }
 

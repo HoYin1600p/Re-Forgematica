@@ -294,7 +294,7 @@ public class McfunctionCommandSink
             }
             catch (IOException ignored)
             {
-                // Root failure is already recorded in sticky failure state.
+                this.recordFailure("Failed to close exported mcfunction writer: " + ignored.getMessage());
             }
         }
     }

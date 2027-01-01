@@ -373,23 +373,9 @@ public final class StorageScopeFileResolver
 
         Path claimMarker = dir.resolve(LEGACY_CLAIMED_PREFIX + safeWorldName + "_" + legacyScope);
 
-        if (Files.exists(claimMarker))
+        if (validateLegacyClaimMarker(claimMarker, hashedScope, warnLogger) == false)
         {
-            if (Files.isRegularFile(claimMarker) == false)
-            {
-                warnLogger.accept("Legacy non-ASCII claim marker '" + claimMarker.getFileName() +
-                        "' is not a regular file; refusing migration");
-                return;
-            }
-
-            String claimedBy = readMarkerValue(claimMarker, "claimed_by");
-
-            if (hashedScope.equals(claimedBy) == false)
-            {
-                warnLogger.accept("Legacy non-ASCII claim marker '" + claimMarker.getFileName() +
-                        "' has owner '" + claimedBy + "' (expected '" + hashedScope + "'); refusing migration");
-                return;
-            }
+            return;
         }
 
         Path inProgressMarker = dir.resolve(LEGACY_MIGRATING_PREFIX + markerSuffix);
@@ -401,6 +387,77 @@ public final class StorageScopeFileResolver
         String hashedGlobalName = FILE_PREFIX + safeWorldName + "_server_" + hashedScope + ".json";
         String hashedDimPrefix = FILE_PREFIX + safeWorldName + "_server_" + hashedScope + "_dim_";
 
+        LegacyScanResult scanResult = scanLegacyNonAsciiFiles(
+                dir, legacyGlobalName, legacyDimPrefix, hashedGlobalName, hashedDimPrefix, warnLogger);
+
+        if (scanResult == null || (resuming == false && scanResult.anyHashedExists) || scanResult.legacyFiles.isEmpty())
+        {
+            return;
+        }
+
+        if (ensureLegacyMigrationMarkers(claimMarker, inProgressMarker, resuming, legacyScope, hashedScope, warnLogger) == false)
+        {
+            return;
+        }
+
+        scanResult.legacyFiles.sort(Comparator.comparing(p -> p.getFileName().toString()));
+        int copied = 0;
+        Set<String> failedTargets = new LinkedHashSet<>();
+        Set<String> unverifiedTargets = new LinkedHashSet<>();
+
+        for (Path source : scanResult.legacyFiles)
+        {
+            String fileName = source.getFileName().toString();
+            String targetName = fileName.equals(legacyGlobalName)
+                    ? hashedGlobalName
+                    : hashedDimPrefix + fileName.substring(legacyDimPrefix.length());
+
+            if (migrateLegacyTargetFile(dir, source, targetName, resuming, previousFailedTargets,
+                    effectiveValidator, failedTargets, unverifiedTargets, warnLogger))
+            {
+                ++copied;
+            }
+        }
+
+        finalizeLegacyMigration(inProgressMarker, completedMarker, safeWorldName, legacyScope,
+                hashedScope, copied, failedTargets, unverifiedTargets, infoLogger, warnLogger);
+    }
+
+    private static boolean validateLegacyClaimMarker(Path claimMarker, String hashedScope, Consumer<String> warnLogger)
+    {
+        if (Files.exists(claimMarker) == false)
+        {
+            return true;
+        }
+
+        if (Files.isRegularFile(claimMarker) == false)
+        {
+            warnLogger.accept("Legacy non-ASCII claim marker '" + claimMarker.getFileName() +
+                    "' is not a regular file; refusing migration");
+            return false;
+        }
+
+        String claimedBy = readMarkerValue(claimMarker, "claimed_by");
+
+        if (hashedScope.equals(claimedBy) == false)
+        {
+            warnLogger.accept("Legacy non-ASCII claim marker '" + claimMarker.getFileName() +
+                    "' has owner '" + claimedBy + "' (expected '" + hashedScope + "'); refusing migration");
+            return false;
+        }
+
+        return true;
+    }
+
+    @Nullable
+    private static LegacyScanResult scanLegacyNonAsciiFiles(
+            Path dir,
+            String legacyGlobalName,
+            String legacyDimPrefix,
+            String hashedGlobalName,
+            String hashedDimPrefix,
+            Consumer<String> warnLogger)
+    {
         List<Path> legacyFiles = new ArrayList<>();
         boolean anyHashedExists = false;
 
@@ -419,11 +476,9 @@ public final class StorageScopeFileResolver
                     (fileName.startsWith(hashedDimPrefix) && fileName.endsWith(".json")))
                 {
                     anyHashedExists = true;
-                    continue;
                 }
-
-                if (fileName.equals(legacyGlobalName) ||
-                    (fileName.startsWith(legacyDimPrefix) && fileName.endsWith(".json")))
+                else if (fileName.equals(legacyGlobalName) ||
+                         (fileName.startsWith(legacyDimPrefix) && fileName.endsWith(".json")))
                 {
                     legacyFiles.add(path);
                 }
@@ -432,117 +487,143 @@ public final class StorageScopeFileResolver
         catch (IOException | UncheckedIOException e)
         {
             warnLogger.accept("Failed to scan storage directory '" + dir + "' for legacy non-ASCII migration: " + e.getMessage());
-            return;
+            return null;
         }
 
-        if (resuming == false && anyHashedExists)
-        {
-            return;
-        }
+        return new LegacyScanResult(legacyFiles, anyHashedExists);
+    }
 
-        if (legacyFiles.isEmpty())
-        {
-            return;
-        }
-
-        if (Files.exists(claimMarker) == false)
-        {
-            boolean claimWritten = writeMarkerAtomically(
-                    claimMarker,
+    private static boolean ensureLegacyMigrationMarkers(
+            Path claimMarker,
+            Path inProgressMarker,
+            boolean resuming,
+            String legacyScope,
+            String hashedScope,
+            Consumer<String> warnLogger)
+    {
+        if (Files.exists(claimMarker) == false &&
+            writeMarkerAtomically(claimMarker,
                     "claimed_by=" + hashedScope + "\ntimestamp=" + Instant.now() + "\n",
-                    warnLogger);
+                    warnLogger) == false)
+        {
+            return false;
+        }
 
-            if (claimWritten == false)
+        if (resuming == false &&
+            writeMarkerAtomically(inProgressMarker,
+                    "legacy_scope=" + legacyScope + "\nhashed_scope=" + hashedScope + "\ntimestamp=" + Instant.now() + "\n",
+                    warnLogger) == false)
+        {
+            return false;
+        }
+
+        return true;
+    }
+
+    private static boolean migrateLegacyTargetFile(
+            Path dir,
+            Path source,
+            String targetName,
+            boolean resuming,
+            Set<String> previousFailedTargets,
+            Function<Path, JsonValidationResult> effectiveValidator,
+            Set<String> failedTargets,
+            Set<String> unverifiedTargets,
+            Consumer<String> warnLogger)
+    {
+        Path target = dir.resolve(targetName);
+        boolean retryTarget = resuming && previousFailedTargets.contains(targetName);
+
+        if (Files.exists(target) &&
+            prepareExistingLegacyTarget(dir, target, targetName, resuming, retryTarget,
+                    effectiveValidator, failedTargets, unverifiedTargets, warnLogger) == false)
+        {
+            return false;
+        }
+
+        try
+        {
+            copyAtomically(source, target);
+            return true;
+        }
+        catch (IOException e)
+        {
+            failedTargets.add(targetName);
+            warnLogger.accept("Failed to migrate legacy scoped file '" + source.getFileName() +
+                    "' to '" + targetName + "': " + e.getMessage());
+            return false;
+        }
+    }
+
+    private static boolean prepareExistingLegacyTarget(
+            Path dir,
+            Path target,
+            String targetName,
+            boolean resuming,
+            boolean retryTarget,
+            Function<Path, JsonValidationResult> effectiveValidator,
+            Set<String> failedTargets,
+            Set<String> unverifiedTargets,
+            Consumer<String> warnLogger)
+    {
+        if (Files.isRegularFile(target) == false)
+        {
+            failedTargets.add(targetName);
+            warnLogger.accept("Existing target '" + targetName + "' is not a regular file; refusing to overwrite");
+            return false;
+        }
+
+        if (retryTarget)
+        {
+            if (backupTargetIfRegular(dir, target, targetName, warnLogger) == false)
             {
-                return;
+                failedTargets.add(targetName);
+                return false;
             }
+            return true;
         }
 
         if (resuming == false)
         {
-            boolean markerWritten = writeMarkerAtomically(
-                    inProgressMarker,
-                    "legacy_scope=" + legacyScope + "\nhashed_scope=" + hashedScope + "\ntimestamp=" + Instant.now() + "\n",
-                    warnLogger);
-
-            if (markerWritten == false)
-            {
-                return;
-            }
+            return false;
         }
 
-        legacyFiles.sort(Comparator.comparing(p -> p.getFileName().toString()));
-        int copied = 0;
-        Set<String> failedTargets = new LinkedHashSet<>();
-        Set<String> unverifiedTargets = new LinkedHashSet<>();
+        JsonValidationResult validation = effectiveValidator.apply(target);
 
-        for (Path source : legacyFiles)
+        if (validation == JsonValidationResult.VALID)
         {
-            String fileName = source.getFileName().toString();
-            String targetName = fileName.equals(legacyGlobalName)
-                    ? hashedGlobalName
-                    : hashedDimPrefix + fileName.substring(legacyDimPrefix.length());
-            Path target = dir.resolve(targetName);
-            boolean retryTarget = resuming && previousFailedTargets.contains(targetName);
-
-            if (Files.exists(target))
-            {
-                if (Files.isRegularFile(target) == false)
-                {
-                    failedTargets.add(targetName);
-                    warnLogger.accept("Existing target '" + targetName + "' is not a regular file; refusing to overwrite");
-                    continue;
-                }
-
-                if (retryTarget)
-                {
-                    if (backupTargetIfRegular(dir, target, targetName, warnLogger) == false)
-                    {
-                        failedTargets.add(targetName);
-                        continue;
-                    }
-                }
-                else if (resuming)
-                {
-                    JsonValidationResult validation = effectiveValidator.apply(target);
-
-                    if (validation == JsonValidationResult.VALID)
-                    {
-                        continue;
-                    }
-
-                    if (validation == JsonValidationResult.IO_ERROR)
-                    {
-                        unverifiedTargets.add(targetName);
-                        warnLogger.accept("Failed to validate existing target '" + targetName +
-                                "' due to I/O error; refusing to overwrite");
-                        continue;
-                    }
-
-                    if (backupTargetIfRegular(dir, target, targetName, warnLogger) == false)
-                    {
-                        failedTargets.add(targetName);
-                        continue;
-                    }
-                }
-                else
-                {
-                    continue;
-                }
-            }
-
-            try
-            {
-                copyAtomically(source, target);
-                ++copied;
-            }
-            catch (IOException e)
-            {
-                failedTargets.add(targetName);
-                warnLogger.accept("Failed to migrate legacy scoped file '" + fileName + "' to '" + targetName + "': " + e.getMessage());
-            }
+            return false;
         }
 
+        if (validation == JsonValidationResult.IO_ERROR)
+        {
+            unverifiedTargets.add(targetName);
+            warnLogger.accept("Failed to validate existing target '" + targetName +
+                    "' due to I/O error; refusing to overwrite");
+            return false;
+        }
+
+        if (backupTargetIfRegular(dir, target, targetName, warnLogger) == false)
+        {
+            failedTargets.add(targetName);
+            return false;
+        }
+
+        return true;
+    }
+
+    private static void finalizeLegacyMigration(
+            Path inProgressMarker,
+            Path completedMarker,
+            String safeWorldName,
+            String legacyScope,
+            String hashedScope,
+            int copied,
+            Set<String> failedTargets,
+            Set<String> unverifiedTargets,
+            Consumer<String> infoLogger,
+            Consumer<String> warnLogger)
+    {
         if (failedTargets.isEmpty() && unverifiedTargets.isEmpty())
         {
             promoteMarkerAtomically(inProgressMarker, completedMarker, warnLogger);
@@ -552,23 +633,34 @@ public final class StorageScopeFileResolver
                 infoLogger.accept("Migrated " + copied + " legacy non-ASCII scoped file(s) for '" + safeWorldName +
                         "' from '" + legacyScope + "' to '" + hashedScope + "'");
             }
+            return;
         }
-        else
+
+        StringBuilder markerContent = new StringBuilder();
+        markerContent.append("legacy_scope=").append(legacyScope).append('\n');
+        markerContent.append("hashed_scope=").append(hashedScope).append('\n');
+
+        if (failedTargets.isEmpty() == false)
         {
-            StringBuilder markerContent = new StringBuilder();
-            markerContent.append("legacy_scope=").append(legacyScope).append('\n');
-            markerContent.append("hashed_scope=").append(hashedScope).append('\n');
+            markerContent.append("failedTargets=").append(String.join(",", failedTargets)).append('\n');
+        }
 
-            if (failedTargets.isEmpty() == false)
-            {
-                markerContent.append("failedTargets=").append(String.join(",", failedTargets)).append('\n');
-            }
+        markerContent.append("timestamp=").append(Instant.now()).append('\n');
+        writeMarkerAtomically(inProgressMarker, markerContent.toString(), warnLogger);
+        warnLogger.accept("Legacy non-ASCII scoped migration for '" + safeWorldName + "' to '" + hashedScope +
+                "' had " + failedTargets.size() + " failure(s) and " + unverifiedTargets.size() +
+                " unverified target(s); keeping in-progress marker for retry");
+    }
 
-            markerContent.append("timestamp=").append(Instant.now()).append('\n');
-            writeMarkerAtomically(inProgressMarker, markerContent.toString(), warnLogger);
-            warnLogger.accept("Legacy non-ASCII scoped migration for '" + safeWorldName + "' to '" + hashedScope +
-                    "' had " + failedTargets.size() + " failure(s) and " + unverifiedTargets.size() +
-                    " unverified target(s); keeping in-progress marker for retry");
+    private static final class LegacyScanResult
+    {
+        final List<Path> legacyFiles;
+        final boolean anyHashedExists;
+
+        LegacyScanResult(List<Path> legacyFiles, boolean anyHashedExists)
+        {
+            this.legacyFiles = legacyFiles;
+            this.anyHashedExists = anyHashedExists;
         }
     }
 
@@ -636,206 +728,22 @@ public final class StorageScopeFileResolver
         Function<Path, JsonValidationResult> effectiveValidator =
                 validator != null ? validator : StorageScopeFileResolver::validateJsonObjectFile;
 
-        Set<String> allowedScopes = knownLocalScopes != null ? knownLocalScopes : Collections.emptySet();
-        List<String> sortedKnownScopes = new ArrayList<>(allowedScopes);
-        sortedKnownScopes.sort(Comparator.comparingInt(String::length).reversed().thenComparing(String::compareTo));
+        SingleplayerScanResult scan = scanSingleplayerRecoveryCandidates(
+                dir, safeWorldName, knownLocalScopes, pinnedScope, effectiveValidator, warnLogger);
 
-        String prefix = FILE_PREFIX + safeWorldName + "_server_";
-        Map<String, List<ScopedEntry>> groups = new LinkedHashMap<>();
-        Set<String> discoveryFailedTargets = new LinkedHashSet<>();
-        Map<String, Set<String>> discoveryFailedByScope = new LinkedHashMap<>();
-        int discoveryIoErrors = 0;
-
-        try (Stream<Path> entries = Files.list(dir))
+        if (scan == null)
         {
-            for (Path path : entries.toList())
-            {
-                if (Files.isRegularFile(path) == false)
-                {
-                    continue;
-                }
-
-                String fileName = path.getFileName().toString();
-
-                if (fileName.startsWith(prefix) == false || fileName.endsWith(".json") == false)
-                {
-                    continue;
-                }
-
-                String middle = fileName.substring(prefix.length(), fileName.length() - ".json".length());
-                ParsedScopedName parsed = parseRecoverableScopedName(
-                        middle, allowedScopes, sortedKnownScopes, fileName, warnLogger);
-
-                if (parsed == null)
-                {
-                    continue;
-                }
-
-                if (isBlank(pinnedScope) == false && pinnedScope.equals(parsed.scope) == false)
-                {
-                    continue;
-                }
-
-                JsonValidationResult validation = effectiveValidator.apply(path);
-
-                if (validation == JsonValidationResult.INVALID_SYNTAX_OR_EMPTY)
-                {
-                    warnLogger.accept("Skipping empty or invalid JSON candidate '" + fileName +
-                            "' during singleplayer recovery for '" + safeWorldName + "'");
-                    continue;
-                }
-
-                if (validation == JsonValidationResult.IO_ERROR)
-                {
-                    String derivedTarget = parsed.dimId == null
-                            ? FILE_PREFIX + safeWorldName + ".json"
-                            : FILE_PREFIX + safeWorldName + "_dim_" + parsed.dimId + ".json";
-                    Path target = dir.resolve(derivedTarget);
-                    boolean targetAlreadyNewerOrEqual = false;
-
-                    try
-                    {
-                        if (Files.exists(target))
-                        {
-                            long candidateTime = Files.getLastModifiedTime(path).toMillis();
-                            long targetTime = Files.getLastModifiedTime(target).toMillis();
-                            targetAlreadyNewerOrEqual = targetTime >= candidateTime;
-                        }
-                    }
-                    catch (IOException ignore)
-                    {
-                        targetAlreadyNewerOrEqual = false;
-                    }
-
-                    if (targetAlreadyNewerOrEqual == false)
-                    {
-                        if (isBlank(pinnedScope) == false)
-                        {
-                            discoveryFailedTargets.add(derivedTarget);
-                        }
-                        else
-                        {
-                            discoveryFailedByScope.computeIfAbsent(parsed.scope, k -> new LinkedHashSet<>()).add(derivedTarget);
-                        }
-                    }
-
-                    ++discoveryIoErrors;
-                    warnLogger.accept("Transient I/O error reading singleplayer recovery candidate '" + fileName +
-                            "' for '" + safeWorldName + "'; aborting pass without copying");
-                    continue;
-                }
-
-                long lastModified = Files.getLastModifiedTime(path).toMillis();
-                long size = Files.size(path);
-
-                groups.computeIfAbsent(parsed.scope, k -> new ArrayList<>())
-                        .add(new ScopedEntry(path, parsed.dimId, lastModified, size));
-            }
-        }
-        catch (IOException | UncheckedIOException e)
-        {
-            warnLogger.accept("Failed to scan storage directory '" + dir + "' for singleplayer recovery: " + e.getMessage());
             return;
         }
 
-        if (discoveryIoErrors > 0)
+        if (scan.discoveryIoErrors > 0)
         {
-            Set<String> merged = new LinkedHashSet<>(previousFailedTargets);
-            Map<String, Set<String>> mergedDeferred = new LinkedHashMap<>();
-
-            for (Map.Entry<String, Set<String>> entry : previousDeferredByScope.entrySet())
-            {
-                mergedDeferred.put(entry.getKey(), new LinkedHashSet<>(entry.getValue()));
-            }
-
-            if (isBlank(pinnedScope) == false)
-            {
-                merged.addAll(discoveryFailedTargets);
-                List<ScopedEntry> pinnedEntries = groups.get(pinnedScope);
-
-                if (pinnedEntries != null)
-                {
-                    for (ScopedEntry scoped : pinnedEntries)
-                    {
-                        String derivedTarget = scoped.dimId == null
-                                ? FILE_PREFIX + safeWorldName + ".json"
-                                : FILE_PREFIX + safeWorldName + "_dim_" + scoped.dimId + ".json";
-                        Path target = dir.resolve(derivedTarget);
-
-                        try
-                        {
-                            if (Files.exists(target) == false ||
-                                scoped.lastModifiedMillis > Files.getLastModifiedTime(target).toMillis())
-                            {
-                                merged.add(derivedTarget);
-                            }
-                        }
-                        catch (IOException e)
-                        {
-                            merged.add(derivedTarget);
-                        }
-                    }
-                }
-            }
-            else
-            {
-                for (Map.Entry<String, Set<String>> entry : discoveryFailedByScope.entrySet())
-                {
-                    mergedDeferred.computeIfAbsent(entry.getKey(), k -> new LinkedHashSet<>()).addAll(entry.getValue());
-                }
-
-                for (Map.Entry<String, List<ScopedEntry>> groupEntry : groups.entrySet())
-                {
-                    for (ScopedEntry scoped : groupEntry.getValue())
-                    {
-                        String derivedTarget = scoped.dimId == null
-                                ? FILE_PREFIX + safeWorldName + ".json"
-                                : FILE_PREFIX + safeWorldName + "_dim_" + scoped.dimId + ".json";
-                        Path target = dir.resolve(derivedTarget);
-
-                        try
-                        {
-                            if (Files.exists(target) == false ||
-                                scoped.lastModifiedMillis > Files.getLastModifiedTime(target).toMillis())
-                            {
-                                mergedDeferred.computeIfAbsent(groupEntry.getKey(), k -> new LinkedHashSet<>()).add(derivedTarget);
-                            }
-                        }
-                        catch (IOException e)
-                        {
-                            mergedDeferred.computeIfAbsent(groupEntry.getKey(), k -> new LinkedHashSet<>()).add(derivedTarget);
-                        }
-                    }
-                }
-            }
-
-            StringBuilder markerContent = new StringBuilder();
-
-            if (isBlank(pinnedScope) == false)
-            {
-                markerContent.append("recovered_scope=").append(pinnedScope).append('\n');
-            }
-
-            if (merged.isEmpty() == false)
-            {
-                markerContent.append("failedTargets=").append(String.join(",", merged)).append('\n');
-            }
-
-            String serializedDeferred = formatDeferredTargetsByScope(mergedDeferred);
-
-            if (serializedDeferred.isEmpty() == false)
-            {
-                markerContent.append("deferredTargets=").append(serializedDeferred).append('\n');
-            }
-
-            markerContent.append("timestamp=").append(Instant.now()).append('\n');
-            writeMarkerAtomically(inProgressMarker, markerContent.toString(), warnLogger);
-            warnLogger.accept("Singleplayer recovery for '" + safeWorldName + "' encountered " +
-                    discoveryIoErrors + " discovery I/O error(s); deferred without copying");
+            writeDeferredDiscoveryMarker(dir, inProgressMarker, safeWorldName, pinnedScope,
+                    previousFailedTargets, previousDeferredByScope, scan, warnLogger);
             return;
         }
 
-        if (groups.isEmpty())
+        if (scan.groups.isEmpty())
         {
             if (isBlank(pinnedScope) == false)
             {
@@ -844,172 +752,478 @@ public final class StorageScopeFileResolver
                         "' is currently unavailable; refusing to switch to another scope group. " +
                         "Delete '" + inProgressMarker.getFileName() + "' to restart recovery.");
             }
-
             return;
         }
 
-        String chosenScope = null;
+        String chosenScope = selectBestRecoveryScope(scan.groups, pinnedScope);
+        warnOtherRecoveryScopes(scan.groups, chosenScope, safeWorldName, warnLogger);
+
+        RecoveryExecutionResult exec = recoverSelectedScopeEntries(
+                dir, safeWorldName, scan.groups.get(chosenScope), chosenScope, pinnedScope,
+                resuming, previousFailedTargets, previousDeferredByScope, warnLogger);
+
+        finalizeSingleplayerRecovery(inProgressMarker, completedMarker, safeWorldName,
+                chosenScope, pinnedScope, resuming, previousFailedTargets, exec, infoLogger, warnLogger);
+    }
+
+    private static String deriveUnscopedTargetName(String safeWorldName, @Nullable String dimId)
+    {
+        return dimId == null
+                ? FILE_PREFIX + safeWorldName + ".json"
+                : FILE_PREFIX + safeWorldName + "_dim_" + dimId + ".json";
+    }
+
+    @Nullable
+    private static SingleplayerScanResult scanSingleplayerRecoveryCandidates(
+            Path dir,
+            String safeWorldName,
+            Set<String> knownLocalScopes,
+            @Nullable String pinnedScope,
+            Function<Path, JsonValidationResult> effectiveValidator,
+            Consumer<String> warnLogger)
+    {
+        Set<String> allowedScopes = knownLocalScopes != null ? knownLocalScopes : Collections.emptySet();
+        List<String> sortedKnownScopes = new ArrayList<>(allowedScopes);
+        sortedKnownScopes.sort(Comparator.comparingInt(String::length).reversed().thenComparing(String::compareTo));
+
+        String prefix = FILE_PREFIX + safeWorldName + "_server_";
+        SingleplayerScanResult result = new SingleplayerScanResult();
+
+        try (Stream<Path> entries = Files.list(dir))
+        {
+            for (Path path : entries.toList())
+            {
+                scanSingleRecoveryCandidate(dir, path, prefix, safeWorldName, allowedScopes,
+                        sortedKnownScopes, pinnedScope, effectiveValidator, result, warnLogger);
+            }
+        }
+        catch (IOException | UncheckedIOException e)
+        {
+            warnLogger.accept("Failed to scan storage directory '" + dir + "' for singleplayer recovery: " + e.getMessage());
+            return null;
+        }
+
+        return result;
+    }
+
+    private static void scanSingleRecoveryCandidate(
+            Path dir,
+            Path path,
+            String prefix,
+            String safeWorldName,
+            Set<String> allowedScopes,
+            List<String> sortedKnownScopes,
+            @Nullable String pinnedScope,
+            Function<Path, JsonValidationResult> effectiveValidator,
+            SingleplayerScanResult result,
+            Consumer<String> warnLogger) throws IOException
+    {
+        if (Files.isRegularFile(path) == false)
+        {
+            return;
+        }
+
+        String fileName = path.getFileName().toString();
+
+        if (fileName.startsWith(prefix) == false || fileName.endsWith(".json") == false)
+        {
+            return;
+        }
+
+        String middle = fileName.substring(prefix.length(), fileName.length() - ".json".length());
+        ParsedScopedName parsed = parseRecoverableScopedName(
+                middle, allowedScopes, sortedKnownScopes, fileName, warnLogger);
+
+        if (parsed == null || (isBlank(pinnedScope) == false && pinnedScope.equals(parsed.scope) == false))
+        {
+            return;
+        }
+
+        JsonValidationResult validation = effectiveValidator.apply(path);
+
+        if (validation == JsonValidationResult.INVALID_SYNTAX_OR_EMPTY)
+        {
+            warnLogger.accept("Skipping empty or invalid JSON candidate '" + fileName +
+                    "' during singleplayer recovery for '" + safeWorldName + "'");
+            return;
+        }
+
+        if (validation == JsonValidationResult.IO_ERROR)
+        {
+            recordDiscoveryIoError(dir, path, safeWorldName, parsed, pinnedScope, result, warnLogger);
+            return;
+        }
+
+        long lastModified = Files.getLastModifiedTime(path).toMillis();
+        long size = Files.size(path);
+        result.groups.computeIfAbsent(parsed.scope, k -> new ArrayList<>())
+                .add(new ScopedEntry(path, parsed.dimId, lastModified, size));
+    }
+
+    private static void recordDiscoveryIoError(
+            Path dir,
+            Path path,
+            String safeWorldName,
+            ParsedScopedName parsed,
+            @Nullable String pinnedScope,
+            SingleplayerScanResult result,
+            Consumer<String> warnLogger)
+    {
+        String derivedTarget = deriveUnscopedTargetName(safeWorldName, parsed.dimId);
+        Path target = dir.resolve(derivedTarget);
+        boolean targetAlreadyNewerOrEqual = false;
+
+        try
+        {
+            if (Files.exists(target))
+            {
+                long candidateTime = Files.getLastModifiedTime(path).toMillis();
+                long targetTime = Files.getLastModifiedTime(target).toMillis();
+                targetAlreadyNewerOrEqual = targetTime >= candidateTime;
+            }
+        }
+        catch (IOException ignore)
+        {
+            targetAlreadyNewerOrEqual = false;
+        }
+
+        if (targetAlreadyNewerOrEqual == false)
+        {
+            if (isBlank(pinnedScope) == false)
+            {
+                result.discoveryFailedTargets.add(derivedTarget);
+            }
+            else
+            {
+                result.discoveryFailedByScope.computeIfAbsent(parsed.scope, k -> new LinkedHashSet<>()).add(derivedTarget);
+            }
+        }
+
+        ++result.discoveryIoErrors;
+        warnLogger.accept("Transient I/O error reading singleplayer recovery candidate '" + path.getFileName() +
+                "' for '" + safeWorldName + "'; aborting pass without copying");
+    }
+
+    private static void collectNewerTargets(Path dir, String safeWorldName, @Nullable List<ScopedEntry> entries, Set<String> out)
+    {
+        if (entries == null)
+        {
+            return;
+        }
+
+        for (ScopedEntry scoped : entries)
+        {
+            String derivedTarget = deriveUnscopedTargetName(safeWorldName, scoped.dimId);
+            Path target = dir.resolve(derivedTarget);
+
+            try
+            {
+                if (Files.exists(target) == false ||
+                    scoped.lastModifiedMillis > Files.getLastModifiedTime(target).toMillis())
+                {
+                    out.add(derivedTarget);
+                }
+            }
+            catch (IOException e)
+            {
+                out.add(derivedTarget);
+            }
+        }
+    }
+
+    private static void writeDeferredDiscoveryMarker(
+            Path dir,
+            Path inProgressMarker,
+            String safeWorldName,
+            @Nullable String pinnedScope,
+            Set<String> previousFailedTargets,
+            Map<String, Set<String>> previousDeferredByScope,
+            SingleplayerScanResult scan,
+            Consumer<String> warnLogger)
+    {
+        Set<String> merged = new LinkedHashSet<>(previousFailedTargets);
+        Map<String, Set<String>> mergedDeferred = new LinkedHashMap<>();
+
+        for (Map.Entry<String, Set<String>> entry : previousDeferredByScope.entrySet())
+        {
+            mergedDeferred.put(entry.getKey(), new LinkedHashSet<>(entry.getValue()));
+        }
 
         if (isBlank(pinnedScope) == false)
         {
-            chosenScope = pinnedScope;
+            merged.addAll(scan.discoveryFailedTargets);
+            collectNewerTargets(dir, safeWorldName, scan.groups.get(pinnedScope), merged);
         }
         else
         {
-            boolean chosenHasDim = false;
-            long chosenNewest = Long.MIN_VALUE;
-
-            for (Map.Entry<String, List<ScopedEntry>> entry : groups.entrySet())
+            for (Map.Entry<String, Set<String>> entry : scan.discoveryFailedByScope.entrySet())
             {
-                boolean groupHasDim = false;
-                long groupNewest = Long.MIN_VALUE;
+                mergedDeferred.computeIfAbsent(entry.getKey(), k -> new LinkedHashSet<>()).addAll(entry.getValue());
+            }
 
-                for (ScopedEntry scoped : entry.getValue())
-                {
-                    if (scoped.dimId != null)
-                    {
-                        groupHasDim = true;
-                    }
-
-                    if (scoped.lastModifiedMillis > groupNewest)
-                    {
-                        groupNewest = scoped.lastModifiedMillis;
-                    }
-                }
-
-                boolean better = chosenScope == null ||
-                        (groupHasDim && chosenHasDim == false) ||
-                        (groupHasDim == chosenHasDim && groupNewest > chosenNewest) ||
-                        (groupHasDim == chosenHasDim && groupNewest == chosenNewest && entry.getKey().compareTo(chosenScope) < 0);
-
-                if (better)
-                {
-                    chosenScope = entry.getKey();
-                    chosenHasDim = groupHasDim;
-                    chosenNewest = groupNewest;
-                }
+            for (Map.Entry<String, List<ScopedEntry>> groupEntry : scan.groups.entrySet())
+            {
+                Set<String> scopeTargets = mergedDeferred.computeIfAbsent(groupEntry.getKey(), k -> new LinkedHashSet<>());
+                collectNewerTargets(dir, safeWorldName, groupEntry.getValue(), scopeTargets);
             }
         }
 
-        if (groups.size() > 1)
+        StringBuilder markerContent = new StringBuilder();
+
+        if (isBlank(pinnedScope) == false)
         {
-            List<String> others = new ArrayList<>();
+            markerContent.append("recovered_scope=").append(pinnedScope).append('\n');
+        }
 
-            for (String candidate : groups.keySet())
+        if (merged.isEmpty() == false)
+        {
+            markerContent.append("failedTargets=").append(String.join(",", merged)).append('\n');
+        }
+
+        String serializedDeferred = formatDeferredTargetsByScope(mergedDeferred);
+
+        if (serializedDeferred.isEmpty() == false)
+        {
+            markerContent.append("deferredTargets=").append(serializedDeferred).append('\n');
+        }
+
+        markerContent.append("timestamp=").append(Instant.now()).append('\n');
+        writeMarkerAtomically(inProgressMarker, markerContent.toString(), warnLogger);
+        warnLogger.accept("Singleplayer recovery for '" + safeWorldName + "' encountered " +
+                scan.discoveryIoErrors + " discovery I/O error(s); deferred without copying");
+    }
+
+    private static String selectBestRecoveryScope(Map<String, List<ScopedEntry>> groups, @Nullable String pinnedScope)
+    {
+        if (isBlank(pinnedScope) == false)
+        {
+            return pinnedScope;
+        }
+
+        String chosenScope = null;
+        boolean chosenHasDim = false;
+        long chosenNewest = Long.MIN_VALUE;
+
+        for (Map.Entry<String, List<ScopedEntry>> entry : groups.entrySet())
+        {
+            boolean groupHasDim = false;
+            long groupNewest = Long.MIN_VALUE;
+
+            for (ScopedEntry scoped : entry.getValue())
             {
-                if (candidate.equals(chosenScope) == false)
+                if (scoped.dimId != null)
                 {
-                    others.add(candidate);
+                    groupHasDim = true;
+                }
+                if (scoped.lastModifiedMillis > groupNewest)
+                {
+                    groupNewest = scoped.lastModifiedMillis;
                 }
             }
 
-            others.sort(String::compareTo);
-            warnLogger.accept("Multiple scoped storage groups found for singleplayer world '" + safeWorldName +
-                    "'; recovering scope '" + chosenScope + "' and leaving other candidate scope(s) untouched: " +
-                    String.join(", ", others));
+            if (isBetterRecoveryScope(entry.getKey(), groupHasDim, groupNewest, chosenScope, chosenHasDim, chosenNewest))
+            {
+                chosenScope = entry.getKey();
+                chosenHasDim = groupHasDim;
+                chosenNewest = groupNewest;
+            }
         }
 
-        List<ScopedEntry> selectedEntries = groups.get(chosenScope);
+        return chosenScope;
+    }
+
+    private static boolean isBetterRecoveryScope(
+            String candidateScope,
+            boolean candidateHasDim,
+            long candidateNewest,
+            @Nullable String chosenScope,
+            boolean chosenHasDim,
+            long chosenNewest)
+    {
+        if (chosenScope == null)
+        {
+            return true;
+        }
+        if (candidateHasDim != chosenHasDim)
+        {
+            return candidateHasDim;
+        }
+        if (candidateNewest != chosenNewest)
+        {
+            return candidateNewest > chosenNewest;
+        }
+        return candidateScope.compareTo(chosenScope) < 0;
+    }
+
+    private static void warnOtherRecoveryScopes(
+            Map<String, List<ScopedEntry>> groups,
+            String chosenScope,
+            String safeWorldName,
+            Consumer<String> warnLogger)
+    {
+        if (groups.size() <= 1)
+        {
+            return;
+        }
+
+        List<String> others = new ArrayList<>();
+
+        for (String candidate : groups.keySet())
+        {
+            if (candidate.equals(chosenScope) == false)
+            {
+                others.add(candidate);
+            }
+        }
+
+        others.sort(String::compareTo);
+        warnLogger.accept("Multiple scoped storage groups found for singleplayer world '" + safeWorldName +
+                "'; recovering scope '" + chosenScope + "' and leaving other candidate scope(s) untouched: " +
+                String.join(", ", others));
+    }
+
+    private static RecoveryExecutionResult recoverSelectedScopeEntries(
+            Path dir,
+            String safeWorldName,
+            List<ScopedEntry> selectedEntries,
+            String chosenScope,
+            @Nullable String pinnedScope,
+            boolean resuming,
+            Set<String> previousFailedTargets,
+            Map<String, Set<String>> previousDeferredByScope,
+            Consumer<String> warnLogger)
+    {
         selectedEntries.sort(Comparator.comparing(e -> e.file.getFileName().toString()));
         Set<String> chosenDeferredTargets = previousDeferredByScope.getOrDefault(chosenScope, Collections.emptySet());
-        int recovered = 0;
-        int processed = 0;
-        Set<String> failedTargets = new LinkedHashSet<>();
-        Set<String> resolvedTargets = new LinkedHashSet<>();
+        RecoveryExecutionResult exec = new RecoveryExecutionResult();
 
         for (ScopedEntry entry : selectedEntries)
         {
-            String targetName = entry.dimId == null
-                    ? FILE_PREFIX + safeWorldName + ".json"
-                    : FILE_PREFIX + safeWorldName + "_dim_" + entry.dimId + ".json";
+            String targetName = deriveUnscopedTargetName(safeWorldName, entry.dimId);
             Path target = dir.resolve(targetName);
             boolean retryTarget = resuming &&
                     ((isBlank(pinnedScope) == false && previousFailedTargets.contains(targetName)) ||
                      chosenDeferredTargets.contains(targetName));
 
-            try
-            {
-                boolean targetExists = Files.exists(target);
-
-                if (targetExists && Files.isRegularFile(target) == false)
-                {
-                    failedTargets.add(targetName);
-                    warnLogger.accept("Existing target '" + targetName + "' is not a regular file; refusing to overwrite");
-                    continue;
-                }
-
-                boolean shouldCopy = targetExists == false ||
-                        retryTarget ||
-                        (entry.size > 0L && entry.lastModifiedMillis > Files.getLastModifiedTime(target).toMillis());
-
-                if (shouldCopy == false)
-                {
-                    resolvedTargets.add(targetName);
-                    ++processed;
-                    continue;
-                }
-
-                if (targetExists)
-                {
-                    if (backupTargetIfRegular(dir, target, targetName, warnLogger) == false)
-                    {
-                        failedTargets.add(targetName);
-                        continue;
-                    }
-                }
-
-                copyAtomically(entry.file, target);
-                resolvedTargets.add(targetName);
-                ++recovered;
-                ++processed;
-            }
-            catch (IOException e)
-            {
-                failedTargets.add(targetName);
-                warnLogger.accept("Failed to recover singleplayer storage file '" + entry.file.getFileName() +
-                        "' to '" + targetName + "': " + e.getMessage());
-            }
+            recoverSingleEntry(dir, entry, target, targetName, retryTarget, exec, warnLogger);
         }
 
+        return exec;
+    }
+
+    private static void recoverSingleEntry(
+            Path dir,
+            ScopedEntry entry,
+            Path target,
+            String targetName,
+            boolean retryTarget,
+            RecoveryExecutionResult exec,
+            Consumer<String> warnLogger)
+    {
+        try
+        {
+            boolean targetExists = Files.exists(target);
+
+            if (targetExists && Files.isRegularFile(target) == false)
+            {
+                exec.failedTargets.add(targetName);
+                warnLogger.accept("Existing target '" + targetName + "' is not a regular file; refusing to overwrite");
+                return;
+            }
+
+            boolean shouldCopy = targetExists == false ||
+                    retryTarget ||
+                    (entry.size > 0L && entry.lastModifiedMillis > Files.getLastModifiedTime(target).toMillis());
+
+            if (shouldCopy == false)
+            {
+                exec.resolvedTargets.add(targetName);
+                ++exec.processed;
+                return;
+            }
+
+            if (targetExists && backupTargetIfRegular(dir, target, targetName, warnLogger) == false)
+            {
+                exec.failedTargets.add(targetName);
+                return;
+            }
+
+            copyAtomically(entry.file, target);
+            exec.resolvedTargets.add(targetName);
+            ++exec.recovered;
+            ++exec.processed;
+        }
+        catch (IOException e)
+        {
+            exec.failedTargets.add(targetName);
+            warnLogger.accept("Failed to recover singleplayer storage file '" + entry.file.getFileName() +
+                    "' to '" + targetName + "': " + e.getMessage());
+        }
+    }
+
+    private static void finalizeSingleplayerRecovery(
+            Path inProgressMarker,
+            Path completedMarker,
+            String safeWorldName,
+            String chosenScope,
+            @Nullable String pinnedScope,
+            boolean resuming,
+            Set<String> previousFailedTargets,
+            RecoveryExecutionResult exec,
+            Consumer<String> infoLogger,
+            Consumer<String> warnLogger)
+    {
         if (isBlank(pinnedScope) == false && resuming)
         {
             for (String prev : previousFailedTargets)
             {
-                if (resolvedTargets.contains(prev) == false)
+                if (exec.resolvedTargets.contains(prev) == false)
                 {
-                    failedTargets.add(prev);
+                    exec.failedTargets.add(prev);
                 }
             }
         }
 
-        if (failedTargets.isEmpty() && processed > 0)
+        if (exec.failedTargets.isEmpty() && exec.processed > 0)
         {
-            boolean written = writeMarkerAtomically(
-                    completedMarker,
+            if (writeMarkerAtomically(completedMarker,
                     "recovered_scope=" + chosenScope + "\ntimestamp=" + Instant.now() + "\n",
-                    warnLogger);
-
-            if (written)
+                    warnLogger))
             {
                 deleteQuietly(inProgressMarker);
             }
 
-            if (recovered > 0)
+            if (exec.recovered > 0)
             {
-                infoLogger.accept("Recovered " + recovered + " singleplayer storage file(s) for '" + safeWorldName +
+                infoLogger.accept("Recovered " + exec.recovered + " singleplayer storage file(s) for '" + safeWorldName +
                         "' from scope '" + chosenScope + "'");
             }
         }
-        else if (failedTargets.isEmpty() == false)
+        else if (exec.failedTargets.isEmpty() == false)
         {
-            writeMarkerAtomically(
-                    inProgressMarker,
-                    "recovered_scope=" + chosenScope + "\nfailedTargets=" + String.join(",", failedTargets) +
+            writeMarkerAtomically(inProgressMarker,
+                    "recovered_scope=" + chosenScope + "\nfailedTargets=" + String.join(",", exec.failedTargets) +
                             "\ntimestamp=" + Instant.now() + "\n",
                     warnLogger);
-            warnLogger.accept("Singleplayer recovery for '" + safeWorldName + "' had " + failedTargets.size() +
+            warnLogger.accept("Singleplayer recovery for '" + safeWorldName + "' had " + exec.failedTargets.size() +
                     " copy failure(s); skipping completion marker");
         }
+    }
+
+    private static final class SingleplayerScanResult
+    {
+        final Map<String, List<ScopedEntry>> groups = new LinkedHashMap<>();
+        final Set<String> discoveryFailedTargets = new LinkedHashSet<>();
+        final Map<String, Set<String>> discoveryFailedByScope = new LinkedHashMap<>();
+        int discoveryIoErrors;
+    }
+
+    private static final class RecoveryExecutionResult
+    {
+        final Set<String> failedTargets = new LinkedHashSet<>();
+        final Set<String> resolvedTargets = new LinkedHashSet<>();
+        int recovered;
+        int processed;
     }
 
     private static boolean backupTargetIfRegular(
@@ -1206,6 +1420,7 @@ public final class StorageScopeFileResolver
         }
         catch (IOException ignore)
         {
+            return null;
         }
 
         return null;
@@ -1423,14 +1638,15 @@ public final class StorageScopeFileResolver
         }
     }
 
-    private static void deleteQuietly(Path path)
+    private static boolean deleteQuietly(Path path)
     {
         try
         {
-            Files.deleteIfExists(path);
+            return Files.deleteIfExists(path);
         }
         catch (IOException ignore)
         {
+            return false;
         }
     }
 

@@ -172,7 +172,10 @@ public class QuarkRotationCompat
                 return property;
             }
         }
-        catch (Exception ignore) {}
+        catch (Exception ignore)
+        {
+            return null;
+        }
 
         return null;
     }

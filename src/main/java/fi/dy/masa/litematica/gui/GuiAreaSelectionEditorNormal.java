@@ -368,6 +368,7 @@ public class GuiAreaSelectionEditorNormal extends GuiListBase<String, WidgetSele
         }
         catch (NumberFormatException e)
         {
+            return;
         }
     }
 

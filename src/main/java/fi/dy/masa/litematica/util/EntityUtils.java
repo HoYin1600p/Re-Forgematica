@@ -159,6 +159,7 @@ public class EntityUtils
         }
         catch (Exception ignore)
         {
+            return null;
         }
 
         return null;

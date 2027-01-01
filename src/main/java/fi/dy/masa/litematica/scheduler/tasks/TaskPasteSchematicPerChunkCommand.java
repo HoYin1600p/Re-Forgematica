@@ -765,7 +765,10 @@ public class TaskPasteSchematicPerChunkCommand extends TaskPasteSchematicPerChun
                 commandHandler.accept(command);
             }
         }
-        catch (Exception ignore) {}
+        catch (Exception ignore)
+        {
+            Litematica.logger.debug("Failed to emit data modify commands for {} @ {}: {}", state, pos, ignore.getMessage());
+        }
 
         this.emitTempBlockCleanupCommand(placementPos, commandHandler, immediateSend);
     }

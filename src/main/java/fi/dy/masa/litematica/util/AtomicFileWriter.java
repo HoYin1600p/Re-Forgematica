@@ -303,25 +303,28 @@ public final class AtomicFileWriter
         }
     }
 
-    private static void applyPosixPermissionsIfSupported(Path path, Set<PosixFilePermission> permissions)
+    private static boolean applyPosixPermissionsIfSupported(Path path, Set<PosixFilePermission> permissions)
     {
         try
         {
             Files.setPosixFilePermissions(path, permissions);
+            return true;
         }
         catch (UnsupportedOperationException | IOException | SecurityException ignored)
         {
+            return false;
         }
     }
 
-    private static void deleteQuietly(Path path)
+    private static boolean deleteQuietly(Path path)
     {
         try
         {
-            Files.deleteIfExists(path);
+            return Files.deleteIfExists(path);
         }
         catch (IOException ignored)
         {
+            return false;
         }
     }
 }
