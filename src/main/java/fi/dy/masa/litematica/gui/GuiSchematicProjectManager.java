@@ -24,29 +24,17 @@ import net.minecraft.client.MinecraftClient;
 
 import javax.annotation.Nullable;
 
-public class GuiSchematicProjectManager extends GuiListBase<SchematicVersion, WidgetSchematicVersion, WidgetListSchematicVersions>
+public class GuiSchematicProjectManager extends GuiLitematicaListBase<SchematicVersion, WidgetSchematicVersion, WidgetListSchematicVersions>
                                         implements ISelectionListener<SchematicVersion>, ICompletionListener
 {
     private final SchematicProject project;
 
     public GuiSchematicProjectManager(SchematicProject project)
     {
-        super(10, 24);
+        super(10, 24, 20, 74);
 
         this.project = project;
         this.title = StringUtils.translate("litematica.gui.title.schematic_project_manager");
-    }
-
-    @Override
-    protected int getBrowserWidth()
-    {
-        return this.width - 20;
-    }
-
-    @Override
-    protected int getBrowserHeight()
-    {
-        return this.height - 74;
     }
 
     @Override

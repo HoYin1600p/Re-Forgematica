@@ -8,25 +8,13 @@ import fi.dy.masa.malilib.gui.GuiListBase;
 import fi.dy.masa.malilib.gui.button.ButtonGeneric;
 import fi.dy.masa.malilib.util.StringUtils;
 
-public class GuiTaskManager extends GuiListBase<ITask, WidgetTaskEntry, WidgetListTasks>
+public class GuiTaskManager extends GuiLitematicaListBase<ITask, WidgetTaskEntry, WidgetListTasks>
 {
     public GuiTaskManager()
     {
-        super(12, 30);
+        super(12, 30, 20, 68);
 
         this.title = StringUtils.translate("litematica.gui.title.task_manager");
-    }
-
-    @Override
-    protected int getBrowserWidth()
-    {
-        return this.width - 20;
-    }
-
-    @Override
-    protected int getBrowserHeight()
-    {
-        return this.height - 68;
     }
 
     @Override

@@ -66,9 +66,9 @@ public abstract class GuiSchematicSaveBase extends GuiSchematicBrowserBase imple
         // This prevents overwriting any user input text when switching to a newly created directory.
         if (this.lastText.isEmpty())
         {
-            if (entry != null && entry.getType() != DirectoryEntryType.DIRECTORY && entry.getType() != DirectoryEntryType.INVALID)
+            if (this.setTextFromEntryIfFile(entry))
             {
-                this.setTextFieldText(FileUtils.getNameWithoutExtension(entry.getName()));
+                // Loaded file name from selected entry
             }
             else if (this.schematic != null)
             {
@@ -173,12 +173,14 @@ public abstract class GuiSchematicSaveBase extends GuiSchematicBrowserBase imple
         this.textField.render(matrixStack, mouseX, mouseY, partialTicks);
     }
 
-    private void setTextFromEntryIfFile(@Nullable DirectoryEntry entry)
+    private boolean setTextFromEntryIfFile(@Nullable DirectoryEntry entry)
     {
         if (entry != null && entry.getType() != DirectoryEntryType.DIRECTORY && entry.getType() != DirectoryEntryType.INVALID)
         {
             this.setTextFieldText(FileUtils.getNameWithoutExtension(entry.getName()));
+            return true;
         }
+        return false;
     }
 
     @FunctionalInterface

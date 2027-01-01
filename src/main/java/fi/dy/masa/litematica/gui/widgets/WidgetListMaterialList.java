@@ -18,7 +18,7 @@ import java.util.Collection;
 import java.util.Comparator;
 import java.util.List;
 
-public class WidgetListMaterialList extends WidgetListBase<MaterialListEntry, WidgetMaterialListEntry>
+public class WidgetListMaterialList extends WidgetListScrollSavedBase<MaterialListEntry, WidgetMaterialListEntry>
 {
     private static int lastScrollbarPosition;
 
@@ -39,25 +39,15 @@ public class WidgetListMaterialList extends WidgetListBase<MaterialListEntry, Wi
     }
 
     @Override
-    public void drawContents(MatrixStack matrixStack, int mouseX, int mouseY, float partialTicks)
+    protected void setLastScrollbarPosition(int value)
     {
-        super.drawContents(matrixStack, mouseX, mouseY, partialTicks);
-        lastScrollbarPosition = this.scrollBar.getValue();
-    }
-
-    @Override
-    protected void offsetSelectionOrScrollbar(int amount, boolean changeSelection)
-    {
-        super.offsetSelectionOrScrollbar(amount, changeSelection);
-        lastScrollbarPosition = this.scrollBar.getValue();
+        lastScrollbarPosition = value;
     }
 
     @Override
     protected WidgetMaterialListEntry createHeaderWidget(int x, int y, int listIndexStart, int usableHeight, int usedHeight)
     {
-        int height = this.browserEntryHeight;
-
-        if ((usedHeight + height) > usableHeight)
+        if (this.canFitHeader(usedHeight, usableHeight) == false)
         {
             return null;
         }

@@ -28,7 +28,7 @@ import fi.dy.masa.malilib.util.StringUtils;
 
 import javax.annotation.Nullable;
 
-public class GuiSchematicVerifier   extends GuiListBase<BlockMismatchEntry, WidgetSchematicVerificationResult, WidgetListSchematicVerificationResults>
+public class GuiSchematicVerifier   extends GuiLitematicaListBase<BlockMismatchEntry, WidgetSchematicVerificationResult, WidgetListSchematicVerificationResults>
                                     implements ISelectionListener<BlockMismatchEntry>, ICompletionListener
 {
     private static SchematicVerifier verifierLast;
@@ -40,7 +40,7 @@ public class GuiSchematicVerifier   extends GuiListBase<BlockMismatchEntry, Widg
 
     public GuiSchematicVerifier(SchematicPlacement placement)
     {
-        super(10, 60);
+        super(10, 60, 20, 94);
 
         this.title = StringUtils.translate("litematica.gui.title.schematic_verifier", placement.getName());
         this.placement = placement;
@@ -53,18 +53,6 @@ public class GuiSchematicVerifier   extends GuiListBase<BlockMismatchEntry, Widg
             WidgetSchematicVerificationResult.setMaxNameLengths(verifier.getMismatchOverviewCombined());
             verifierLast = verifier;
         }
-    }
-
-    @Override
-    protected int getBrowserWidth()
-    {
-        return this.width - 20;
-    }
-
-    @Override
-    protected int getBrowserHeight()
-    {
-        return this.height - 94;
     }
 
     @Override

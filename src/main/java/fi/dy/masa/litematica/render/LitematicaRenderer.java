@@ -157,14 +157,21 @@ public class LitematicaRenderer
         }
     }
 
+    @Nullable
+    private Camera getReadyCamera(WorldRendererSchematic worldRenderer)
+    {
+        Camera camera = this.getCamera();
+        return (worldRenderer != null && camera != null && worldRenderer.hasWorld()) ? camera : null;
+    }
+
     private void piecewiseRenderBlockLayer(String profilerName, RenderLayer layer, MatrixStack matrices, Matrix4f projMatrix)
     {
         if (this.renderPiecewiseBlocks && this.mc != null && this.mc.world != null)
         {
             WorldRendererSchematic worldRenderer = this.getWorldRenderer();
-            Camera camera = this.getCamera();
+            Camera camera = this.getReadyCamera(worldRenderer);
 
-            if (worldRenderer == null || camera == null || worldRenderer.hasWorld() == false)
+            if (camera == null)
             {
                 return;
             }
@@ -240,9 +247,9 @@ public class LitematicaRenderer
         if (this.renderPiecewiseBlocks && this.mc != null && this.mc.world != null && this.frustum != null)
         {
             WorldRendererSchematic worldRenderer = this.getWorldRenderer();
-            Camera camera = this.getCamera();
+            Camera camera = this.getReadyCamera(worldRenderer);
 
-            if (worldRenderer == null || camera == null || worldRenderer.hasWorld() == false)
+            if (camera == null)
             {
                 return;
             }

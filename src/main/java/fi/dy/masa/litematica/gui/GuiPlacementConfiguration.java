@@ -30,7 +30,7 @@ import net.minecraft.util.math.BlockPos;
 
 import javax.annotation.Nullable;
 
-public class GuiPlacementConfiguration  extends GuiListBase<SubRegionPlacement, WidgetPlacementSubRegion, WidgetListPlacementSubRegions>
+public class GuiPlacementConfiguration  extends GuiLitematicaListBase<SubRegionPlacement, WidgetPlacementSubRegion, WidgetListPlacementSubRegions>
                                         implements ISelectionListener<SubRegionPlacement>
 {
     public final SchematicPlacement placement;
@@ -39,21 +39,9 @@ public class GuiPlacementConfiguration  extends GuiListBase<SubRegionPlacement, 
 
     public GuiPlacementConfiguration(SchematicPlacement placement)
     {
-        super(10, 62);
+        super(10, 62, 150, 84);
         this.placement = placement;
         this.title = StringUtils.translate("litematica.gui.title.configure_schematic_placement");
-    }
-
-    @Override
-    protected int getBrowserWidth()
-    {
-        return this.width - 150;
-    }
-
-    @Override
-    protected int getBrowserHeight()
-    {
-        return this.height - 84;
     }
 
     @Override

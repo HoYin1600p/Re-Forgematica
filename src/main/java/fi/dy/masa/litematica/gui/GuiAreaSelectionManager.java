@@ -26,28 +26,16 @@ import fi.dy.masa.malilib.util.StringUtils;
 
 import java.io.File;
 
-public class GuiAreaSelectionManager extends GuiListBase<DirectoryEntry, WidgetDirectoryEntry, WidgetAreaSelectionBrowser> implements ISelectionListener<DirectoryEntry>
+public class GuiAreaSelectionManager extends GuiLitematicaListBase<DirectoryEntry, WidgetDirectoryEntry, WidgetAreaSelectionBrowser> implements ISelectionListener<DirectoryEntry>
 {
     private SelectionManager selectionManager;
 
     public GuiAreaSelectionManager()
     {
-        super(10, 50);
+        super(10, 50, 20, 68);
 
         this.title = StringUtils.translate("litematica.gui.title.area_selection_manager");
         this.selectionManager = DataManager.getSelectionManager();
-    }
-
-    @Override
-    protected int getBrowserWidth()
-    {
-        return this.width - 20;
-    }
-
-    @Override
-    protected int getBrowserHeight()
-    {
-        return this.height - 68;
     }
 
     @Override

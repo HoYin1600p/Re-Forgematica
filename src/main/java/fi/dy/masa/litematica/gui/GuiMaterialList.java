@@ -28,14 +28,14 @@ import java.io.File;
 import java.util.ArrayList;
 import java.util.Collections;
 
-public class GuiMaterialList extends GuiListBase<MaterialListEntry, WidgetMaterialListEntry, WidgetListMaterialList>
+public class GuiMaterialList extends GuiLitematicaListBase<MaterialListEntry, WidgetMaterialListEntry, WidgetListMaterialList>
                              implements ICompletionListener
 {
     private final MaterialListBase materialList;
 
     public GuiMaterialList(MaterialListBase materialList)
     {
-        super(10, 44);
+        super(10, 44, 20, 80);
 
         this.materialList = materialList;
         this.materialList.setCompletionListener(this);
@@ -50,18 +50,6 @@ public class GuiMaterialList extends GuiListBase<MaterialListEntry, WidgetMateri
         {
             DataManager.setMaterialList(materialList);
         }
-    }
-
-    @Override
-    protected int getBrowserWidth()
-    {
-        return this.width - 20;
-    }
-
-    @Override
-    protected int getBrowserHeight()
-    {
-        return this.height - 80;
     }
 
     @Override

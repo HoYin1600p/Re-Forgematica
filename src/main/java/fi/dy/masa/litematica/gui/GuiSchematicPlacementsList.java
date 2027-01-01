@@ -13,28 +13,16 @@ import fi.dy.masa.malilib.util.StringUtils;
 
 import javax.annotation.Nullable;
 
-public class GuiSchematicPlacementsList extends GuiListBase<SchematicPlacement, WidgetSchematicPlacement, WidgetListSchematicPlacements> implements ISelectionListener<SchematicPlacement>
+public class GuiSchematicPlacementsList extends GuiLitematicaListBase<SchematicPlacement, WidgetSchematicPlacement, WidgetListSchematicPlacements> implements ISelectionListener<SchematicPlacement>
 {
     public final SchematicPlacementManager manager;
 
     public GuiSchematicPlacementsList()
     {
-        super(12, 30);
+        super(12, 30, 20, 64);
 
         this.title = StringUtils.translate("litematica.gui.title.manage_schematic_placements");
         this.manager = DataManager.getSchematicPlacementManager();
-    }
-
-    @Override
-    protected int getBrowserWidth()
-    {
-        return this.width - 20;
-    }
-
-    @Override
-    protected int getBrowserHeight()
-    {
-        return this.height - 64;
     }
 
     @Override

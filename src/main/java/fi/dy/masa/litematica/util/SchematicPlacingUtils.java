@@ -710,7 +710,7 @@ public class SchematicPlacingUtils
                 .add(local.regionPosTransformed).add(ctx.origin);
     }
 
-    private static void restoreBlockEntityNbt(BlockEntity te, BlockPos pos, NbtCompound oldTeNbt)
+    public static void restoreBlockEntityNbt(BlockEntity te, BlockPos pos, NbtCompound oldTeNbt, String contextLabel)
     {
         try
         {
@@ -722,8 +722,13 @@ public class SchematicPlacingUtils
         }
         catch (Exception e)
         {
-            Litematica.logger.error("Failed to restore BlockEntity data @ {} after failed clear", pos, e);
+            Litematica.logger.error("Failed to restore BlockEntity data @ {} {}", pos, contextLabel, e);
         }
+    }
+
+    private static void restoreBlockEntityNbt(BlockEntity te, BlockPos pos, NbtCompound oldTeNbt)
+    {
+        restoreBlockEntityNbt(te, pos, oldTeNbt, "after failed clear");
     }
 
     public static void restorePreviousBlockAndEntity(World world, BlockPos pos, BlockState oldState, @Nullable NbtCompound oldTeNbt,

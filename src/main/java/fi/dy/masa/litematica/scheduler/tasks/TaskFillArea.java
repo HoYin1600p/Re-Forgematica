@@ -404,18 +404,7 @@ public class TaskFillArea extends TaskProcessChunkMultiPhase
 
     private static void restoreBlockEntityNbt(BlockEntity te, BlockPos pos, NbtCompound oldTeNbt)
     {
-        try
-        {
-            NbtCompound tag = oldTeNbt.copy();
-            tag.putInt("x", pos.getX());
-            tag.putInt("y", pos.getY());
-            tag.putInt("z", pos.getZ());
-            te.readNbt(tag);
-        }
-        catch (Exception e)
-        {
-            Litematica.logger.error("Failed to restore BlockEntity data @ {} during fill rollback", pos, e);
-        }
+        fi.dy.masa.litematica.util.SchematicPlacingUtils.restoreBlockEntityNbt(te, pos, oldTeNbt, "during fill rollback");
     }
 
     private static void restorePreviousBlockAndEntity(net.minecraft.world.World world, BlockPos pos, BlockState oldState, @Nullable NbtCompound oldTeNbt)

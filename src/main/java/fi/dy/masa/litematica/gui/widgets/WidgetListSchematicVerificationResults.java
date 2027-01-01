@@ -19,7 +19,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 
-public class WidgetListSchematicVerificationResults extends WidgetListBase<BlockMismatchEntry, WidgetSchematicVerificationResult>
+public class WidgetListSchematicVerificationResults extends WidgetListScrollSavedBase<BlockMismatchEntry, WidgetSchematicVerificationResult>
 {
     private static int lastScrollbarPosition;
 
@@ -38,25 +38,15 @@ public class WidgetListSchematicVerificationResults extends WidgetListBase<Block
     }
 
     @Override
-    public void drawContents(MatrixStack matrixStack, int mouseX, int mouseY, float partialTicks)
+    protected void setLastScrollbarPosition(int value)
     {
-        super.drawContents(matrixStack, mouseX, mouseY, partialTicks);
-        lastScrollbarPosition = this.scrollBar.getValue();
-    }
-
-    @Override
-    protected void offsetSelectionOrScrollbar(int amount, boolean changeSelection)
-    {
-        super.offsetSelectionOrScrollbar(amount, changeSelection);
-        lastScrollbarPosition = this.scrollBar.getValue();
+        lastScrollbarPosition = value;
     }
 
     @Override
     protected WidgetSchematicVerificationResult createHeaderWidget(int x, int y, int listIndexStart, int usableHeight, int usedHeight)
     {
-        int height = this.browserEntryHeight;
-
-        if ((usedHeight + height) > usableHeight)
+        if (this.canFitHeader(usedHeight, usableHeight) == false)
         {
             return null;
         }

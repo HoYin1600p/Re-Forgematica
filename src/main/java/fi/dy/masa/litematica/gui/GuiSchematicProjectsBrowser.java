@@ -24,26 +24,14 @@ import fi.dy.masa.malilib.util.StringUtils;
 import javax.annotation.Nullable;
 import java.io.File;
 
-public class GuiSchematicProjectsBrowser extends GuiListBase<DirectoryEntry, WidgetDirectoryEntry, WidgetSchematicProjectBrowser>
+public class GuiSchematicProjectsBrowser extends GuiLitematicaListBase<DirectoryEntry, WidgetDirectoryEntry, WidgetSchematicProjectBrowser>
                                         implements ISelectionListener<DirectoryEntry>
 {
     public GuiSchematicProjectsBrowser()
     {
-        super(10, 30);
+        super(10, 30, 20, 58);
 
         this.title = StringUtils.translate("litematica.gui.title.schematic_projects_browser");
-    }
-
-    @Override
-    protected int getBrowserWidth()
-    {
-        return this.width - 20;
-    }
-
-    @Override
-    protected int getBrowserHeight()
-    {
-        return this.height - 58;
     }
 
     @Override
