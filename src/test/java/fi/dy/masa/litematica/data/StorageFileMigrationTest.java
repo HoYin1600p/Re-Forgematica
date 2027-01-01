@@ -29,6 +29,52 @@ class StorageFileMigrationTest
     @TempDir
     Path tempDir;
 
+    private Path writeJson(String fileName, String content) throws IOException
+    {
+        Path file = tempDir.resolve(fileName);
+        Files.writeString(file, content, StandardCharsets.UTF_8);
+        return file;
+    }
+
+    private Path writeJsonAt(String fileName, String content, String isoTime) throws IOException
+    {
+        Path file = writeJson(fileName, content);
+        Files.setLastModifiedTime(file, FileTime.from(Instant.parse(isoTime)));
+        return file;
+    }
+
+    private static Path createBlockingDir(Path target) throws IOException
+    {
+        Files.createDirectories(target);
+        Files.writeString(target.resolve("blocker.txt"), "busy", StandardCharsets.UTF_8);
+        return target;
+    }
+
+    private static void removeBlockingDir(Path target) throws IOException
+    {
+        Files.delete(target.resolve("blocker.txt"));
+        Files.delete(target);
+    }
+
+    private void assertRetryOverNewerDefaultFile(
+            Path target,
+            Path marker,
+            String migratedJson,
+            String defaultJson,
+            Runnable runMigration) throws IOException
+    {
+        createBlockingDir(target);
+        runMigration.run();
+        assertTrue(Files.exists(marker));
+
+        removeBlockingDir(target);
+        Files.writeString(target, defaultJson, StandardCharsets.UTF_8);
+        runMigration.run();
+
+        assertEquals(migratedJson, Files.readString(target));
+        assertEquals(defaultJson, Files.readString(tempDir.resolve(target.getFileName().toString() + ".pre-recovery.bak")));
+    }
+
     @Test
     void multiplayerMigrationCopiesGlobalAndDimensionsOnceAndDoesNotCloneToSecondBackend() throws IOException
     {
@@ -74,9 +120,7 @@ class StorageFileMigrationTest
         Files.writeString(netherSrc, "{\"dim\":\"nether\"}", StandardCharsets.UTF_8);
 
         // Place a non-empty directory at the nether target so atomic move fails deterministically
-        Path blockingDir = tempDir.resolve("forgematica_" + world + "_server_lobby_dim_minecraft_the_nether.json");
-        Files.createDirectories(blockingDir);
-        Files.writeString(blockingDir.resolve("blocker.txt"), "busy", StandardCharsets.UTF_8);
+        Path blockingDir = createBlockingDir(tempDir.resolve("forgematica_" + world + "_server_lobby_dim_minecraft_the_nether.json"));
 
         List<String> infos = new ArrayList<>();
         List<String> warns = new ArrayList<>();
@@ -94,8 +138,7 @@ class StorageFileMigrationTest
         assertFalse(Files.exists(tempDir.resolve("forgematica_" + world + "_server_millennium_dim_minecraft_the_nether.json")));
 
         // Remove blocker and retry for 'lobby' -> completes and promotes marker
-        Files.delete(blockingDir.resolve("blocker.txt"));
-        Files.delete(blockingDir);
+        removeBlockingDir(blockingDir);
         StorageScopeFileResolver.migrateUnscopedToFirstBackendIfNeeded(tempDir, world, "lobby", infos::add, warns::add);
 
         assertEquals("{\"dim\":\"nether\"}", Files.readString(blockingDir));
@@ -135,32 +178,17 @@ class StorageFileMigrationTest
     void singleplayerRecoverySelectsNewestValidUuidGroupBacksUpOlderUnscopedAndRunsOnce() throws IOException
     {
         String world = "my_singleplayer_world";
-        Path unscopedGlobal = tempDir.resolve("forgematica_" + world + ".json");
-        Path unscopedOverworld = tempDir.resolve("forgematica_" + world + "_dim_minecraft_overworld.json");
-
-        Files.writeString(unscopedGlobal, "{\"version\":\"old-unscoped-global\"}", StandardCharsets.UTF_8);
-        Files.writeString(unscopedOverworld, "{\"version\":\"old-unscoped-ow\"}", StandardCharsets.UTF_8);
-        Files.setLastModifiedTime(unscopedGlobal, FileTime.from(Instant.parse("2025-01-01T00:00:00Z")));
-        Files.setLastModifiedTime(unscopedOverworld, FileTime.from(Instant.parse("2025-01-01T00:00:00Z")));
+        Path unscopedGlobal = writeJsonAt("forgematica_" + world + ".json", "{\"version\":\"old-unscoped-global\"}", "2025-01-01T00:00:00Z");
+        Path unscopedOverworld = writeJsonAt("forgematica_" + world + "_dim_minecraft_overworld.json", "{\"version\":\"old-unscoped-ow\"}", "2025-01-01T00:00:00Z");
 
         // Older candidate UUID scope group
-        Path olderGlobal = tempDir.resolve("forgematica_" + world + "_server_" + UUID_OLDER + ".json");
-        Path olderOverworld = tempDir.resolve("forgematica_" + world + "_server_" + UUID_OLDER + "_dim_minecraft_overworld.json");
-        Files.writeString(olderGlobal, "{\"version\":\"older-scope-global\"}", StandardCharsets.UTF_8);
-        Files.writeString(olderOverworld, "{\"version\":\"older-scope-ow\"}", StandardCharsets.UTF_8);
-        Files.setLastModifiedTime(olderGlobal, FileTime.from(Instant.parse("2025-02-01T00:00:00Z")));
-        Files.setLastModifiedTime(olderOverworld, FileTime.from(Instant.parse("2025-02-01T00:00:00Z")));
+        Path olderGlobal = writeJsonAt("forgematica_" + world + "_server_" + UUID_OLDER + ".json", "{\"version\":\"older-scope-global\"}", "2025-02-01T00:00:00Z");
+        Path olderOverworld = writeJsonAt("forgematica_" + world + "_server_" + UUID_OLDER + "_dim_minecraft_overworld.json", "{\"version\":\"older-scope-ow\"}", "2025-02-01T00:00:00Z");
 
         // Newer coherent candidate UUID scope group (includes nether dim too)
-        Path newerGlobal = tempDir.resolve("forgematica_" + world + "_server_" + UUID_NEWER + ".json");
-        Path newerOverworld = tempDir.resolve("forgematica_" + world + "_server_" + UUID_NEWER + "_dim_minecraft_overworld.json");
-        Path newerNether = tempDir.resolve("forgematica_" + world + "_server_" + UUID_NEWER + "_dim_minecraft_the_nether.json");
-        Files.writeString(newerGlobal, "{\"version\":\"newer-scope-global\"}", StandardCharsets.UTF_8);
-        Files.writeString(newerOverworld, "{\"version\":\"newer-scope-ow\"}", StandardCharsets.UTF_8);
-        Files.writeString(newerNether, "{\"version\":\"newer-scope-nether\"}", StandardCharsets.UTF_8);
-        Files.setLastModifiedTime(newerGlobal, FileTime.from(Instant.parse("2025-03-01T00:00:00Z")));
-        Files.setLastModifiedTime(newerOverworld, FileTime.from(Instant.parse("2025-03-01T00:00:00Z")));
-        Files.setLastModifiedTime(newerNether, FileTime.from(Instant.parse("2025-03-01T00:00:00Z")));
+        Path newerGlobal = writeJsonAt("forgematica_" + world + "_server_" + UUID_NEWER + ".json", "{\"version\":\"newer-scope-global\"}", "2025-03-01T00:00:00Z");
+        Path newerOverworld = writeJsonAt("forgematica_" + world + "_server_" + UUID_NEWER + "_dim_minecraft_overworld.json", "{\"version\":\"newer-scope-ow\"}", "2025-03-01T00:00:00Z");
+        Path newerNether = writeJsonAt("forgematica_" + world + "_server_" + UUID_NEWER + "_dim_minecraft_the_nether.json", "{\"version\":\"newer-scope-nether\"}", "2025-03-01T00:00:00Z");
 
         List<String> infos = new ArrayList<>();
         List<String> warns = new ArrayList<>();
@@ -232,19 +260,10 @@ class StorageFileMigrationTest
     void singleplayerRecoverySkipsCorruptAndEmptyNewerCandidateInFavorOfOlderValidUuidGroup() throws IOException
     {
         String world = "corrupt_test";
-        Path olderValidGlobal = tempDir.resolve("forgematica_" + world + "_server_" + UUID_OLDER + ".json");
-        Path olderValidDim = tempDir.resolve("forgematica_" + world + "_server_" + UUID_OLDER + "_dim_minecraft_overworld.json");
-        Files.writeString(olderValidGlobal, "{\"valid\":true}", StandardCharsets.UTF_8);
-        Files.writeString(olderValidDim, "{\"valid\":\"ow\"}", StandardCharsets.UTF_8);
-        Files.setLastModifiedTime(olderValidGlobal, FileTime.from(Instant.parse("2025-01-01T00:00:00Z")));
-        Files.setLastModifiedTime(olderValidDim, FileTime.from(Instant.parse("2025-01-01T00:00:00Z")));
-
-        Path newerCorrupt = tempDir.resolve("forgematica_" + world + "_server_" + UUID_NEWER + ".json");
-        Path newerEmpty = tempDir.resolve("forgematica_" + world + "_server_" + UUID_NEWER + "_dim_minecraft_overworld.json");
-        Files.writeString(newerCorrupt, "{not valid json", StandardCharsets.UTF_8);
-        Files.writeString(newerEmpty, "", StandardCharsets.UTF_8);
-        Files.setLastModifiedTime(newerCorrupt, FileTime.from(Instant.parse("2025-05-01T00:00:00Z")));
-        Files.setLastModifiedTime(newerEmpty, FileTime.from(Instant.parse("2025-05-01T00:00:00Z")));
+        writeJsonAt("forgematica_" + world + "_server_" + UUID_OLDER + ".json", "{\"valid\":true}", "2025-01-01T00:00:00Z");
+        writeJsonAt("forgematica_" + world + "_server_" + UUID_OLDER + "_dim_minecraft_overworld.json", "{\"valid\":\"ow\"}", "2025-01-01T00:00:00Z");
+        writeJsonAt("forgematica_" + world + "_server_" + UUID_NEWER + ".json", "{not valid json", "2025-05-01T00:00:00Z");
+        writeJsonAt("forgematica_" + world + "_server_" + UUID_NEWER + "_dim_minecraft_overworld.json", "", "2025-05-01T00:00:00Z");
 
         List<String> warns = new ArrayList<>();
         StorageScopeFileResolver.recoverSingleplayerScopedFilesIfNeeded(tempDir, world, s -> {}, warns::add);
@@ -263,9 +282,7 @@ class StorageFileMigrationTest
         Files.writeString(scopedGlobal, "{\"sp\":\"global\"}", StandardCharsets.UTF_8);
         Files.writeString(scopedDim, "{\"sp\":\"ow\"}", StandardCharsets.UTF_8);
 
-        Path blockingDir = tempDir.resolve("forgematica_" + world + "_dim_minecraft_overworld.json");
-        Files.createDirectories(blockingDir);
-        Files.writeString(blockingDir.resolve("blocker.txt"), "busy", StandardCharsets.UTF_8);
+        Path blockingDir = createBlockingDir(tempDir.resolve("forgematica_" + world + "_dim_minecraft_overworld.json"));
 
         List<String> warns = new ArrayList<>();
         StorageScopeFileResolver.recoverSingleplayerScopedFilesIfNeeded(tempDir, world, s -> {}, warns::add);
@@ -274,8 +291,7 @@ class StorageFileMigrationTest
         assertFalse(Files.exists(tempDir.resolve(".forgematica_recovered_sp_" + world)));
 
         // Remove blocker and retry -> succeeds and writes marker
-        Files.delete(blockingDir.resolve("blocker.txt"));
-        Files.delete(blockingDir);
+        removeBlockingDir(blockingDir);
         StorageScopeFileResolver.recoverSingleplayerScopedFilesIfNeeded(tempDir, world, s -> {}, warns::add);
 
         assertEquals("{\"sp\":\"ow\"}", Files.readString(blockingDir));
@@ -287,12 +303,8 @@ class StorageFileMigrationTest
     {
         for (String world : List.of("play.example.com", "world[1]"))
         {
-            Path unscoped = tempDir.resolve("forgematica_" + world + ".json");
-            Path scoped = tempDir.resolve("forgematica_" + world + "_server_" + UUID_NEWER + ".json");
-            Files.writeString(unscoped, "{\"newer\":\"unscoped\"}", StandardCharsets.UTF_8);
-            Files.writeString(scoped, "{\"older\":\"scoped\"}", StandardCharsets.UTF_8);
-            Files.setLastModifiedTime(scoped, FileTime.from(Instant.parse("2025-01-01T00:00:00Z")));
-            Files.setLastModifiedTime(unscoped, FileTime.from(Instant.parse("2025-06-01T00:00:00Z")));
+            Path unscoped = writeJsonAt("forgematica_" + world + ".json", "{\"newer\":\"unscoped\"}", "2025-06-01T00:00:00Z");
+            writeJsonAt("forgematica_" + world + "_server_" + UUID_NEWER + ".json", "{\"older\":\"scoped\"}", "2025-01-01T00:00:00Z");
 
             StorageScopeFileResolver.recoverSingleplayerScopedFilesIfNeeded(tempDir, world, s -> {}, s -> {});
 
@@ -403,12 +415,8 @@ class StorageFileMigrationTest
     void singleplayerRecoveryRefusesOverwriteWhenPreRecoveryBackupIsNonRegularDirectory() throws IOException
     {
         String world = "bad_backup_sp";
-        Path scoped = tempDir.resolve("forgematica_" + world + "_server_" + UUID_NEWER + ".json");
-        Path unscoped = tempDir.resolve("forgematica_" + world + ".json");
-        Files.writeString(scoped, "{\"version\":\"scoped\"}", StandardCharsets.UTF_8);
-        Files.writeString(unscoped, "{\"version\":\"old\"}", StandardCharsets.UTF_8);
-        Files.setLastModifiedTime(unscoped, FileTime.from(Instant.parse("2025-01-01T00:00:00Z")));
-        Files.setLastModifiedTime(scoped, FileTime.from(Instant.parse("2025-05-01T00:00:00Z")));
+        writeJsonAt("forgematica_" + world + "_server_" + UUID_NEWER + ".json", "{\"version\":\"scoped\"}", "2025-05-01T00:00:00Z");
+        Path unscoped = writeJsonAt("forgematica_" + world + ".json", "{\"version\":\"old\"}", "2025-01-01T00:00:00Z");
 
         // Create a directory where .pre-recovery.bak would be written
         Path badBackup = tempDir.resolve("forgematica_" + world + ".json.pre-recovery.bak");
@@ -427,9 +435,7 @@ class StorageFileMigrationTest
     void singleplayerRecoveryRetriesRecordedFailedTargetEvenAfterNewerDefaultFileExists() throws IOException
     {
         String world = "retry_default_sp";
-        Path scoped = tempDir.resolve("forgematica_" + world + "_server_" + UUID_NEWER + ".json");
-        Files.writeString(scoped, "{\"version\":\"recovered\"}", StandardCharsets.UTF_8);
-        Files.setLastModifiedTime(scoped, FileTime.from(Instant.parse("2025-02-01T00:00:00Z")));
+        writeJsonAt("forgematica_" + world + "_server_" + UUID_NEWER + ".json", "{\"version\":\"recovered\"}", "2025-02-01T00:00:00Z");
 
         // Block target with non-empty directory on first attempt
         Path target = tempDir.resolve("forgematica_" + world + ".json");
@@ -497,15 +503,9 @@ class StorageFileMigrationTest
     void stalePreRecoveryBackupCreatesTimestampedBackupPreservingNewerUserContent() throws IOException
     {
         String world = "stale_backup_sp";
-        Path scoped = tempDir.resolve("forgematica_" + world + "_server_" + UUID_NEWER + ".json");
-        Path target = tempDir.resolve("forgematica_" + world + ".json");
-        Path staleBackup = tempDir.resolve("forgematica_" + world + ".json.pre-recovery.bak");
-
-        Files.writeString(scoped, "{\"version\":\"from-scoped\"}", StandardCharsets.UTF_8);
-        Files.writeString(target, "{\"version\":\"newer-user-content\"}", StandardCharsets.UTF_8);
-        Files.writeString(staleBackup, "{\"version\":\"very-old-backup\"}", StandardCharsets.UTF_8);
-        Files.setLastModifiedTime(target, FileTime.from(Instant.parse("2025-01-01T00:00:00Z")));
-        Files.setLastModifiedTime(scoped, FileTime.from(Instant.parse("2025-05-01T00:00:00Z")));
+        writeJsonAt("forgematica_" + world + "_server_" + UUID_NEWER + ".json", "{\"version\":\"from-scoped\"}", "2025-05-01T00:00:00Z");
+        Path target = writeJsonAt("forgematica_" + world + ".json", "{\"version\":\"newer-user-content\"}", "2025-01-01T00:00:00Z");
+        Path staleBackup = writeJson("forgematica_" + world + ".json.pre-recovery.bak", "{\"version\":\"very-old-backup\"}");
 
         List<String> warns = new ArrayList<>();
         StorageScopeFileResolver.recoverSingleplayerScopedFilesIfNeeded(tempDir, world, s -> {}, warns::add);
@@ -531,29 +531,25 @@ class StorageFileMigrationTest
         String world = "claim_fail_closed";
         String legacyScope = "__";
         String hashedScope = StorageScopeState.sanitizeScopeName("世界");
-        Files.writeString(tempDir.resolve("forgematica_" + world + "_server_" + legacyScope + ".json"),
-                "{\"legacy\":true}", StandardCharsets.UTF_8);
+        writeJson("forgematica_" + world + "_server_" + legacyScope + ".json", "{\"legacy\":true}");
 
         Path claimMarker = tempDir.resolve(".forgematica_claimed_legacy_" + world + "_" + legacyScope);
+        Path expectedTarget = tempDir.resolve("forgematica_" + world + "_server_" + hashedScope + ".json");
 
-        // 1) Empty claim marker -> fail closed
-        Files.writeString(claimMarker, "", StandardCharsets.UTF_8);
-        StorageScopeFileResolver.migrateLegacyNonAsciiScopedFilesIfNeeded(
-                tempDir, world, legacyScope, hashedScope, s -> {}, s -> {});
-        assertFalse(Files.exists(tempDir.resolve("forgematica_" + world + "_server_" + hashedScope + ".json")));
+        for (String badContent : List.of("", "garbage=123\n"))
+        {
+            Files.writeString(claimMarker, badContent, StandardCharsets.UTF_8);
+            StorageScopeFileResolver.migrateLegacyNonAsciiScopedFilesIfNeeded(
+                    tempDir, world, legacyScope, hashedScope, s -> {}, s -> {});
+            assertFalse(Files.exists(expectedTarget));
+        }
 
-        // 2) Malformed claim marker (no claimed_by key) -> fail closed
-        Files.writeString(claimMarker, "garbage=123\n", StandardCharsets.UTF_8);
-        StorageScopeFileResolver.migrateLegacyNonAsciiScopedFilesIfNeeded(
-                tempDir, world, legacyScope, hashedScope, s -> {}, s -> {});
-        assertFalse(Files.exists(tempDir.resolve("forgematica_" + world + "_server_" + hashedScope + ".json")));
-
-        // 3) Non-regular directory claim marker -> fail closed
+        // Non-regular directory claim marker -> fail closed
         Files.delete(claimMarker);
         Files.createDirectories(claimMarker);
         StorageScopeFileResolver.migrateLegacyNonAsciiScopedFilesIfNeeded(
                 tempDir, world, legacyScope, hashedScope, s -> {}, s -> {});
-        assertFalse(Files.exists(tempDir.resolve("forgematica_" + world + "_server_" + hashedScope + ".json")));
+        assertFalse(Files.exists(expectedTarget));
     }
 
     @Test
@@ -561,48 +557,29 @@ class StorageFileMigrationTest
     {
         // MP migration failedTargets retry
         String mpWorld = "mp_retry_backup";
-        Path mpSrc = tempDir.resolve("forgematica_" + mpWorld + ".json");
+        writeJson("forgematica_" + mpWorld + ".json", "{\"mp\":\"migrated\"}");
         Path mpTarget = tempDir.resolve("forgematica_" + mpWorld + "_server_lobby.json");
-        Files.writeString(mpSrc, "{\"mp\":\"migrated\"}", StandardCharsets.UTF_8);
-
-        Files.createDirectories(mpTarget);
-        Files.writeString(mpTarget.resolve("blocker.txt"), "busy", StandardCharsets.UTF_8);
-        StorageScopeFileResolver.migrateUnscopedToFirstBackendIfNeeded(tempDir, mpWorld, "lobby", s -> {}, s -> {});
-        assertTrue(Files.exists(tempDir.resolve(".forgematica_migrating_mp_" + mpWorld)));
-
-        Files.delete(mpTarget.resolve("blocker.txt"));
-        Files.delete(mpTarget);
-        Files.writeString(mpTarget, "{\"mp\":\"default-saved\"}", StandardCharsets.UTF_8);
-        StorageScopeFileResolver.migrateUnscopedToFirstBackendIfNeeded(tempDir, mpWorld, "lobby", s -> {}, s -> {});
-
-        assertEquals("{\"mp\":\"migrated\"}", Files.readString(mpTarget));
-        assertEquals("{\"mp\":\"default-saved\"}",
-                Files.readString(tempDir.resolve("forgematica_" + mpWorld + "_server_lobby.json.pre-recovery.bak")));
+        assertRetryOverNewerDefaultFile(
+                mpTarget,
+                tempDir.resolve(".forgematica_migrating_mp_" + mpWorld),
+                "{\"mp\":\"migrated\"}",
+                "{\"mp\":\"default-saved\"}",
+                () -> StorageScopeFileResolver.migrateUnscopedToFirstBackendIfNeeded(tempDir, mpWorld, "lobby", s -> {}, s -> {}));
         assertTrue(Files.exists(tempDir.resolve(".forgematica_migrated_mp_" + mpWorld)));
 
         // Legacy non-ASCII migration failedTargets retry
         String legWorld = "leg_retry_backup";
         String legacyScope = "__";
         String hashedScope = StorageScopeState.sanitizeScopeName("世界");
-        Path legSrc = tempDir.resolve("forgematica_" + legWorld + "_server_" + legacyScope + ".json");
+        writeJson("forgematica_" + legWorld + "_server_" + legacyScope + ".json", "{\"leg\":\"migrated\"}");
         Path legTarget = tempDir.resolve("forgematica_" + legWorld + "_server_" + hashedScope + ".json");
-        Files.writeString(legSrc, "{\"leg\":\"migrated\"}", StandardCharsets.UTF_8);
-
-        Files.createDirectories(legTarget);
-        Files.writeString(legTarget.resolve("blocker.txt"), "busy", StandardCharsets.UTF_8);
-        StorageScopeFileResolver.migrateLegacyNonAsciiScopedFilesIfNeeded(
-                tempDir, legWorld, legacyScope, hashedScope, s -> {}, s -> {});
-        assertTrue(Files.exists(tempDir.resolve(".forgematica_migrating_legacy_" + legWorld + "_" + hashedScope)));
-
-        Files.delete(legTarget.resolve("blocker.txt"));
-        Files.delete(legTarget);
-        Files.writeString(legTarget, "{\"leg\":\"default-saved\"}", StandardCharsets.UTF_8);
-        StorageScopeFileResolver.migrateLegacyNonAsciiScopedFilesIfNeeded(
-                tempDir, legWorld, legacyScope, hashedScope, s -> {}, s -> {});
-
-        assertEquals("{\"leg\":\"migrated\"}", Files.readString(legTarget));
-        assertEquals("{\"leg\":\"default-saved\"}",
-                Files.readString(tempDir.resolve("forgematica_" + legWorld + "_server_" + hashedScope + ".json.pre-recovery.bak")));
+        assertRetryOverNewerDefaultFile(
+                legTarget,
+                tempDir.resolve(".forgematica_migrating_legacy_" + legWorld + "_" + hashedScope),
+                "{\"leg\":\"migrated\"}",
+                "{\"leg\":\"default-saved\"}",
+                () -> StorageScopeFileResolver.migrateLegacyNonAsciiScopedFilesIfNeeded(
+                        tempDir, legWorld, legacyScope, hashedScope, s -> {}, s -> {}));
         assertTrue(Files.exists(tempDir.resolve(".forgematica_migrated_legacy_" + legWorld + "_" + hashedScope)));
     }
 
@@ -610,12 +587,8 @@ class StorageFileMigrationTest
     void spDiscoveryIoErrorCopiesNothingRecordsBothTargetsAndRecoversBothOnRetry() throws IOException
     {
         String world = "sp_discovery_io";
-        Path scopedGlobal = tempDir.resolve("forgematica_" + world + "_server_" + UUID_NEWER + ".json");
-        Path scopedOw = tempDir.resolve("forgematica_" + world + "_server_" + UUID_NEWER + "_dim_minecraft_overworld.json");
-        Files.writeString(scopedGlobal, "{\"sp\":\"global\"}", StandardCharsets.UTF_8);
-        Files.writeString(scopedOw, "{\"sp\":\"ow\"}", StandardCharsets.UTF_8);
-        Files.setLastModifiedTime(scopedGlobal, FileTime.from(Instant.parse("2025-02-01T00:00:00Z")));
-        Files.setLastModifiedTime(scopedOw, FileTime.from(Instant.parse("2025-02-01T00:00:00Z")));
+        Path scopedGlobal = writeJsonAt("forgematica_" + world + "_server_" + UUID_NEWER + ".json", "{\"sp\":\"global\"}", "2025-02-01T00:00:00Z");
+        writeJsonAt("forgematica_" + world + "_server_" + UUID_NEWER + "_dim_minecraft_overworld.json", "{\"sp\":\"ow\"}", "2025-02-01T00:00:00Z");
 
         // Pass 1: transient IO_ERROR on global candidate, readable overworld sibling
         StorageScopeFileResolver.recoverSingleplayerScopedFilesIfNeeded(
@@ -654,80 +627,51 @@ class StorageFileMigrationTest
         assertFalse(Files.exists(recoveringMarker));
     }
 
+    private static void assertValidationIoErrorKeepsMarkerThenCompletes(
+            Path target,
+            Path inProgress,
+            Path completed,
+            String expectedContent,
+            java.util.function.Consumer<java.util.function.Function<Path, StorageScopeFileResolver.JsonValidationResult>> run) throws IOException
+    {
+        run.accept(p -> StorageScopeFileResolver.JsonValidationResult.IO_ERROR);
+        assertTrue(Files.exists(inProgress));
+        assertFalse(Files.readString(inProgress).contains("failedTargets="));
+        assertFalse(Files.exists(completed));
+
+        run.accept(p -> StorageScopeFileResolver.JsonValidationResult.VALID);
+        assertEquals(expectedContent, Files.readString(target));
+        assertTrue(Files.exists(completed));
+    }
+
     @Test
     void mpAndLegacyMigrationValidationIoErrorKeepsMarkerWithoutMarkingTargetFailedAndPreservesValidUserData() throws IOException
     {
         // MP migration
         String mpWorld = "mp_val_io";
-        Path mpSrc = tempDir.resolve("forgematica_" + mpWorld + ".json");
-        Path mpTarget = tempDir.resolve("forgematica_" + mpWorld + "_server_lobby.json");
-        Files.writeString(mpSrc, "{\"mp\":\"legacy\"}", StandardCharsets.UTF_8);
-        Files.writeString(mpTarget, "{\"mp\":\"newer-user-data\"}", StandardCharsets.UTF_8);
-
-        Path mpInProgress = tempDir.resolve(".forgematica_migrating_mp_" + mpWorld);
-        Files.writeString(mpInProgress, "scope=lobby\n", StandardCharsets.UTF_8);
-
-        StorageScopeFileResolver.migrateUnscopedToFirstBackendIfNeeded(
-                tempDir,
-                mpWorld,
-                "lobby",
-                p -> StorageScopeFileResolver.JsonValidationResult.IO_ERROR,
-                s -> {},
-                s -> {});
-
-        assertTrue(Files.exists(mpInProgress));
-        assertFalse(Files.readString(mpInProgress).contains("failedTargets="));
-        assertFalse(Files.exists(tempDir.resolve(".forgematica_migrated_mp_" + mpWorld)));
-
-        StorageScopeFileResolver.migrateUnscopedToFirstBackendIfNeeded(
-                tempDir,
-                mpWorld,
-                "lobby",
-                p -> StorageScopeFileResolver.JsonValidationResult.VALID,
-                s -> {},
-                s -> {});
-
-        assertEquals("{\"mp\":\"newer-user-data\"}", Files.readString(mpTarget));
-        assertTrue(Files.exists(tempDir.resolve(".forgematica_migrated_mp_" + mpWorld)));
+        writeJson("forgematica_" + mpWorld + ".json", "{\"mp\":\"legacy\"}");
+        Path mpTarget = writeJson("forgematica_" + mpWorld + "_server_lobby.json", "{\"mp\":\"newer-user-data\"}");
+        Path mpInProgress = writeJson(".forgematica_migrating_mp_" + mpWorld, "scope=lobby\n");
+        Path mpCompleted = tempDir.resolve(".forgematica_migrated_mp_" + mpWorld);
+        assertValidationIoErrorKeepsMarkerThenCompletes(
+                mpTarget, mpInProgress, mpCompleted, "{\"mp\":\"newer-user-data\"}",
+                v -> StorageScopeFileResolver.migrateUnscopedToFirstBackendIfNeeded(
+                        tempDir, mpWorld, "lobby", v, s -> {}, s -> {}));
 
         // Legacy non-ASCII migration
         String legWorld = "leg_val_io";
         String legacyScope = "__";
         String hashedScope = StorageScopeState.sanitizeScopeName("世界");
-        Path legSrc = tempDir.resolve("forgematica_" + legWorld + "_server_" + legacyScope + ".json");
-        Path legTarget = tempDir.resolve("forgematica_" + legWorld + "_server_" + hashedScope + ".json");
-        Files.writeString(legSrc, "{\"leg\":\"old\"}", StandardCharsets.UTF_8);
-        Files.writeString(legTarget, "{\"leg\":\"newer-user-data\"}", StandardCharsets.UTF_8);
-
-        Path legClaim = tempDir.resolve(".forgematica_claimed_legacy_" + legWorld + "_" + legacyScope);
-        Files.writeString(legClaim, "claimed_by=" + hashedScope + "\n", StandardCharsets.UTF_8);
-        Path legInProgress = tempDir.resolve(".forgematica_migrating_legacy_" + legWorld + "_" + hashedScope);
-        Files.writeString(legInProgress, "legacy_scope=" + legacyScope + "\nhashed_scope=" + hashedScope + "\n", StandardCharsets.UTF_8);
-
-        StorageScopeFileResolver.migrateLegacyNonAsciiScopedFilesIfNeeded(
-                tempDir,
-                legWorld,
-                legacyScope,
-                hashedScope,
-                p -> StorageScopeFileResolver.JsonValidationResult.IO_ERROR,
-                s -> {},
-                s -> {});
-
-        assertTrue(Files.exists(legInProgress));
-        assertFalse(Files.readString(legInProgress).contains("failedTargets="));
-        assertFalse(Files.exists(tempDir.resolve(".forgematica_migrated_legacy_" + legWorld + "_" + hashedScope)));
-
-        StorageScopeFileResolver.migrateLegacyNonAsciiScopedFilesIfNeeded(
-                tempDir,
-                legWorld,
-                legacyScope,
-                hashedScope,
-                p -> StorageScopeFileResolver.JsonValidationResult.VALID,
-                s -> {},
-                s -> {});
-
-        assertEquals("{\"leg\":\"newer-user-data\"}", Files.readString(legTarget));
-        assertTrue(Files.exists(tempDir.resolve(".forgematica_migrated_legacy_" + legWorld + "_" + hashedScope)));
+        writeJson("forgematica_" + legWorld + "_server_" + legacyScope + ".json", "{\"leg\":\"old\"}");
+        Path legTarget = writeJson("forgematica_" + legWorld + "_server_" + hashedScope + ".json", "{\"leg\":\"newer-user-data\"}");
+        writeJson(".forgematica_claimed_legacy_" + legWorld + "_" + legacyScope, "claimed_by=" + hashedScope + "\n");
+        Path legInProgress = writeJson(".forgematica_migrating_legacy_" + legWorld + "_" + hashedScope,
+                "legacy_scope=" + legacyScope + "\nhashed_scope=" + hashedScope + "\n");
+        Path legCompleted = tempDir.resolve(".forgematica_migrated_legacy_" + legWorld + "_" + hashedScope);
+        assertValidationIoErrorKeepsMarkerThenCompletes(
+                legTarget, legInProgress, legCompleted, "{\"leg\":\"newer-user-data\"}",
+                v -> StorageScopeFileResolver.migrateLegacyNonAsciiScopedFilesIfNeeded(
+                        tempDir, legWorld, legacyScope, hashedScope, v, s -> {}, s -> {}));
     }
 
     @Test
@@ -758,13 +702,8 @@ class StorageFileMigrationTest
     void spDiscoveryIoErrorOnOlderFileDoesNotForceOverwriteNewerUnscopedTarget() throws IOException
     {
         String world = "sp_io_older";
-        Path olderScoped = tempDir.resolve("forgematica_" + world + "_server_" + UUID_OLDER + ".json");
-        Path newerUnscoped = tempDir.resolve("forgematica_" + world + ".json");
-
-        Files.writeString(olderScoped, "{\"src\":\"older-scoped\"}", StandardCharsets.UTF_8);
-        Files.writeString(newerUnscoped, "{\"src\":\"newer-unscoped\"}", StandardCharsets.UTF_8);
-        Files.setLastModifiedTime(olderScoped, FileTime.from(Instant.parse("2025-01-01T00:00:00Z")));
-        Files.setLastModifiedTime(newerUnscoped, FileTime.from(Instant.parse("2025-06-01T00:00:00Z")));
+        writeJsonAt("forgematica_" + world + "_server_" + UUID_OLDER + ".json", "{\"src\":\"older-scoped\"}", "2025-01-01T00:00:00Z");
+        Path newerUnscoped = writeJsonAt("forgematica_" + world + ".json", "{\"src\":\"newer-unscoped\"}", "2025-06-01T00:00:00Z");
 
         // Pass 1: transient IO_ERROR on older scoped file whose unscoped target is already strictly newer
         StorageScopeFileResolver.recoverSingleplayerScopedFilesIfNeeded(
@@ -790,16 +729,9 @@ class StorageFileMigrationTest
     void pinnedScopeIgnoresNonPinnedIoErrorAndPreservesNewerUnscopedTarget() throws IOException
     {
         String world = "sp_pin_ignore";
-        Path pinnedGlobal = tempDir.resolve("forgematica_" + world + "_server_" + UUID_OLDER + ".json");
-        Path otherGlobal = tempDir.resolve("forgematica_" + world + "_server_" + UUID_NEWER + ".json");
-        Path unscoped = tempDir.resolve("forgematica_" + world + ".json");
-
-        Files.writeString(pinnedGlobal, "{\"scope\":\"pinned\"}", StandardCharsets.UTF_8);
-        Files.writeString(otherGlobal, "{\"scope\":\"other\"}", StandardCharsets.UTF_8);
-        Files.writeString(unscoped, "{\"scope\":\"newer-unscoped\"}", StandardCharsets.UTF_8);
-        Files.setLastModifiedTime(pinnedGlobal, FileTime.from(Instant.parse("2025-01-01T00:00:00Z")));
-        Files.setLastModifiedTime(otherGlobal, FileTime.from(Instant.parse("2025-08-01T00:00:00Z")));
-        Files.setLastModifiedTime(unscoped, FileTime.from(Instant.parse("2025-06-01T00:00:00Z")));
+        writeJsonAt("forgematica_" + world + "_server_" + UUID_OLDER + ".json", "{\"scope\":\"pinned\"}", "2025-01-01T00:00:00Z");
+        Path otherGlobal = writeJsonAt("forgematica_" + world + "_server_" + UUID_NEWER + ".json", "{\"scope\":\"other\"}", "2025-08-01T00:00:00Z");
+        Path unscoped = writeJsonAt("forgematica_" + world + ".json", "{\"scope\":\"newer-unscoped\"}", "2025-06-01T00:00:00Z");
 
         Path recoveringMarker = tempDir.resolve(".forgematica_recovering_sp_" + world);
         Files.writeString(recoveringMarker, "recovered_scope=" + UUID_OLDER + "\n", StandardCharsets.UTF_8);
@@ -862,20 +794,10 @@ class StorageFileMigrationTest
     void unpinnedDiscoveryIoErrorOnScopeBDoesNotForceOlderScopeAOverNewerUnscopedTarget() throws IOException
     {
         String world = "unpinned_cross_scope";
-        Path unscopedGlobal = tempDir.resolve("forgematica_" + world + ".json");
-        Path scopeAGlobal = tempDir.resolve("forgematica_" + world + "_server_" + UUID_OLDER + ".json");
-        Path scopeADim = tempDir.resolve("forgematica_" + world + "_server_" + UUID_OLDER + "_dim_minecraft_overworld.json");
-        Path scopeBGlobal = tempDir.resolve("forgematica_" + world + "_server_" + UUID_NEWER + ".json");
-
-        Files.writeString(scopeAGlobal, "{\"scope\":\"A-jan\"}", StandardCharsets.UTF_8);
-        Files.writeString(scopeADim, "{\"scope\":\"A-sep-dim\"}", StandardCharsets.UTF_8);
-        Files.writeString(unscopedGlobal, "{\"version\":\"unscoped-jun\"}", StandardCharsets.UTF_8);
-        Files.writeString(scopeBGlobal, "{\"scope\":\"B-aug\"}", StandardCharsets.UTF_8);
-
-        Files.setLastModifiedTime(scopeAGlobal, FileTime.from(Instant.parse("2025-01-01T00:00:00Z")));
-        Files.setLastModifiedTime(unscopedGlobal, FileTime.from(Instant.parse("2025-06-01T00:00:00Z")));
-        Files.setLastModifiedTime(scopeBGlobal, FileTime.from(Instant.parse("2025-08-01T00:00:00Z")));
-        Files.setLastModifiedTime(scopeADim, FileTime.from(Instant.parse("2025-09-01T00:00:00Z")));
+        Path unscopedGlobal = writeJsonAt("forgematica_" + world + ".json", "{\"version\":\"unscoped-jun\"}", "2025-06-01T00:00:00Z");
+        writeJsonAt("forgematica_" + world + "_server_" + UUID_OLDER + ".json", "{\"scope\":\"A-jan\"}", "2025-01-01T00:00:00Z");
+        writeJsonAt("forgematica_" + world + "_server_" + UUID_OLDER + "_dim_minecraft_overworld.json", "{\"scope\":\"A-sep-dim\"}", "2025-09-01T00:00:00Z");
+        Path scopeBGlobal = writeJsonAt("forgematica_" + world + "_server_" + UUID_NEWER + ".json", "{\"scope\":\"B-aug\"}", "2025-08-01T00:00:00Z");
 
         StorageScopeFileResolver.recoverSingleplayerScopedFilesIfNeeded(
                 tempDir,

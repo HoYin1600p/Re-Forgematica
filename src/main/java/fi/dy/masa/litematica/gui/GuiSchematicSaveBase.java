@@ -15,6 +15,8 @@ import fi.dy.masa.malilib.util.StringUtils;
 import net.minecraft.client.util.math.MatrixStack;
 
 import javax.annotation.Nullable;
+import java.io.File;
+import java.util.function.BiPredicate;
 
 public abstract class GuiSchematicSaveBase extends GuiSchematicBrowserBase implements ISelectionListener<DirectoryEntry>
 {
@@ -104,6 +106,33 @@ public abstract class GuiSchematicSaveBase extends GuiSchematicBrowserBase imple
     protected String getTextFieldText()
     {
         return this.textField.getText();
+    }
+
+    protected boolean validateAndSaveTarget(BiPredicate<File, String> nameValidator, Runnable saveAction)
+    {
+        File dir = this.getListWidget().getCurrentDirectory();
+        String fileName = this.getTextFieldText();
+
+        if (dir.isDirectory() == false)
+        {
+            this.addMessage(MessageType.ERROR, "litematica.error.schematic_save.invalid_directory", dir.getAbsolutePath());
+            return false;
+        }
+
+        if (nameValidator.test(dir, fileName) == false)
+        {
+            this.addMessage(MessageType.ERROR, "litematica.error.schematic_save.invalid_schematic_name", fileName);
+            return false;
+        }
+
+        saveAction.run();
+        return true;
+    }
+
+    protected void reportSavedAndRefresh(String messageKey, String fileName)
+    {
+        this.addMessage(MessageType.SUCCESS, messageKey, fileName);
+        this.getListWidget().refreshEntries();
     }
 
     protected abstract IButtonActionListener createButtonListener(ButtonType type);

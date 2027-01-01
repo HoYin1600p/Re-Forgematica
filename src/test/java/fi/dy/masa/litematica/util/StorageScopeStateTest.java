@@ -19,6 +19,50 @@ class StorageScopeStateTest
 {
     private static final String DEFAULT_CSV = "millennium, vaulthalla, eon, century, asgard, pog, lobby, omega, echo, vault";
 
+    private static StorageScopeState newState()
+    {
+        return new StorageScopeState(new AtomicLong(0L)::get);
+    }
+
+    private static StorageScopeState newState(AtomicLong clock)
+    {
+        return new StorageScopeState(clock::get);
+    }
+
+    private static void joinAndRecordPending(StorageScopeState state, Object connection, String initialScope, String command)
+    {
+        state.onPreGameJoin(new Object(), connection, initialScope, true, false);
+        assertEquals(StorageScopeState.parseTransferCommandTarget(command, StorageScopeState.parseConfiguredCommands(DEFAULT_CSV)),
+                state.recordPendingFromCommand(command, DEFAULT_CSV, true, false, connection));
+    }
+
+    private static void assertRejoinAndServerScopeMigration(
+            StorageScopeState state,
+            Object connection,
+            String serverUuid,
+            String expectedSanitized,
+            boolean expectedMigrationAllowed)
+    {
+        assertTrue(state.onPreGameJoin(new Object(), connection, "", true, false, false));
+        assertTrue(state.applyServerProvidedScope(serverUuid, true, false));
+        if (expectedSanitized != null)
+        {
+            assertEquals(expectedSanitized, state.getActiveScope(true, false));
+        }
+        assertEquals(expectedMigrationAllowed, state.isUnscopedMigrationAllowed(true, false));
+    }
+
+    private static void startUnscopedAndExpireCommand(
+            StorageScopeState state,
+            AtomicLong clock,
+            Object connection,
+            long extraNanos)
+    {
+        assertTrue(state.onPreGameJoin(new Object(), connection, "", true, false, false));
+        state.recordPendingFromCommand("/millennium", DEFAULT_CSV, true, false, connection, true);
+        clock.addAndGet(StorageScopeState.PENDING_SCOPE_TTL_NANOS + extraNanos);
+    }
+
     @Test
     void sanitizeScopeNamePreservesLegacyAsciiOutputWithoutHash()
     {
@@ -85,13 +129,10 @@ class StorageScopeStateTest
     void pendingTransferExpiresAfterFifteenSeconds()
     {
         AtomicLong clock = new AtomicLong(1_000L);
-        StorageScopeState state = new StorageScopeState(clock::get);
+        StorageScopeState state = newState(clock);
         Object connection = new Object();
 
-        state.onPreGameJoin(new Object(), connection, "lobby", true, false);
-        assertEquals("lobby", state.getActiveScope(true, false));
-
-        assertEquals("millennium", state.recordPendingFromCommand("/millennium", DEFAULT_CSV, true, false, connection));
+        joinAndRecordPending(state, connection, "lobby", "/millennium");
         assertTrue(state.isKeepingScopeDuringTransfer());
 
         clock.addAndGet(StorageScopeState.PENDING_SCOPE_TTL_NANOS - 1L);
@@ -108,11 +149,10 @@ class StorageScopeStateTest
     void dimensionChangeClearsPendingScopeAndDoesNotPromoteIt()
     {
         AtomicLong clock = new AtomicLong(0L);
-        StorageScopeState state = new StorageScopeState(clock::get);
+        StorageScopeState state = newState(clock);
         Object connection = new Object();
 
-        state.onPreGameJoin(new Object(), connection, "lobby", true, false);
-        assertEquals("millennium", state.recordPendingFromCommand("/millennium", DEFAULT_CSV, true, false, connection));
+        joinAndRecordPending(state, connection, "lobby", "/millennium");
 
         // Ordinary dimension change must not promote or keep pending command lingering
         state.onWorldLoadPost(true, conn -> true, "lobby", true, false);
@@ -127,7 +167,7 @@ class StorageScopeStateTest
     @Test
     void duplicatePreGameJoinWithSameTokenIsIdempotent()
     {
-        StorageScopeState state = new StorageScopeState(new AtomicLong(0L)::get);
+        StorageScopeState state = newState();
         Object connection = new Object();
         Object token = new Object();
 
@@ -143,7 +183,7 @@ class StorageScopeStateTest
     @Test
     void clearedWeakReferenceInvalidatesPendingTransferDeterministically()
     {
-        StorageScopeState state = new StorageScopeState(new AtomicLong(0L)::get);
+        StorageScopeState state = newState();
         Object connection = new Object();
 
         assertEquals("millennium", state.recordPendingFromCommand("/millennium", DEFAULT_CSV, true, false, connection));
@@ -159,7 +199,7 @@ class StorageScopeStateTest
     @Test
     void differentConnectionRejectsPendingTransfer()
     {
-        StorageScopeState state = new StorageScopeState(new AtomicLong(0L)::get);
+        StorageScopeState state = newState();
         Object connA = new Object();
         Object connB = new Object();
 
@@ -172,7 +212,7 @@ class StorageScopeStateTest
     @Test
     void seamlessPortalTransferResetsActiveScopeToInitialScope()
     {
-        StorageScopeState state = new StorageScopeState(new AtomicLong(0L)::get);
+        StorageScopeState state = newState();
         Object connection = new Object();
 
         state.recordPendingFromCommand("/millennium", DEFAULT_CSV, true, false, connection);
@@ -190,7 +230,7 @@ class StorageScopeStateTest
     @Test
     void integratedServerAndDisabledScopingIgnoreAllOperations()
     {
-        StorageScopeState state = new StorageScopeState(new AtomicLong(0L)::get);
+        StorageScopeState state = newState();
         Object connection = new Object();
 
         // Integrated server mode
@@ -216,12 +256,11 @@ class StorageScopeStateTest
     void predicateEvaluatesPendingConnectionDirectlyEvenIfClientHandlerIsNull()
     {
         AtomicLong clock = new AtomicLong(0L);
-        StorageScopeState state = new StorageScopeState(clock::get);
+        StorageScopeState state = newState(clock);
         AtomicBoolean pendingConnOpen = new AtomicBoolean(true);
         Object pendingConnection = new Object();
 
-        state.onPreGameJoin(new Object(), pendingConnection, "lobby", true, false);
-        state.recordPendingFromCommand("/millennium", DEFAULT_CSV, true, false, pendingConnection);
+        joinAndRecordPending(state, pendingConnection, "lobby", "/millennium");
 
         // Simulate Velocity FML2 login reset where mc.getNetworkHandler() is null, but the
         // captured pending connection itself is still open.
@@ -240,11 +279,10 @@ class StorageScopeStateTest
     @Test
     void onPostDisconnectedClearsActiveAndPendingState()
     {
-        StorageScopeState state = new StorageScopeState(new AtomicLong(0L)::get);
+        StorageScopeState state = newState();
         Object connection = new Object();
 
-        state.onPreGameJoin(new Object(), connection, "lobby", true, false);
-        state.recordPendingFromCommand("/millennium", DEFAULT_CSV, true, false, connection);
+        joinAndRecordPending(state, connection, "lobby", "/millennium");
         state.onPostDisconnected();
 
         assertNull(state.getActiveScope(true, false));
@@ -255,11 +293,10 @@ class StorageScopeStateTest
     void disconnectRetainsScopeOnlyWhenPendingValidAndConnectionOpen()
     {
         AtomicLong clock = new AtomicLong(0L);
-        StorageScopeState state = new StorageScopeState(clock::get);
+        StorageScopeState state = newState(clock);
         Object connection = new Object();
 
-        state.onPreGameJoin(new Object(), connection, "lobby", true, false);
-        state.recordPendingFromCommand("/millennium", DEFAULT_CSV, true, false, connection);
+        joinAndRecordPending(state, connection, "lobby", "/millennium");
         state.onWorldLoadPost(false, true, "lobby", true, false);
         assertEquals("lobby", state.getActiveScope(true, false));
         assertTrue(state.isKeepingScopeDuringTransfer());
@@ -268,8 +305,7 @@ class StorageScopeStateTest
         assertNull(state.getActiveScope(true, false));
         assertFalse(state.isKeepingScopeDuringTransfer());
 
-        state.onPreGameJoin(new Object(), connection, "lobby", true, false);
-        state.recordPendingFromCommand("/millennium", DEFAULT_CSV, true, false, connection);
+        joinAndRecordPending(state, connection, "lobby", "/millennium");
         clock.addAndGet(StorageScopeState.PENDING_SCOPE_TTL_NANOS);
         state.onWorldLoadPost(false, true, "lobby", true, false);
         assertNull(state.getActiveScope(true, false));
@@ -279,11 +315,10 @@ class StorageScopeStateTest
     @Test
     void peekAndCommitServerProvidedScopePreservePendingOnNullAndClearOnMatchOrCommit()
     {
-        StorageScopeState state = new StorageScopeState(new AtomicLong(0L)::get);
+        StorageScopeState state = newState();
         Object connection = new Object();
 
-        state.onPreGameJoin(new Object(), connection, "lobby", true, false);
-        state.recordPendingFromCommand("/eon", DEFAULT_CSV, true, false, connection);
+        joinAndRecordPending(state, connection, "lobby", "/eon");
 
         // Blank/invalid server scope must NOT clear an unrelated valid pending transfer
         assertNull(state.peekChangedServerScope("   ", true, false));
@@ -306,7 +341,7 @@ class StorageScopeStateTest
     @Test
     void backendAToBTransferSavesAClearsCanSaveAndLeavesBFileUntouched()
     {
-        StorageScopeState state = new StorageScopeState(new AtomicLong(0L)::get);
+        StorageScopeState state = newState();
         Object connection = new Object();
         Map<String, String> disk = new HashMap<>();
         disk.put("backend_a", "placement-A-initial");
@@ -346,7 +381,7 @@ class StorageScopeStateTest
     @Test
     void unscopedLoadedWorldCommandTransferToUnseenBackendDisablesUnscopedMigration()
     {
-        StorageScopeState state = new StorageScopeState(new AtomicLong(0L)::get);
+        StorageScopeState state = newState();
         Object connection = new Object();
 
         // Join unscoped backend A (no initialScope)
@@ -376,7 +411,7 @@ class StorageScopeStateTest
     void unhintedSameConnectionGameJoinFromLoadedUnscopedWorldBlocksMigration()
     {
         AtomicLong clock = new AtomicLong(0L);
-        StorageScopeState state = new StorageScopeState(clock::get);
+        StorageScopeState state = newState(clock);
         Object connection = new Object();
 
         // Initial unscoped join (fresh connection)
@@ -390,25 +425,21 @@ class StorageScopeStateTest
 
         // Expired pending command from loaded unscoped world also blocks migration
         state.onPostDisconnected();
-        assertTrue(state.onPreGameJoin(new Object(), connection, "", true, false, false));
-        state.recordPendingFromCommand("/millennium", DEFAULT_CSV, true, false, connection, true);
-        clock.addAndGet(StorageScopeState.PENDING_SCOPE_TTL_NANOS);
+        startUnscopedAndExpireCommand(state, clock, connection, 0L);
         assertTrue(state.onPreGameJoin(new Object(), connection, "", true, false, true));
         assertTrue(state.applyServerProvidedScope("33333333-4444-5555-6666-777777777777", true, false));
         assertFalse(state.isUnscopedMigrationAllowed(true, false));
 
         // Fresh connection (hadLoadedWorld=false) allows initial authoritative migration
         state.onPostDisconnected();
-        assertTrue(state.onPreGameJoin(new Object(), connection, "", true, false, false));
-        assertTrue(state.applyServerProvidedScope("44444444-5555-6666-7777-888888888888", true, false));
-        assertTrue(state.isUnscopedMigrationAllowed(true, false));
+        assertRejoinAndServerScopeMigration(state, connection, "44444444-5555-6666-7777-888888888888", null, true);
     }
 
     @Test
     void expiredPendingCommandFromUnscopedWorldAcrossTempUnloadBlocksMigrationUntilDisconnectOrNewConnection()
     {
         AtomicLong clock = new AtomicLong(0L);
-        StorageScopeState state = new StorageScopeState(clock::get);
+        StorageScopeState state = newState(clock);
         Object connA = new Object();
         Object connB = new Object();
 
@@ -419,59 +450,43 @@ class StorageScopeStateTest
         clock.addAndGet(StorageScopeState.PENDING_SCOPE_TTL_NANOS + 1_000_000_000L);
 
         // Same connection joins unseen backend with hadLoadedWorld=false (world was unloaded during transfer)
-        assertTrue(state.onPreGameJoin(new Object(), connA, "", true, false, false));
-        assertTrue(state.applyServerProvidedScope("55555555-6666-7777-8888-999999999999", true, false));
-        assertFalse(state.isUnscopedMigrationAllowed(true, false));
+        assertRejoinAndServerScopeMigration(state, connA, "55555555-6666-7777-8888-999999999999", null, false);
 
         // Different connection clears the unscoped-transfer latch and allows initial authoritative migration
-        assertTrue(state.onPreGameJoin(new Object(), connB, "", true, false, false));
-        assertTrue(state.applyServerProvidedScope("66666666-7777-8888-9999-aaaaaaaaaaaa", true, false));
-        assertTrue(state.isUnscopedMigrationAllowed(true, false));
+        assertRejoinAndServerScopeMigration(state, connB, "66666666-7777-8888-9999-aaaaaaaaaaaa", null, true);
 
         // Disconnect also clears the latch cleanly
-        state.onPreGameJoin(new Object(), connA, "", true, false, false);
-        state.recordPendingFromCommand("/millennium", DEFAULT_CSV, true, false, connA, true);
-        clock.addAndGet(StorageScopeState.PENDING_SCOPE_TTL_NANOS + 1L);
+        startUnscopedAndExpireCommand(state, clock, connA, 1L);
         state.onPostDisconnected();
-        assertTrue(state.onPreGameJoin(new Object(), connA, "", true, false, false));
-        assertTrue(state.applyServerProvidedScope("77777777-8888-9999-aaaa-bbbbbbbbbbbb", true, false));
-        assertTrue(state.isUnscopedMigrationAllowed(true, false));
+        assertRejoinAndServerScopeMigration(state, connA, "77777777-8888-9999-aaaa-bbbbbbbbbbbb", null, true);
     }
 
     @Test
     void ttlExpiryBeforeUnloadRetainsLatchOnlyWhileConnectionRemainsOpen()
     {
         AtomicLong clock = new AtomicLong(0L);
-        StorageScopeState state = new StorageScopeState(clock::get);
+        StorageScopeState state = newState(clock);
         Object conn = new Object();
 
         // Start on loaded unscoped world, send command, let TTL expire BEFORE onWorldLoadPost(false)
-        assertTrue(state.onPreGameJoin(new Object(), conn, "", true, false, false));
-        state.recordPendingFromCommand("/millennium", DEFAULT_CSV, true, false, conn, true);
-        clock.addAndGet(StorageScopeState.PENDING_SCOPE_TTL_NANOS + 1_000_000_000L);
+        startUnscopedAndExpireCommand(state, clock, conn, 1_000_000_000L);
         state.onWorldLoadPost(false, c -> c == conn, "", true, false);
 
         // Connection was still open -> latch survives and blocks migration on rejoin + UUID packet
-        assertTrue(state.onPreGameJoin(new Object(), conn, "", true, false, false));
-        assertTrue(state.applyServerProvidedScope("88888888-9999-aaaa-bbbb-cccccccccccc", true, false));
-        assertFalse(state.isUnscopedMigrationAllowed(true, false));
+        assertRejoinAndServerScopeMigration(state, conn, "88888888-9999-aaaa-bbbb-cccccccccccc", null, false);
 
         // If connection is closed when onWorldLoadPost(false) runs after TTL expiry -> latch is cleared
         state.onPostDisconnected();
-        assertTrue(state.onPreGameJoin(new Object(), conn, "", true, false, false));
-        state.recordPendingFromCommand("/millennium", DEFAULT_CSV, true, false, conn, true);
-        clock.addAndGet(StorageScopeState.PENDING_SCOPE_TTL_NANOS + 1_000_000_000L);
+        startUnscopedAndExpireCommand(state, clock, conn, 1_000_000_000L);
         state.onWorldLoadPost(false, c -> false, "", true, false);
 
-        assertTrue(state.onPreGameJoin(new Object(), conn, "", true, false, false));
-        assertTrue(state.applyServerProvidedScope("99999999-aaaa-bbbb-cccc-dddddddddddd", true, false));
-        assertTrue(state.isUnscopedMigrationAllowed(true, false));
+        assertRejoinAndServerScopeMigration(state, conn, "99999999-aaaa-bbbb-cccc-dddddddddddd", null, true);
     }
 
     @Test
     void duplicateJoinTokenReturnsFalseWhenScopingDisabledOrIntegratedServer()
     {
-        StorageScopeState state = new StorageScopeState(new AtomicLong(0L)::get);
+        StorageScopeState state = newState();
         Object conn = new Object();
         Object tokenDisabled = new Object();
         Object tokenIntegrated = new Object();

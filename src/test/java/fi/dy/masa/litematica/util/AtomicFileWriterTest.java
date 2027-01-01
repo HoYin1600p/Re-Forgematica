@@ -31,11 +31,9 @@ class AtomicFileWriterTest
     void writeNewOnlyCreatesNewFileAndLeavesNoTempFiles() throws IOException
     {
         Path target = this.tempDir.resolve("nested").resolve("a");
-        byte[] expected = "schematic-payload".getBytes(StandardCharsets.UTF_8);
+        byte[] expected = utf8("schematic-payload");
 
-        boolean created = AtomicFileWriter.writeNewOnly(target, out -> out.write(expected));
-
-        assertTrue(created);
+        assertTrue(AtomicFileWriter.writeNewOnly(target, out -> out.write(expected)));
         assertArrayEquals(expected, Files.readAllBytes(target));
         assertNoTempFiles(target.getParent());
     }
@@ -44,11 +42,11 @@ class AtomicFileWriterTest
     void writeNewOnlyThrowsWhenFileExistsAndPreservesContents() throws IOException
     {
         Path target = this.tempDir.resolve("existing.litematic");
-        byte[] original = "original-bytes".getBytes(StandardCharsets.UTF_8);
+        byte[] original = utf8("original-bytes");
         Files.write(target, original);
 
         assertThrows(FileAlreadyExistsException.class, () ->
-                AtomicFileWriter.writeNewOnly(target, out -> out.write("replacement".getBytes(StandardCharsets.UTF_8))));
+                AtomicFileWriter.writeNewOnly(target, out -> out.write(utf8("replacement"))));
 
         assertArrayEquals(original, Files.readAllBytes(target));
         assertNoTempFiles(this.tempDir);
@@ -67,31 +65,28 @@ class AtomicFileWriterTest
         assertNoTempFiles(this.tempDir);
     }
 
-    @Test
-    void writeNewOnlyCleansUpTempFileOnWriteException() throws IOException
+    private void assertWriteNewFailsAndCleansUp(String fileName, AtomicFileWriter.ThrowingOutputStreamConsumer writer) throws IOException
     {
-        Path target = this.tempDir.resolve("failed.litematic");
-
-        assertThrows(IOException.class, () ->
-                AtomicFileWriter.writeNewOnly(target, out ->
-                {
-                    out.write("partial".getBytes(StandardCharsets.UTF_8));
-                    throw new IOException("simulated write failure");
-                }));
-
+        Path target = this.tempDir.resolve(fileName);
+        assertThrows(IOException.class, () -> AtomicFileWriter.writeNewOnly(target, writer));
         assertTrue(Files.notExists(target));
         assertNoTempFiles(this.tempDir);
     }
 
     @Test
+    void writeNewOnlyCleansUpTempFileOnWriteException() throws IOException
+    {
+        this.assertWriteNewFailsAndCleansUp("failed.litematic", out ->
+        {
+            out.write(utf8("partial"));
+            throw new IOException("simulated write failure");
+        });
+    }
+
+    @Test
     void writeNewOnlyRejectsEmptyOutputAndCleansUpTempFile() throws IOException
     {
-        Path target = this.tempDir.resolve("empty.litematic");
-
-        assertThrows(IOException.class, () -> AtomicFileWriter.writeNewOnly(target, out -> {}));
-
-        assertTrue(Files.notExists(target));
-        assertNoTempFiles(this.tempDir);
+        this.assertWriteNewFailsAndCleansUp("empty.litematic", out -> {});
     }
 
     private void assertFallbackWriteSucceeds(String fileName, String payload, boolean useFileSystemException) throws IOException
@@ -129,80 +124,75 @@ class AtomicFileWriterTest
         this.assertFallbackWriteSucceeds("fallback_unsupported.litematic", "fallback-unsupported-payload", false);
     }
 
-    @Test
-    void writeNewOnlyPropagatesFileAlreadyExistsFromLinkCreatorWithoutOverwriting() throws IOException
+    private void assertConcurrentWinnerSurvives(
+            String fileName,
+            String winningPayload,
+            Class<? extends Throwable> expectedError,
+            AtomicFileWriter.LinkCreator linkCreator,
+            AtomicFileWriter.StreamOpener opener) throws IOException
     {
-        Path target = this.tempDir.resolve("race_link.litematic");
-        byte[] racingContent = "concurrent-writer".getBytes(StandardCharsets.UTF_8);
+        Path target = this.tempDir.resolve(fileName);
+        byte[] racingContent = utf8(winningPayload);
 
-        assertThrows(FileAlreadyExistsException.class, () ->
+        assertThrows(expectedError, () ->
                 AtomicFileWriter.writeNewOnly(
                         target,
-                        out -> out.write("our-payload".getBytes(StandardCharsets.UTF_8)),
+                        out -> out.write(utf8("our-payload")),
                         (link, existing) ->
                         {
                             Files.write(link, racingContent);
-                            throw new FileAlreadyExistsException(link.toString());
+                            linkCreator.createLink(link, existing);
                         },
-                        Files::newInputStream));
+                        opener));
 
         assertArrayEquals(racingContent, Files.readAllBytes(target));
         assertNoTempFiles(this.tempDir);
+    }
+
+    @Test
+    void writeNewOnlyPropagatesFileAlreadyExistsFromLinkCreatorWithoutOverwriting() throws IOException
+    {
+        this.assertConcurrentWinnerSurvives(
+                "race_link.litematic",
+                "concurrent-writer",
+                FileAlreadyExistsException.class,
+                (link, existing) -> { throw new FileAlreadyExistsException(link.toString()); },
+                Files::newInputStream);
     }
 
     @Test
     void writeNewOnlyFallbackInputOpenFailureDoesNotDeleteConcurrentDestination() throws IOException
     {
-        Path target = this.tempDir.resolve("concurrent_input_fail.litematic");
-        byte[] racingContent = "must-survive".getBytes(StandardCharsets.UTF_8);
-
-        assertThrows(IOException.class, () ->
-                AtomicFileWriter.writeNewOnly(
-                        target,
-                        out -> out.write("our-payload".getBytes(StandardCharsets.UTF_8)),
-                        (link, existing) ->
-                        {
-                            Files.write(link, racingContent);
-                            throw new FileSystemException(link.toString(), existing.toString(), "unsupported");
-                        },
-                        source -> { throw new IOException("temp input open failed"); }));
-
-        assertArrayEquals(racingContent, Files.readAllBytes(target));
-        assertNoTempFiles(this.tempDir);
+        this.assertConcurrentWinnerSurvives(
+                "concurrent_input_fail.litematic",
+                "must-survive",
+                IOException.class,
+                (link, existing) -> { throw new FileSystemException(link.toString(), existing.toString(), "unsupported"); },
+                source -> { throw new IOException("temp input open failed"); });
     }
 
     @Test
     void writeNewOnlyFallbackOutputOpenFailureDoesNotDeleteConcurrentDestination() throws IOException
     {
-        Path target = this.tempDir.resolve("concurrent_output_fail.litematic");
-        byte[] racingContent = "must-also-survive".getBytes(StandardCharsets.UTF_8);
+        this.assertConcurrentWinnerSurvives(
+                "concurrent_output_fail.litematic",
+                "must-also-survive",
+                FileAlreadyExistsException.class,
+                (link, existing) -> { throw new FileSystemException(link.toString(), existing.toString(), "unsupported"); },
+                new AtomicFileWriter.StreamOpener()
+                {
+                    @Override
+                    public InputStream openInput(Path source) throws IOException
+                    {
+                        return Files.newInputStream(source);
+                    }
 
-        assertThrows(FileAlreadyExistsException.class, () ->
-                AtomicFileWriter.writeNewOnly(
-                        target,
-                        out -> out.write("our-payload".getBytes(StandardCharsets.UTF_8)),
-                        (link, existing) ->
-                        {
-                            Files.write(link, racingContent);
-                            throw new FileSystemException(link.toString(), existing.toString(), "unsupported");
-                        },
-                        new AtomicFileWriter.StreamOpener()
-                        {
-                            @Override
-                            public InputStream openInput(Path source) throws IOException
-                            {
-                                return Files.newInputStream(source);
-                            }
-
-                            @Override
-                            public OutputStream openCreateNewOutput(Path destination) throws IOException
-                            {
-                                return Files.newOutputStream(destination, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
-                            }
-                        }));
-
-        assertArrayEquals(racingContent, Files.readAllBytes(target));
-        assertNoTempFiles(this.tempDir);
+                    @Override
+                    public OutputStream openCreateNewOutput(Path destination) throws IOException
+                    {
+                        return Files.newOutputStream(destination, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
+                    }
+                });
     }
 
     private static byte[] utf8(String text)
@@ -315,35 +305,33 @@ class AtomicFileWriterTest
         assertNoTempFiles(this.tempDir);
     }
 
-    @Test
-    void writeReplacingPreservesExistingFileOnMidStreamException() throws IOException
+    private void assertWriteReplacingPreservesExisting(String fileName, String initialPayload, AtomicFileWriter.ThrowingOutputStreamConsumer writer)
+            throws IOException
     {
-        Path target = this.tempDir.resolve("safe.litematic");
-        byte[] original = "precious-schematic-data".getBytes(StandardCharsets.UTF_8);
+        Path target = this.tempDir.resolve(fileName);
+        byte[] original = utf8(initialPayload);
         Files.write(target, original);
 
-        assertThrows(IOException.class, () ->
-                AtomicFileWriter.writeReplacing(target, out ->
-                {
-                    out.write("corrupt-partial".getBytes(StandardCharsets.UTF_8));
-                    throw new IOException("disk full");
-                }));
+        assertThrows(IOException.class, () -> AtomicFileWriter.writeReplacing(target, writer));
 
         assertArrayEquals(original, Files.readAllBytes(target));
         assertNoTempFiles(this.tempDir);
     }
 
     @Test
+    void writeReplacingPreservesExistingFileOnMidStreamException() throws IOException
+    {
+        this.assertWriteReplacingPreservesExisting("safe.litematic", "precious-schematic-data", out ->
+        {
+            out.write(utf8("corrupt-partial"));
+            throw new IOException("disk full");
+        });
+    }
+
+    @Test
     void writeReplacingPreservesExistingFileOnEmptyOutput() throws IOException
     {
-        Path target = this.tempDir.resolve("keep.litematic");
-        byte[] original = "untouched".getBytes(StandardCharsets.UTF_8);
-        Files.write(target, original);
-
-        assertThrows(IOException.class, () -> AtomicFileWriter.writeReplacing(target, out -> {}));
-
-        assertArrayEquals(original, Files.readAllBytes(target));
-        assertNoTempFiles(this.tempDir);
+        this.assertWriteReplacingPreservesExisting("keep.litematic", "untouched", out -> {});
     }
 
     @Test

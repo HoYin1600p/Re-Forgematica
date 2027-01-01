@@ -95,6 +95,21 @@ class McfunctionCommandSinkTest
         );
     }
 
+    private static void assertStickyFailure(McfunctionCommandSink sink)
+    {
+        assertTrue(sink.isFailed());
+        assertNotNull(sink.getFailureMessage());
+        assertFalse(sink.writeCommand("setblock 1 0 0 minecraft:stone"));
+        assertFalse(sink.close());
+    }
+
+    private static void assertCounters(McfunctionCommandSink sink, Path dir, int files, long commands)
+    {
+        assertEquals(dir, sink.getOutputDir());
+        assertEquals(files, sink.getFilesWritten());
+        assertEquals(commands, sink.getCommandsWritten());
+    }
+
     @Test
     void stickyFailureWhenOutputDirectoryIsAnExistingFile() throws IOException
     {
@@ -104,12 +119,7 @@ class McfunctionCommandSinkTest
         McfunctionCommandSink sink = new McfunctionCommandSink(fileAsDir, "export", 10);
 
         assertFalse(sink.writeCommand("setblock 0 0 0 minecraft:stone"));
-        assertTrue(sink.isFailed());
-        assertNotNull(sink.getFailureMessage());
-
-        // Failure remains sticky across subsequent calls and close().
-        assertFalse(sink.writeCommand("setblock 1 0 0 minecraft:stone"));
-        assertFalse(sink.close());
+        assertStickyFailure(sink);
     }
 
     @Test
@@ -127,10 +137,7 @@ class McfunctionCommandSinkTest
         };
 
         assertFalse(sink.writeCommand("setblock 0 0 0 minecraft:stone"));
-        assertTrue(sink.isFailed());
-        assertNotNull(sink.getFailureMessage());
-        assertFalse(sink.writeCommand("setblock 1 0 0 minecraft:stone"));
-        assertFalse(sink.close());
+        assertStickyFailure(sink);
     }
 
     @Test
@@ -164,10 +171,7 @@ class McfunctionCommandSinkTest
 
         assertTrue(sink.writeCommand("setblock 0 0 0 minecraft:stone"));
         assertFalse(sink.close());
-        assertTrue(sink.isFailed());
-        assertNotNull(sink.getFailureMessage());
-        assertFalse(sink.writeCommand("setblock 1 0 0 minecraft:stone"));
-        assertFalse(sink.close());
+        assertStickyFailure(sink);
     }
 
     @Test
@@ -191,11 +195,8 @@ class McfunctionCommandSinkTest
         {
             McfunctionCommandSink sink = new McfunctionCommandSink(tempDir, "newline_reject", 10);
             assertFalse(sink.writeCommand(bad));
-            assertTrue(sink.isFailed());
-            assertNotNull(sink.getFailureMessage());
             assertTrue(sink.getCreatedFiles().isEmpty());
-            assertFalse(sink.writeCommand("setblock 1 64 0 minecraft:stone"));
-            assertFalse(sink.close());
+            assertStickyFailure(sink);
         }
     }
 
@@ -228,12 +229,9 @@ class McfunctionCommandSinkTest
     void reportsOutputDirAndWrittenCountersAccurately()
     {
         McfunctionCommandSink empty = new McfunctionCommandSink(tempDir, "empty_counters", 3);
-        assertEquals(tempDir, empty.getOutputDir());
-        assertEquals(0, empty.getFilesWritten());
-        assertEquals(0L, empty.getCommandsWritten());
+        assertCounters(empty, tempDir, 0, 0L);
         assertTrue(empty.close());
-        assertEquals(0, empty.getFilesWritten());
-        assertEquals(0L, empty.getCommandsWritten());
+        assertCounters(empty, tempDir, 0, 0L);
 
         McfunctionCommandSink rotating = new McfunctionCommandSink(tempDir, "rotating_counters", 3);
         for (int i = 1; i <= 7; ++i)
@@ -241,13 +239,10 @@ class McfunctionCommandSinkTest
             assertTrue(rotating.writeCommand("setblock " + i + " 64 0 minecraft:stone"));
         }
         assertTrue(rotating.close());
-        assertEquals(tempDir, rotating.getOutputDir());
-        assertEquals(3, rotating.getFilesWritten());
-        assertEquals(7L, rotating.getCommandsWritten());
+        assertCounters(rotating, tempDir, 3, 7L);
 
         McfunctionCommandSink rejected = new McfunctionCommandSink(tempDir, "rejected_counters", 3);
         assertFalse(rejected.writeCommand("setblock 0 64 0 minecraft:stone\nsay nope"));
-        assertEquals(0, rejected.getFilesWritten());
-        assertEquals(0L, rejected.getCommandsWritten());
+        assertCounters(rejected, tempDir, 0, 0L);
     }
 }

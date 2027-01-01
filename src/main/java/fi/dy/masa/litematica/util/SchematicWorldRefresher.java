@@ -33,44 +33,16 @@ public class SchematicWorldRefresher implements IRangeChangeListener
     @Override
     public void updateBetweenX(int minX, int maxX)
     {
-        WorldSchematic world = SchematicWorldHandler.getSchematicWorld();
-
-        if (world != null && this.mc.world != null)
-        {
-            DataManager.getSchematicPlacementManager().setVisibleSubChunksNeedsUpdate();
-            final int xMin = Math.min(minX, maxX);
-            final int xMax = Math.max(minX, maxX);
-            final int cxMin = (xMin >> 4);
-            final int cxMax = (xMax >> 4);
-            final int minY = world.getBottomY();
-            final int maxY = world.getTopY() - 1;
-            Long2ObjectMap<ChunkSchematic> schematicChunks = world.getChunkProvider().getLoadedChunks();
-
-            for (ChunkSchematic chunk : schematicChunks.values())
-            {
-                ChunkPos pos = chunk.getPos();
-
-                // Only mark chunks that are actually rendered (if the schematic world contains more chunks)
-                if (pos.x >= cxMin && pos.x <= cxMax && chunk.isEmpty() == false &&
-                    WorldUtils.isClientChunkLoaded(this.mc.world, pos.x, pos.z))
-                {
-                    minX = Math.max( pos.x << 4      , xMin);
-                    maxX = Math.min((pos.x << 4) + 15, xMax);
-                    world.scheduleChunkRenders( minX, minY, (pos.z << 4)     ,
-                                                maxX, maxY, (pos.z << 4) + 15);
-                }
-            }
-        }
+        this.updateBetweenAxis(minX, maxX, true);
     }
 
     @Override
     public void updateBetweenY(int minY, int maxY)
     {
-        WorldSchematic world = SchematicWorldHandler.getSchematicWorld();
+        WorldSchematic world = this.prepareRangeRefresh();
 
-        if (world != null && this.mc.world != null)
+        if (world != null)
         {
-            DataManager.getSchematicPlacementManager().setVisibleSubChunksNeedsUpdate();
             Long2ObjectMap<ChunkSchematic> schematicChunks = world.getChunkProvider().getLoadedChunks();
 
             for (ChunkSchematic chunk : schematicChunks.values())
@@ -90,78 +62,99 @@ public class SchematicWorldRefresher implements IRangeChangeListener
     @Override
     public void updateBetweenZ(int minZ, int maxZ)
     {
+        this.updateBetweenAxis(minZ, maxZ, false);
+    }
+
+    private WorldSchematic prepareRangeRefresh()
+    {
         WorldSchematic world = SchematicWorldHandler.getSchematicWorld();
 
         if (world != null && this.mc.world != null)
         {
             DataManager.getSchematicPlacementManager().setVisibleSubChunksNeedsUpdate();
-            final int zMin = Math.min(minZ, maxZ);
-            final int zMax = Math.max(minZ, maxZ);
-            final int czMin = (zMin >> 4);
-            final int czMax = (zMax >> 4);
-            final int minY = world.getBottomY();
-            final int maxY = world.getTopY() - 1;
-            Long2ObjectMap<ChunkSchematic> schematicChunks = world.getChunkProvider().getLoadedChunks();
+            return world;
+        }
 
-            for (ChunkSchematic chunk : schematicChunks.values())
+        return null;
+    }
+
+    private void updateBetweenAxis(int minBound, int maxBound, boolean xAxis)
+    {
+        WorldSchematic world = this.prepareRangeRefresh();
+
+        if (world == null)
+        {
+            return;
+        }
+
+        final int blockMin = Math.min(minBound, maxBound);
+        final int blockMax = Math.max(minBound, maxBound);
+        final int chunkMin = blockMin >> 4;
+        final int chunkMax = blockMax >> 4;
+        final int minY = world.getBottomY();
+        final int maxY = world.getTopY() - 1;
+        Long2ObjectMap<ChunkSchematic> schematicChunks = world.getChunkProvider().getLoadedChunks();
+
+        for (ChunkSchematic chunk : schematicChunks.values())
+        {
+            ChunkPos pos = chunk.getPos();
+            int axisChunk = xAxis ? pos.x : pos.z;
+
+            // Only mark chunks that are actually rendered (if the schematic world contains more chunks)
+            if (axisChunk >= chunkMin && axisChunk <= chunkMax && chunk.isEmpty() == false &&
+                WorldUtils.isClientChunkLoaded(this.mc.world, pos.x, pos.z))
             {
-                ChunkPos pos = chunk.getPos();
+                int start = Math.max(axisChunk << 4, blockMin);
+                int end = Math.min((axisChunk << 4) + 15, blockMax);
 
-                // Only mark chunks that are actually rendered (if the schematic world contains more chunks)
-                if (pos.z >= czMin && pos.z <= czMax && chunk.isEmpty() == false &&
-                    WorldUtils.isClientChunkLoaded(this.mc.world, pos.x, pos.z))
+                if (xAxis)
                 {
-                    minZ = Math.max( pos.z << 4      , zMin);
-                    maxZ = Math.min((pos.z << 4) + 15, zMax);
-                    world.scheduleChunkRenders((pos.x << 4)     , minY, minZ,
-                                               (pos.x << 4) + 15, maxY, maxZ);
+                    world.scheduleChunkRenders(start, minY, pos.z << 4, end, maxY, (pos.z << 4) + 15);
+                }
+                else
+                {
+                    world.scheduleChunkRenders(pos.x << 4, minY, start, (pos.x << 4) + 15, maxY, end);
                 }
             }
         }
     }
 
-    public void markSchematicChunksForRenderUpdate(int chunkX, int chunkZ)
+    private WorldSchematic getLoadedSchematicWorld(int chunkX, int chunkZ)
     {
         WorldSchematic world = SchematicWorldHandler.getSchematicWorld();
 
-        if (world != null && this.mc.world != null)
+        if (world != null && this.mc.world != null &&
+            world.getChunkProvider().isChunkLoaded(chunkX, chunkZ) &&
+            WorldUtils.isClientChunkLoaded(this.mc.world, chunkX, chunkZ))
         {
-            if (world.getChunkProvider().isChunkLoaded(chunkX, chunkZ) &&
-                WorldUtils.isClientChunkLoaded(this.mc.world, chunkX, chunkZ))
-            {
-                world.scheduleChunkRenders(chunkX, chunkZ);
-            }
+            return world;
+        }
+
+        return null;
+    }
+
+    public void markSchematicChunksForRenderUpdate(int chunkX, int chunkZ)
+    {
+        WorldSchematic world = this.getLoadedSchematicWorld(chunkX, chunkZ);
+
+        if (world != null)
+        {
+            world.scheduleChunkRenders(chunkX, chunkZ);
         }
     }
 
     public void markSchematicChunksForRenderUpdate(int chunkX, int chunkY, int chunkZ)
     {
-        WorldSchematic world = SchematicWorldHandler.getSchematicWorld();
+        WorldSchematic world = this.getLoadedSchematicWorld(chunkX, chunkZ);
 
-        if (world != null && this.mc.world != null)
+        if (world != null)
         {
-            if (world.getChunkProvider().isChunkLoaded(chunkX, chunkZ) &&
-                WorldUtils.isClientChunkLoaded(this.mc.world, chunkX, chunkZ))
-            {
-                world.scheduleBlockRenders(chunkX, chunkY, chunkZ);
-            }
+            world.scheduleBlockRenders(chunkX, chunkY, chunkZ);
         }
     }
 
     public void markSchematicChunkForRenderUpdate(BlockPos pos)
     {
-        WorldSchematic world = SchematicWorldHandler.getSchematicWorld();
-
-        if (world != null && this.mc.world != null)
-        {
-            int chunkX = pos.getX() >> 4;
-            int chunkZ = pos.getZ() >> 4;
-
-            if (world.getChunkProvider().isChunkLoaded(chunkX, chunkZ) &&
-                WorldUtils.isClientChunkLoaded(this.mc.world, chunkX, chunkZ))
-            {
-                world.scheduleBlockRenders(chunkX, pos.getY() >> 4, chunkZ);
-            }
-        }
+        this.markSchematicChunksForRenderUpdate(pos.getX() >> 4, pos.getY() >> 4, pos.getZ() >> 4);
     }
 }

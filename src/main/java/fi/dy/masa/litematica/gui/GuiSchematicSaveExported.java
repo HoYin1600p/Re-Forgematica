@@ -69,50 +69,40 @@ public class GuiSchematicSaveExported extends GuiSchematicSaveBase
         {
             if (this.type == ButtonType.SAVE)
             {
-                File dir = this.gui.getListWidget().getCurrentDirectory();
-                String fileName = this.gui.getTextFieldText();
-
-                if (dir.isDirectory() == false)
-                {
-                    this.gui.addMessage(MessageType.ERROR, "litematica.error.schematic_save.invalid_directory", dir.getAbsolutePath());
-                    return;
-                }
-
-                if (isValidOutputFileName(dir, fileName) == false)
-                {
-                    this.gui.addMessage(MessageType.ERROR, "litematica.error.schematic_save.invalid_schematic_name", fileName);
-                    return;
-                }
-
-                if (this.gui.type == DirectoryEntryType.FILE)
-                {
-                    File inDir = this.gui.dirSource;
-                    String inFile = this.gui.inputFileName;
-                    boolean override = GuiBase.isShiftDown();
-                    boolean ignoreEntities = this.gui.checkboxIgnoreEntities.isChecked();
-                    FileType fileType = FileType.fromFile(new File(inDir, inFile));
-
-                    if (fileType == FileType.LITEMATICA_SCHEMATIC)
-                    {
-                        if (this.gui.exportType == ExportType.SCHEMATIC)
-                        {
-                            this.gui.addMessage(MessageType.ERROR, "litematica.error.schematic_export.unsupported_type", inFile);
-                        }
-                        else if (this.gui.exportType == ExportType.VANILLA)
-                        {
-                            if (WorldUtils.convertLitematicaSchematicToVanillaStructure(inDir, inFile, dir, fileName, ignoreEntities, override, this.gui))
-                            {
-                                this.gui.addMessage(MessageType.SUCCESS, "litematica.message.schematic_exported_as", fileName);
-                                this.gui.getListWidget().refreshEntries();
-                            }
-                        }
-
-                        return;
-                    }
-                }
-
-                this.gui.addMessage(MessageType.ERROR, "litematica.error.schematic_export.unsupported_type", this.gui.inputFileName);
+                this.gui.validateAndSaveTarget(ButtonListener::isValidOutputFileName, this::performExport);
             }
+        }
+
+        private void performExport()
+        {
+            File dir = this.gui.getListWidget().getCurrentDirectory();
+            String fileName = this.gui.getTextFieldText();
+
+            if (this.gui.type == DirectoryEntryType.FILE)
+            {
+                File inDir = this.gui.dirSource;
+                String inFile = this.gui.inputFileName;
+                boolean override = GuiBase.isShiftDown();
+                boolean ignoreEntities = this.gui.checkboxIgnoreEntities.isChecked();
+                FileType fileType = FileType.fromFile(new File(inDir, inFile));
+
+                if (fileType == FileType.LITEMATICA_SCHEMATIC)
+                {
+                    if (this.gui.exportType == ExportType.SCHEMATIC)
+                    {
+                        this.gui.addMessage(MessageType.ERROR, "litematica.error.schematic_export.unsupported_type", inFile);
+                    }
+                    else if (this.gui.exportType == ExportType.VANILLA &&
+                             WorldUtils.convertLitematicaSchematicToVanillaStructure(inDir, inFile, dir, fileName, ignoreEntities, override, this.gui))
+                    {
+                        this.gui.reportSavedAndRefresh("litematica.message.schematic_exported_as", fileName);
+                    }
+
+                    return;
+                }
+            }
+
+            this.gui.addMessage(MessageType.ERROR, "litematica.error.schematic_export.unsupported_type", this.gui.inputFileName);
         }
 
         private static boolean isValidOutputFileName(File dir, String fileName)

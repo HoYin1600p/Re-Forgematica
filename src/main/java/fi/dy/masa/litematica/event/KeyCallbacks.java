@@ -39,65 +39,84 @@ public class KeyCallbacks
 
         Configs.Generic.PICK_BLOCKABLE_SLOTS.setValueChangeCallback(valueChangeCallback);
 
-        Hotkeys.CLONE_SELECTION.getKeybind().setCallback(callbackHotkeys);
-        Hotkeys.EASY_PLACE_ACTIVATION.getKeybind().setCallback(callbackHotkeys);
-        Hotkeys.EXECUTE_OPERATION.getKeybind().setCallback(callbackHotkeys);
-        Hotkeys.LAYER_MODE_NEXT.getKeybind().setCallback(callbackHotkeys);
-        Hotkeys.LAYER_MODE_PREVIOUS.getKeybind().setCallback(callbackHotkeys);
-        Hotkeys.LAYER_NEXT.getKeybind().setCallback(callbackHotkeys);
-        Hotkeys.LAYER_PREVIOUS.getKeybind().setCallback(callbackHotkeys);
-        Hotkeys.LAYER_SET_HERE.getKeybind().setCallback(callbackHotkeys);
-        Hotkeys.NUDGE_SELECTION_NEGATIVE.getKeybind().setCallback(callbackHotkeys);
-        Hotkeys.NUDGE_SELECTION_POSITIVE.getKeybind().setCallback(callbackHotkeys);
-        Hotkeys.OPEN_GUI_AREA_SETTINGS.getKeybind().setCallback(callbackHotkeys);
-        Hotkeys.OPEN_GUI_LOADED_SCHEMATICS.getKeybind().setCallback(callbackHotkeys);
-        Hotkeys.OPEN_GUI_MAIN_MENU.getKeybind().setCallback(callbackHotkeys);
-        Hotkeys.OPEN_GUI_MATERIAL_LIST.getKeybind().setCallback(callbackHotkeys);
-        Hotkeys.OPEN_GUI_PLACEMENT_SETTINGS.getKeybind().setCallback(callbackHotkeys);
-        Hotkeys.OPEN_GUI_SCHEMATIC_PLACEMENTS.getKeybind().setCallback(callbackHotkeys);
-        Hotkeys.OPEN_GUI_SCHEMATIC_PROJECTS.getKeybind().setCallback(callbackHotkeys);
-        Hotkeys.OPEN_GUI_SCHEMATIC_VERIFIER.getKeybind().setCallback(callbackHotkeys);
-        Hotkeys.OPEN_GUI_SELECTION_MANAGER.getKeybind().setCallback(callbackHotkeys);
-        Hotkeys.OPEN_GUI_SETTINGS.getKeybind().setCallback(callbackHotkeys);
-        Hotkeys.PICK_BLOCK_FIRST.getKeybind().setCallback(callbackHotkeys);
-        Hotkeys.PICK_BLOCK_LAST.getKeybind().setCallback(callbackHotkeys);
         Hotkeys.PICK_BLOCK_TOGGLE.getKeybind().setCallback(new KeyCallbackToggleBooleanConfigWithMessage(Configs.Generic.PICK_BLOCK_ENABLED));
         Hotkeys.PRINTER_TOGGLE.getKeybind().setCallback(new KeyCallbackToggleBooleanConfigWithMessage(Configs.Generic.PRINTER_MODE));
-        Hotkeys.RERENDER_SCHEMATIC.getKeybind().setCallback(callbackHotkeys);
-        Hotkeys.SAVE_AREA_AS_IN_MEMORY_SCHEMATIC.getKeybind().setCallback(callbackHotkeys);
-        Hotkeys.SAVE_AREA_AS_SCHEMATIC_TO_FILE.getKeybind().setCallback(callbackHotkeys);
-        Hotkeys.SCHEMATIC_VERSION_CYCLE_NEXT.getKeybind().setCallback(callbackHotkeys);
-        Hotkeys.SCHEMATIC_VERSION_CYCLE_PREVIOUS.getKeybind().setCallback(callbackHotkeys);
-        Hotkeys.SELECTION_GROW_HOTKEY.getKeybind().setCallback(callbackHotkeys);
-        Hotkeys.SELECTION_SHRINK_HOTKEY.getKeybind().setCallback(callbackHotkeys);
-        Hotkeys.TOOL_PLACE_CORNER_1.getKeybind().setCallback(callbackHotkeys);
-        Hotkeys.TOOL_PLACE_CORNER_2.getKeybind().setCallback(callbackHotkeys);
-        Hotkeys.TOOL_SELECT_ELEMENTS.getKeybind().setCallback(callbackHotkeys);
-        Hotkeys.TOOL_SELECT_MODIFIER_BLOCK_1.getKeybind().setCallback(callbackHotkeys);
-        Hotkeys.TOOL_SELECT_MODIFIER_BLOCK_2.getKeybind().setCallback(callbackHotkeys);
-        Hotkeys.UNLOAD_CURRENT_SCHEMATIC.getKeybind().setCallback(callbackHotkeys);
 
-        Hotkeys.ADD_SELECTION_BOX.getKeybind().setCallback(callbackMessage);
-        Hotkeys.DELETE_SELECTION_BOX.getKeybind().setCallback(callbackMessage);
-        Hotkeys.EASY_PLACE_TOGGLE.getKeybind().setCallback(new KeyCallbackToggleBooleanConfigWithMessage(Configs.Generic.EASY_PLACE_MODE));
-        Hotkeys.MOVE_ENTIRE_SELECTION.getKeybind().setCallback(callbackMessage);
-        Hotkeys.SELECTION_MODE_CYCLE.getKeybind().setCallback(callbackMessage);
-        Hotkeys.SET_AREA_ORIGIN.getKeybind().setCallback(callbackMessage);
-        Hotkeys.SET_SELECTION_BOX_POSITION_1.getKeybind().setCallback(callbackMessage);
-        Hotkeys.SET_SELECTION_BOX_POSITION_2.getKeybind().setCallback(callbackMessage);
-        Hotkeys.TOGGLE_ALL_RENDERING.getKeybind().setCallback(new RenderToggle(Configs.Visuals.ENABLE_RENDERING));
-        Hotkeys.TOGGLE_AREA_SELECTION_RENDERING.getKeybind().setCallback(new KeyCallbackToggleBooleanConfigWithMessage(Configs.Visuals.ENABLE_AREA_SELECTION_RENDERING));
-        Hotkeys.TOGGLE_SCHEMATIC_RENDERING.getKeybind().setCallback(new RenderToggle(Configs.Visuals.ENABLE_SCHEMATIC_RENDERING));
-        Hotkeys.TOGGLE_INFO_OVERLAY_RENDERING.getKeybind().setCallback(new KeyCallbackToggleBooleanConfigWithMessage(Configs.InfoOverlays.BLOCK_INFO_OVERLAY_ENABLED));
-        Hotkeys.TOGGLE_OVERLAY_RENDERING.getKeybind().setCallback(new RenderToggle(Configs.Visuals.ENABLE_SCHEMATIC_OVERLAY));
-        Hotkeys.TOGGLE_OVERLAY_OUTLINE_RENDERING.getKeybind().setCallback(new RenderToggle(Configs.Visuals.SCHEMATIC_OVERLAY_ENABLE_OUTLINES));
-        Hotkeys.TOGGLE_OVERLAY_SIDE_RENDERING.getKeybind().setCallback(new RenderToggle(Configs.Visuals.SCHEMATIC_OVERLAY_ENABLE_SIDES));
-        Hotkeys.TOGGLE_PLACEMENT_RESTRICTION.getKeybind().setCallback(new KeyCallbackToggleBooleanConfigWithMessage(Configs.Generic.PLACEMENT_RESTRICTION));
-        Hotkeys.TOGGLE_PLACEMENT_BOXES_RENDERING.getKeybind().setCallback(new KeyCallbackToggleBooleanConfigWithMessage(Configs.Visuals.ENABLE_PLACEMENT_BOXES_RENDERING));
-        Hotkeys.TOGGLE_SCHEMATIC_BLOCK_RENDERING.getKeybind().setCallback(new KeyCallbackToggleBooleanConfigWithMessage(Configs.Visuals.ENABLE_SCHEMATIC_BLOCKS));
-        Hotkeys.TOGGLE_TRANSLUCENT_RENDERING.getKeybind().setCallback(new RenderToggle(Configs.Visuals.RENDER_BLOCKS_AS_TRANSLUCENT));
-        Hotkeys.TOGGLE_VERIFIER_OVERLAY_RENDERING.getKeybind().setCallback(new KeyCallbackToggleBooleanConfigWithMessage(Configs.InfoOverlays.VERIFIER_OVERLAY_ENABLED));
-        Hotkeys.TOOL_ENABLED_TOGGLE.getKeybind().setCallback(new KeyCallbackToggleBooleanConfigWithMessage(Configs.Generic.TOOL_ITEM_ENABLED));
+        bindCallback(callbackHotkeys,
+                Hotkeys.CLONE_SELECTION,
+                Hotkeys.EASY_PLACE_ACTIVATION,
+                Hotkeys.EXECUTE_OPERATION,
+                Hotkeys.LAYER_MODE_NEXT,
+                Hotkeys.LAYER_MODE_PREVIOUS,
+                Hotkeys.LAYER_NEXT,
+                Hotkeys.LAYER_PREVIOUS,
+                Hotkeys.LAYER_SET_HERE,
+                Hotkeys.NUDGE_SELECTION_NEGATIVE,
+                Hotkeys.NUDGE_SELECTION_POSITIVE,
+                Hotkeys.OPEN_GUI_AREA_SETTINGS,
+                Hotkeys.OPEN_GUI_LOADED_SCHEMATICS,
+                Hotkeys.OPEN_GUI_MAIN_MENU,
+                Hotkeys.OPEN_GUI_MATERIAL_LIST,
+                Hotkeys.OPEN_GUI_PLACEMENT_SETTINGS,
+                Hotkeys.OPEN_GUI_SCHEMATIC_PLACEMENTS,
+                Hotkeys.OPEN_GUI_SCHEMATIC_PROJECTS,
+                Hotkeys.OPEN_GUI_SCHEMATIC_VERIFIER,
+                Hotkeys.OPEN_GUI_SELECTION_MANAGER,
+                Hotkeys.OPEN_GUI_SETTINGS,
+                Hotkeys.PICK_BLOCK_FIRST,
+                Hotkeys.PICK_BLOCK_LAST,
+                Hotkeys.RERENDER_SCHEMATIC,
+                Hotkeys.SAVE_AREA_AS_IN_MEMORY_SCHEMATIC,
+                Hotkeys.SAVE_AREA_AS_SCHEMATIC_TO_FILE,
+                Hotkeys.SCHEMATIC_VERSION_CYCLE_NEXT,
+                Hotkeys.SCHEMATIC_VERSION_CYCLE_PREVIOUS,
+                Hotkeys.SELECTION_GROW_HOTKEY,
+                Hotkeys.SELECTION_SHRINK_HOTKEY,
+                Hotkeys.TOOL_PLACE_CORNER_1,
+                Hotkeys.TOOL_PLACE_CORNER_2,
+                Hotkeys.TOOL_SELECT_ELEMENTS,
+                Hotkeys.TOOL_SELECT_MODIFIER_BLOCK_1,
+                Hotkeys.TOOL_SELECT_MODIFIER_BLOCK_2,
+                Hotkeys.UNLOAD_CURRENT_SCHEMATIC);
+
+        bindCallback(callbackMessage,
+                Hotkeys.ADD_SELECTION_BOX,
+                Hotkeys.DELETE_SELECTION_BOX,
+                Hotkeys.MOVE_ENTIRE_SELECTION,
+                Hotkeys.SELECTION_MODE_CYCLE,
+                Hotkeys.SET_AREA_ORIGIN,
+                Hotkeys.SET_SELECTION_BOX_POSITION_1,
+                Hotkeys.SET_SELECTION_BOX_POSITION_2);
+
+        bindToggle(Hotkeys.EASY_PLACE_TOGGLE, Configs.Generic.EASY_PLACE_MODE, false);
+        bindToggle(Hotkeys.TOGGLE_ALL_RENDERING, Configs.Visuals.ENABLE_RENDERING, true);
+        bindToggle(Hotkeys.TOGGLE_AREA_SELECTION_RENDERING, Configs.Visuals.ENABLE_AREA_SELECTION_RENDERING, false);
+        bindToggle(Hotkeys.TOGGLE_SCHEMATIC_RENDERING, Configs.Visuals.ENABLE_SCHEMATIC_RENDERING, true);
+        bindToggle(Hotkeys.TOGGLE_INFO_OVERLAY_RENDERING, Configs.InfoOverlays.BLOCK_INFO_OVERLAY_ENABLED, false);
+        bindToggle(Hotkeys.TOGGLE_OVERLAY_RENDERING, Configs.Visuals.ENABLE_SCHEMATIC_OVERLAY, true);
+        bindToggle(Hotkeys.TOGGLE_OVERLAY_OUTLINE_RENDERING, Configs.Visuals.SCHEMATIC_OVERLAY_ENABLE_OUTLINES, true);
+        bindToggle(Hotkeys.TOGGLE_OVERLAY_SIDE_RENDERING, Configs.Visuals.SCHEMATIC_OVERLAY_ENABLE_SIDES, true);
+        bindToggle(Hotkeys.TOGGLE_PLACEMENT_RESTRICTION, Configs.Generic.PLACEMENT_RESTRICTION, false);
+        bindToggle(Hotkeys.TOGGLE_PLACEMENT_BOXES_RENDERING, Configs.Visuals.ENABLE_PLACEMENT_BOXES_RENDERING, false);
+        bindToggle(Hotkeys.TOGGLE_SCHEMATIC_BLOCK_RENDERING, Configs.Visuals.ENABLE_SCHEMATIC_BLOCKS, false);
+        bindToggle(Hotkeys.TOGGLE_TRANSLUCENT_RENDERING, Configs.Visuals.RENDER_BLOCKS_AS_TRANSLUCENT, true);
+        bindToggle(Hotkeys.TOGGLE_VERIFIER_OVERLAY_RENDERING, Configs.InfoOverlays.VERIFIER_OVERLAY_ENABLED, false);
+        bindToggle(Hotkeys.TOOL_ENABLED_TOGGLE, Configs.Generic.TOOL_ITEM_ENABLED, false);
+    }
+
+    private static void bindCallback(IHotkeyCallback callback, IHotkey... hotkeys)
+    {
+        for (IHotkey hotkey : hotkeys)
+        {
+            hotkey.getKeybind().setCallback(callback);
+        }
+    }
+
+    private static void bindToggle(IHotkey hotkey, IConfigBoolean config, boolean refreshWorld)
+    {
+        hotkey.getKeybind().setCallback(refreshWorld
+                ? new RenderToggle(config)
+                : new KeyCallbackToggleBooleanConfigWithMessage(config));
     }
 
     private static class ValueChangeCallback implements IValueChangeCallback<ConfigString>

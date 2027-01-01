@@ -19,6 +19,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ServerStorageScopeIdentityTest
 {
+    private static final String SAMPLE_ID = "11111111-2222-3333-4444-555555555555";
+
     @TempDir
     Path tempDir;
 
@@ -26,6 +28,31 @@ class ServerStorageScopeIdentityTest
     void setUp()
     {
         ServerStorageScopeIdentity.resetForTesting();
+    }
+
+    private Path writeConfig(String fileName, String id, String name, java.nio.charset.Charset charset) throws IOException
+    {
+        Path configFile = tempDir.resolve(fileName);
+        String content = "serverStorageScopeId=" + id + "\nserverStorageScopeName=" + name + "\n";
+        Files.writeString(configFile, content, charset);
+        return configFile;
+    }
+
+    private static void assertValidUuid(String scope)
+    {
+        assertEquals(UUID.fromString(scope).toString(), scope);
+    }
+
+    private void assertScopeResolvesWithoutRewrite(
+            String fileName,
+            String name,
+            java.nio.charset.Charset charset,
+            String expectedScope) throws IOException
+    {
+        Path configFile = writeConfig(fileName, SAMPLE_ID, name, charset);
+        byte[] originalBytes = Files.readAllBytes(configFile);
+        assertEquals(expectedScope, ServerStorageScopeIdentity.loadOrCreateScope(configFile));
+        assertArrayEquals(originalBytes, Files.readAllBytes(configFile));
     }
 
     @Test
@@ -63,97 +90,51 @@ class ServerStorageScopeIdentityTest
     @Test
     void customScopeNameIsLowercasedAndReturned() throws IOException
     {
-        Path configFile = tempDir.resolve("forgematica-server.properties");
-        String content = "serverStorageScopeId=11111111-2222-3333-4444-555555555555\n"
-                + "serverStorageScopeName=Vault_Main-01\n";
-        Files.writeString(configFile, content, StandardCharsets.UTF_8);
-
-        String scope = ServerStorageScopeIdentity.loadOrCreateScope(configFile);
-
-        assertEquals("vault_main-01", scope);
-        assertEquals(content, Files.readString(configFile, StandardCharsets.UTF_8));
+        assertScopeResolvesWithoutRewrite("forgematica-server.properties", "Vault_Main-01", StandardCharsets.UTF_8, "vault_main-01");
     }
 
     @Test
     void oversizeScopeNameCharsFallsBackToIdWithoutOverwritingFile() throws IOException
     {
-        Path configFile = tempDir.resolve("forgematica-server.properties");
-        String id = "11111111-2222-3333-4444-555555555555";
-        String tooLong = "a".repeat(ServerScopePacket.MAX_SCOPE_CHARS + 1);
-        String content = "serverStorageScopeId=" + id + "\nserverStorageScopeName=" + tooLong + "\n";
-        Files.writeString(configFile, content, StandardCharsets.UTF_8);
-
-        String scope = ServerStorageScopeIdentity.loadOrCreateScope(configFile);
-
-        assertEquals(id, scope);
-        assertEquals(content, Files.readString(configFile, StandardCharsets.UTF_8));
+        assertScopeResolvesWithoutRewrite("forgematica-server.properties",
+                "a".repeat(ServerScopePacket.MAX_SCOPE_CHARS + 1), StandardCharsets.UTF_8, SAMPLE_ID);
     }
 
     @Test
     void oversizeScopeNameUtf8BytesFallsBackToIdWithoutOverwritingFile() throws IOException
     {
-        Path configFile = tempDir.resolve("forgematica-server.properties");
-        String id = "11111111-2222-3333-4444-555555555555";
         // 65 chars of U+00E9 = 130 UTF-8 bytes (> 128), even though char length <= 128.
-        String tooManyBytes = "\u00e9".repeat(65);
-        String content = "serverStorageScopeId=" + id + "\nserverStorageScopeName=" + tooManyBytes + "\n";
-        Files.writeString(configFile, content, StandardCharsets.UTF_8);
-        byte[] originalBytes = Files.readAllBytes(configFile);
-
-        String scope = ServerStorageScopeIdentity.loadOrCreateScope(configFile);
-
-        assertEquals(id, scope);
-        assertArrayEquals(originalBytes, Files.readAllBytes(configFile));
+        assertScopeResolvesWithoutRewrite("forgematica-server.properties",
+                "\u00e9".repeat(65), StandardCharsets.UTF_8, SAMPLE_ID);
     }
 
     @Test
     void utf8NonAsciiScopeNamesRoundTripCleanly() throws IOException
     {
-        String id = "11111111-2222-3333-4444-555555555555";
         String[] names = {"caf\u00e9", "\u6771\u4eac"};
-
         for (int i = 0; i < names.length; i++)
         {
-            Path configFile = tempDir.resolve("utf8-" + i + ".properties");
-            String content = "serverStorageScopeId=" + id + "\nserverStorageScopeName=" + names[i] + "\n";
-            Files.writeString(configFile, content, StandardCharsets.UTF_8);
-            byte[] originalBytes = Files.readAllBytes(configFile);
-
-            String scope = ServerStorageScopeIdentity.loadOrCreateScope(configFile);
-
-            assertEquals(names[i], scope);
-            assertArrayEquals(originalBytes, Files.readAllBytes(configFile));
+            assertScopeResolvesWithoutRewrite("utf8-" + i + ".properties", names[i], StandardCharsets.UTF_8, names[i]);
         }
     }
 
     @Test
     void lowercasingUtf8ExpansionFallsBackToIdWithoutOverwritingFile() throws IOException
     {
-        Path configFile = tempDir.resolve("expansion.properties");
-        String id = "11111111-2222-3333-4444-555555555555";
         // 64 chars of U+0130 = 128 UTF-8 bytes (valid raw), but toLowerCase(ROOT) yields 64 * "i\u0307" = 192 UTF-8 bytes.
-        String expandsOnLower = "\u0130".repeat(64);
-        String content = "serverStorageScopeId=" + id + "\nserverStorageScopeName=" + expandsOnLower + "\n";
-        Files.writeString(configFile, content, StandardCharsets.UTF_8);
-        byte[] originalBytes = Files.readAllBytes(configFile);
-
-        String scope = ServerStorageScopeIdentity.loadOrCreateScope(configFile);
-
-        assertEquals(id, scope);
-        assertArrayEquals(originalBytes, Files.readAllBytes(configFile));
+        assertScopeResolvesWithoutRewrite("expansion.properties",
+                "\u0130".repeat(64), StandardCharsets.UTF_8, SAMPLE_ID);
     }
 
     @Test
     void invalidScopeIdIsRegeneratedAndPersisted() throws IOException
     {
-        Path configFile = tempDir.resolve("invalid-id.properties");
-        String invalidId = "x".repeat(ServerScopePacket.MAX_SCOPE_CHARS + 1);
-        Files.writeString(configFile, "serverStorageScopeId=" + invalidId + "\nserverStorageScopeName=\n", StandardCharsets.UTF_8);
+        Path configFile = writeConfig("invalid-id.properties",
+                "x".repeat(ServerScopePacket.MAX_SCOPE_CHARS + 1), "", StandardCharsets.UTF_8);
 
         String scope = ServerStorageScopeIdentity.loadOrCreateScope(configFile);
 
-        UUID parsed = UUID.fromString(scope);
-        assertEquals(parsed.toString(), scope);
+        assertValidUuid(scope);
         Properties props = loadProperties(configFile);
         assertEquals(scope, props.getProperty("serverStorageScopeId").toLowerCase());
     }
@@ -162,63 +143,38 @@ class ServerStorageScopeIdentityTest
     void missingScopeNameIsAddedAndPersistedWithoutChangingExistingId() throws IOException
     {
         Path configFile = tempDir.resolve("missing-name.properties");
-        String id = "11111111-2222-3333-4444-555555555555";
-        Files.writeString(configFile, "serverStorageScopeId=" + id + "\n", StandardCharsets.UTF_8);
+        Files.writeString(configFile, "serverStorageScopeId=" + SAMPLE_ID + "\n", StandardCharsets.UTF_8);
 
         String scope = ServerStorageScopeIdentity.loadOrCreateScope(configFile);
 
-        assertEquals(id, scope);
+        assertEquals(SAMPLE_ID, scope);
         Properties props = loadProperties(configFile);
-        assertEquals(id, props.getProperty("serverStorageScopeId"));
+        assertEquals(SAMPLE_ID, props.getProperty("serverStorageScopeId"));
         assertEquals("", props.getProperty("serverStorageScopeName"));
     }
 
     @Test
     void unicodeWhitespaceScopeIsRejected() throws IOException
     {
-        String id = "11111111-2222-3333-4444-555555555555";
+        assertScopeResolvesWithoutRewrite("unicode-ws-name.properties", "\u2003", StandardCharsets.UTF_8, SAMPLE_ID);
 
-        Path blankNameFile = tempDir.resolve("unicode-ws-name.properties");
-        String blankNameContent = "serverStorageScopeId=" + id + "\nserverStorageScopeName=\u2003\n";
-        Files.writeString(blankNameFile, blankNameContent, StandardCharsets.UTF_8);
-        byte[] originalBytes = Files.readAllBytes(blankNameFile);
-        assertEquals(id, ServerStorageScopeIdentity.loadOrCreateScope(blankNameFile));
-        assertArrayEquals(originalBytes, Files.readAllBytes(blankNameFile));
-
-        Path blankIdFile = tempDir.resolve("unicode-ws-id.properties");
-        Files.writeString(blankIdFile, "serverStorageScopeId=\u2003\nserverStorageScopeName=\n", StandardCharsets.UTF_8);
-        String regenerated = ServerStorageScopeIdentity.loadOrCreateScope(blankIdFile);
-        UUID parsed = UUID.fromString(regenerated);
-        assertEquals(parsed.toString(), regenerated);
+        Path blankIdFile = writeConfig("unicode-ws-id.properties", "\u2003", "", StandardCharsets.UTF_8);
+        assertValidUuid(ServerStorageScopeIdentity.loadOrCreateScope(blankIdFile));
     }
 
     @Test
     void iso88591FallbackReadsLegacyLatin1ScopeNameWithoutOverwritingFile() throws IOException
     {
-        Path configFile = tempDir.resolve("latin1.properties");
-        String id = "11111111-2222-3333-4444-555555555555";
-        String content = "serverStorageScopeId=" + id + "\nserverStorageScopeName=caf\u00e9\n";
-        Files.writeString(configFile, content, StandardCharsets.ISO_8859_1);
-        byte[] originalBytes = Files.readAllBytes(configFile);
-
-        String scope = ServerStorageScopeIdentity.loadOrCreateScope(configFile);
-
-        assertEquals("caf\u00e9", scope);
-        assertArrayEquals(originalBytes, Files.readAllBytes(configFile));
+        assertScopeResolvesWithoutRewrite("latin1.properties", "caf\u00e9", StandardCharsets.ISO_8859_1, "caf\u00e9");
     }
 
     @Test
     void malformedUnicodeEscapeReturnsFallbackUuidWithoutOverwritingFile() throws IOException
     {
-        Path configFile = tempDir.resolve("forgematica-server.properties");
-        String badContent = "serverStorageScopeId=\\uZZZZ\nserverStorageScopeName=bad\n";
-        Files.writeString(configFile, badContent, StandardCharsets.UTF_8);
+        Path configFile = writeConfig("forgematica-server.properties", "\\uZZZZ", "bad", StandardCharsets.UTF_8);
         byte[] originalBytes = Files.readAllBytes(configFile);
 
-        String scope = ServerStorageScopeIdentity.loadOrCreateScope(configFile);
-
-        UUID parsed = UUID.fromString(scope);
-        assertEquals(parsed.toString(), scope);
+        assertValidUuid(ServerStorageScopeIdentity.loadOrCreateScope(configFile));
         assertArrayEquals(originalBytes, Files.readAllBytes(configFile));
     }
 
@@ -228,10 +184,7 @@ class ServerStorageScopeIdentityTest
         Path dirAsFile = tempDir.resolve("forgematica-server.properties");
         Files.createDirectory(dirAsFile);
 
-        String scope = ServerStorageScopeIdentity.loadOrCreateScope(dirAsFile);
-
-        UUID parsed = UUID.fromString(scope);
-        assertEquals(parsed.toString(), scope);
+        assertValidUuid(ServerStorageScopeIdentity.loadOrCreateScope(dirAsFile));
         assertTrue(Files.isDirectory(dirAsFile));
     }
 

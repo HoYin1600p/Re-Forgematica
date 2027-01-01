@@ -147,6 +147,31 @@ public class TaskScheduler
     }
 
     @Nullable
+    private Throwable finishEntryRun(TaskEntry entry, boolean finished, @Nullable Throwable failure)
+    {
+        boolean shouldStop = false;
+        boolean wasCancelled = false;
+
+        synchronized (this)
+        {
+            if (entry.state == TaskLifecycleState.CANCELLED || (finished && entry.state == TaskLifecycleState.RUNNING))
+            {
+                wasCancelled = (entry.state == TaskLifecycleState.CANCELLED);
+                this.removeEntryIdentity(this.tasks, entry);
+                entry.state = TaskLifecycleState.STOPPED;
+                this.terminatingTasks.add(entry.task);
+                shouldStop = true;
+            }
+            else if (entry.state == TaskLifecycleState.RUNNING)
+            {
+                entry.state = TaskLifecycleState.PENDING;
+            }
+        }
+
+        return shouldStop ? this.terminateTask(entry.task, wasCancelled, failure) : null;
+    }
+
+    @Nullable
     private Throwable initializeEntry(TaskEntry entry)
     {
         synchronized (this)
@@ -170,31 +195,7 @@ public class TaskScheduler
             failure = t;
         }
 
-        boolean shouldStop = false;
-        boolean wasCancelled = false;
-
-        synchronized (this)
-        {
-            if (entry.state == TaskLifecycleState.CANCELLED || failure != null)
-            {
-                wasCancelled = (entry.state == TaskLifecycleState.CANCELLED);
-                this.removeEntryIdentity(this.tasks, entry);
-                entry.state = TaskLifecycleState.STOPPED;
-                this.terminatingTasks.add(entry.task);
-                shouldStop = true;
-            }
-            else if (entry.state == TaskLifecycleState.RUNNING)
-            {
-                entry.state = TaskLifecycleState.PENDING;
-            }
-        }
-
-        if (shouldStop)
-        {
-            return this.terminateTask(entry.task, wasCancelled, failure);
-        }
-
-        return null;
+        return this.finishEntryRun(entry, failure != null, failure);
     }
 
     @Nullable
@@ -235,41 +236,20 @@ public class TaskScheduler
             failure = t;
         }
 
-        boolean shouldStop = false;
-        boolean wasCancelled = false;
+        return this.finishEntryRun(entry, finished, failure);
+    }
 
-        synchronized (this)
+    private boolean hasMatchingLiveTask(List<TaskEntry> list, Class<? extends ITask> clazz)
+    {
+        for (TaskEntry entry : list)
         {
-            if (entry.state == TaskLifecycleState.CANCELLED)
+            if (this.isLive(entry) && clazz.equals(entry.task.getClass()))
             {
-                wasCancelled = true;
-                this.removeEntryIdentity(this.tasks, entry);
-                entry.state = TaskLifecycleState.STOPPED;
-                this.terminatingTasks.add(entry.task);
-                shouldStop = true;
-            }
-            else if (entry.state == TaskLifecycleState.RUNNING)
-            {
-                if (finished)
-                {
-                    this.removeEntryIdentity(this.tasks, entry);
-                    entry.state = TaskLifecycleState.STOPPED;
-                    this.terminatingTasks.add(entry.task);
-                    shouldStop = true;
-                }
-                else
-                {
-                    entry.state = TaskLifecycleState.PENDING;
-                }
+                return true;
             }
         }
 
-        if (shouldStop)
-        {
-            return this.terminateTask(entry.task, wasCancelled, failure);
-        }
-
-        return null;
+        return false;
     }
 
     public boolean hasTask(Class<? extends ITask> clazz)
@@ -281,23 +261,7 @@ public class TaskScheduler
 
         synchronized (this)
         {
-            for (TaskEntry entry : this.tasks)
-            {
-                if (this.isLive(entry) && clazz.equals(entry.task.getClass()))
-                {
-                    return true;
-                }
-            }
-
-            for (TaskEntry entry : this.tasksToAdd)
-            {
-                if (this.isLive(entry) && clazz.equals(entry.task.getClass()))
-                {
-                    return true;
-                }
-            }
-
-            return false;
+            return this.hasMatchingLiveTask(this.tasks, clazz) || this.hasMatchingLiveTask(this.tasksToAdd, clazz);
         }
     }
 
@@ -319,6 +283,18 @@ public class TaskScheduler
         }
     }
 
+    private boolean isRemovableState(TaskEntry entry)
+    {
+        return entry.state == TaskLifecycleState.UNINITIALIZED || entry.state == TaskLifecycleState.PENDING;
+    }
+
+    private void markStopped(TaskEntry entry, List<ITask> toStop)
+    {
+        entry.state = TaskLifecycleState.STOPPED;
+        this.terminatingTasks.add(entry.task);
+        toStop.add(entry.task);
+    }
+
     public boolean removeTask(ITask task)
     {
         if (task == null)
@@ -326,7 +302,7 @@ public class TaskScheduler
             return false;
         }
 
-        List<ITask> toStop = null;
+        List<ITask> toStop = new ArrayList<>(1);
         boolean removed = false;
 
         synchronized (this)
@@ -343,19 +319,11 @@ public class TaskScheduler
                         entry.state = TaskLifecycleState.CANCELLED;
                         removed = true;
                     }
-                    else if (entry.state == TaskLifecycleState.UNINITIALIZED || entry.state == TaskLifecycleState.PENDING)
+                    else if (this.isRemovableState(entry))
                     {
                         this.tasks.remove(i);
-                        entry.state = TaskLifecycleState.STOPPED;
-                        this.terminatingTasks.add(entry.task);
+                        this.markStopped(entry, toStop);
                         removed = true;
-
-                        if (toStop == null)
-                        {
-                            toStop = new ArrayList<>(1);
-                        }
-
-                        toStop.add(entry.task);
                     }
                 }
             }
@@ -369,23 +337,15 @@ public class TaskScheduler
                     this.tasksToAdd.remove(i);
                     removed = true;
 
-                    if (entry.state == TaskLifecycleState.UNINITIALIZED || entry.state == TaskLifecycleState.PENDING)
+                    if (this.isRemovableState(entry))
                     {
-                        entry.state = TaskLifecycleState.STOPPED;
-                        this.terminatingTasks.add(entry.task);
-
-                        if (toStop == null)
-                        {
-                            toStop = new ArrayList<>(1);
-                        }
-
-                        toStop.add(entry.task);
+                        this.markStopped(entry, toStop);
                     }
                 }
             }
         }
 
-        if (toStop != null)
+        if (toStop.isEmpty() == false)
         {
             this.stopTasksBatch(toStop, true);
         }
@@ -409,22 +369,18 @@ public class TaskScheduler
                 {
                     entry.state = TaskLifecycleState.CANCELLED;
                 }
-                else if (entry.state == TaskLifecycleState.UNINITIALIZED || entry.state == TaskLifecycleState.PENDING)
+                else if (this.isRemovableState(entry))
                 {
-                    entry.state = TaskLifecycleState.STOPPED;
-                    this.terminatingTasks.add(entry.task);
-                    toStop.add(entry.task);
+                    this.markStopped(entry, toStop);
                     activeIterator.remove();
                 }
             }
 
             for (TaskEntry entry : this.tasksToAdd)
             {
-                if (entry.state == TaskLifecycleState.UNINITIALIZED || entry.state == TaskLifecycleState.PENDING)
+                if (this.isRemovableState(entry))
                 {
-                    entry.state = TaskLifecycleState.STOPPED;
-                    this.terminatingTasks.add(entry.task);
-                    toStop.add(entry.task);
+                    this.markStopped(entry, toStop);
                 }
             }
 

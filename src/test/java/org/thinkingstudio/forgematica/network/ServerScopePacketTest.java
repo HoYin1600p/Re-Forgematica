@@ -12,6 +12,7 @@ import org.junit.jupiter.api.Test;
 import java.lang.reflect.Constructor;
 import java.nio.charset.StandardCharsets;
 import java.util.UUID;
+import java.util.function.Consumer;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -20,6 +21,30 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ServerScopePacketTest
 {
+    private static void withPacketBuf(Consumer<PacketByteBuf> action)
+    {
+        ByteBuf raw = Unpooled.buffer();
+        try
+        {
+            action.accept(new PacketByteBuf(raw));
+        }
+        finally
+        {
+            raw.release();
+        }
+    }
+
+    private static void assertRejectedSymmetrically(String scope)
+    {
+        assertFalse(ServerScopePacket.isValidScopeLength(scope));
+        withPacketBuf(buf ->
+        {
+            assertThrows(IllegalArgumentException.class, () -> ServerScopePacket.encode(new ServerScopePacket(scope), buf));
+            buf.writeString(scope);
+            assertThrows(DecoderException.class, () -> ServerScopePacket.decode(buf));
+        });
+    }
+
     @Test
     void roundTripValidScopes()
     {
@@ -34,18 +59,12 @@ class ServerScopePacketTest
         for (String scope : scopes)
         {
             assertTrue(ServerScopePacket.isValidScopeLength(scope));
-            ByteBuf raw = Unpooled.buffer();
-            try
+            withPacketBuf(buf ->
             {
-                PacketByteBuf buf = new PacketByteBuf(raw);
                 ServerScopePacket.encode(new ServerScopePacket(scope), buf);
                 ServerScopePacket decoded = ServerScopePacket.decode(buf);
                 assertEquals(scope, decoded.getScope());
-            }
-            finally
-            {
-                raw.release();
-            }
+            });
         }
     }
 
@@ -55,62 +74,25 @@ class ServerScopePacketTest
         assertFalse(ServerScopePacket.isValidScopeLength(null));
         assertFalse(ServerScopePacket.isValidScopeLength(""));
 
-        ByteBuf raw = Unpooled.buffer();
-        try
+        withPacketBuf(buf ->
         {
-            PacketByteBuf buf = new PacketByteBuf(raw);
             assertThrows(IllegalArgumentException.class, () -> ServerScopePacket.encode(new ServerScopePacket(null), buf));
             assertThrows(IllegalArgumentException.class, () -> ServerScopePacket.encode(new ServerScopePacket(""), buf));
-        }
-        finally
-        {
-            raw.release();
-        }
+        });
     }
 
     @Test
     void rejects129AsciiCharsSymmetrically()
     {
-        String tooLong = "a".repeat(ServerScopePacket.MAX_SCOPE_CHARS + 1);
-        assertFalse(ServerScopePacket.isValidScopeLength(tooLong));
-
-        ByteBuf raw = Unpooled.buffer();
-        try
-        {
-            PacketByteBuf buf = new PacketByteBuf(raw);
-            assertThrows(IllegalArgumentException.class, () -> ServerScopePacket.encode(new ServerScopePacket(tooLong), buf));
-
-            buf.writeString(tooLong);
-            assertThrows(DecoderException.class, () -> ServerScopePacket.decode(buf));
-        }
-        finally
-        {
-            raw.release();
-        }
+        assertRejectedSymmetrically("a".repeat(ServerScopePacket.MAX_SCOPE_CHARS + 1));
     }
 
     @Test
     void rejectsWhitespaceOnlyScopes()
     {
-        String[] blanks = {" ", "   ", "\t  \n", "\u2003", " \u2003 "};
-
-        for (String blank : blanks)
+        for (String blank : new String[]{" ", "   ", "\t  \n", "\u2003", " \u2003 "})
         {
-            assertFalse(ServerScopePacket.isValidScopeLength(blank));
-
-            ByteBuf raw = Unpooled.buffer();
-            try
-            {
-                PacketByteBuf buf = new PacketByteBuf(raw);
-                assertThrows(IllegalArgumentException.class, () -> ServerScopePacket.encode(new ServerScopePacket(blank), buf));
-
-                buf.writeString(blank);
-                assertThrows(DecoderException.class, () -> ServerScopePacket.decode(buf));
-            }
-            finally
-            {
-                raw.release();
-            }
+            assertRejectedSymmetrically(blank);
         }
     }
 
@@ -134,37 +116,16 @@ class ServerScopePacketTest
         String multibyte = "\u00e9".repeat(65);
         assertTrue(multibyte.length() <= ServerScopePacket.MAX_SCOPE_CHARS);
         assertTrue(multibyte.getBytes(StandardCharsets.UTF_8).length > ServerScopePacket.MAX_SCOPE_UTF8_BYTES);
-        assertFalse(ServerScopePacket.isValidScopeLength(multibyte));
-
-        ByteBuf raw = Unpooled.buffer();
-        try
-        {
-            PacketByteBuf buf = new PacketByteBuf(raw);
-            assertThrows(IllegalArgumentException.class, () -> ServerScopePacket.encode(new ServerScopePacket(multibyte), buf));
-
-            // Also verify decode rejects it if a peer bypassed encode checks.
-            buf.writeString(multibyte);
-            assertThrows(DecoderException.class, () -> ServerScopePacket.decode(buf));
-        }
-        finally
-        {
-            raw.release();
-        }
+        assertRejectedSymmetrically(multibyte);
     }
 
     @Test
     void decodeRejectsEmptyString()
     {
-        ByteBuf raw = Unpooled.buffer();
-        try
+        withPacketBuf(buf ->
         {
-            PacketByteBuf buf = new PacketByteBuf(raw);
             buf.writeString("");
             assertThrows(DecoderException.class, () -> ServerScopePacket.decode(buf));
-        }
-        finally
-        {
-            raw.release();
-        }
+        });
     }
 }
