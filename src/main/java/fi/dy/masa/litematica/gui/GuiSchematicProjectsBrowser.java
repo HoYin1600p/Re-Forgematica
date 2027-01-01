@@ -80,25 +80,14 @@ public class GuiSchematicProjectsBrowser extends GuiListBase<DirectoryEntry, Wid
             x += this.createButton(x, y, false, ButtonListener.Type.CLOSE_PROJECT);
         }
 
-        ButtonListenerChangeMenu.ButtonType type = ButtonListenerChangeMenu.ButtonType.MAIN_MENU;
-        String label = StringUtils.translate(type.getLabelKey());
-        int buttonWidth = this.getStringWidth(label) + 20;
-        this.addButton(new ButtonGeneric(this.width - buttonWidth - 10, y, buttonWidth, 20, label), new ButtonListenerChangeMenu(type, null));
+        GuiNavigationHelper.addMainMenuButton(this.width, y, 20, 10, null, this::getStringWidth, this::addButton);
     }
 
     private int createButton(int x, int y, boolean rightAlign, ButtonListener.Type type)
     {
-        ButtonGeneric button = new ButtonGeneric(x, y, -1, rightAlign, type.getTranslationKey());
-        String hover = type.getHoverText();
-
-        if (hover != null)
-        {
-            button.setHoverStrings(hover);
-        }
-
-        this.addButton(button, new ButtonListener(type, this));
-
-        return button.getWidth() + 2;
+        return GuiNavigationHelper.addHoverButton(
+                x, y, rightAlign, type.getTranslationKey(), type.getHoverText(),
+                new ButtonListener(type, this), this::addButton);
     }
 
     private void reCreateGuiElements()

@@ -204,35 +204,12 @@ public class TaskFillArea extends TaskProcessChunkMultiPhase
 
         for (Box box : boxes)
         {
-            final int rangeMin = range.getLayerMin();
-            final int rangeMax = range.getLayerMax();
-            int boxMinX = Math.min(box.getPos1().getX(), box.getPos2().getX());
-            int boxMinY = Math.min(box.getPos1().getY(), box.getPos2().getY());
-            int boxMinZ = Math.min(box.getPos1().getZ(), box.getPos2().getZ());
-            int boxMaxX = Math.max(box.getPos1().getX(), box.getPos2().getX());
-            int boxMaxY = Math.max(box.getPos1().getY(), box.getPos2().getY());
-            int boxMaxZ = Math.max(box.getPos1().getZ(), box.getPos2().getZ());
+            IntBoundingBox clamped = fi.dy.masa.litematica.util.PositionUtils.clampBoxToLayerRange(box, range);
 
-            switch (range.getAxis())
+            if (clamped != null)
             {
-                case X:
-                    if (rangeMax < boxMinX || rangeMin > boxMaxX) { continue; }
-                    boxMinX = Math.max(boxMinX, rangeMin);
-                    boxMaxX = Math.min(boxMaxX, rangeMax);
-                    break;
-                case Y:
-                    if (rangeMax < boxMinY || rangeMin > boxMaxY) { continue; }
-                    boxMinY = Math.max(boxMinY, rangeMin);
-                    boxMaxY = Math.min(boxMaxY, rangeMax);
-                    break;
-                case Z:
-                    if (rangeMax < boxMinZ || rangeMin > boxMaxZ) { continue; }
-                    boxMinZ = Math.max(boxMinZ, rangeMin);
-                    boxMaxZ = Math.min(boxMaxZ, rangeMax);
-                    break;
+                consumer.accept(new ChunkPos(clamped.minX >> 4, clamped.minZ >> 4), clamped);
             }
-
-            consumer.accept(new ChunkPos(boxMinX >> 4, boxMinZ >> 4), new IntBoundingBox(boxMinX, boxMinY, boxMinZ, boxMaxX, boxMaxY, boxMaxZ));
         }
     }
 

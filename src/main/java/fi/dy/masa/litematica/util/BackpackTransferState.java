@@ -288,35 +288,7 @@ public final class BackpackTransferState
             boolean cursorEmpty,
             boolean identityVerified)
     {
-        if (this.phase == Phase.FAILED_MANUAL_RECOVERY)
-        {
-            return CloseAction.REFUSE_MANUAL_RECOVERY;
-        }
-
-        if (handlerOpen == false)
-        {
-            if (cursorEmpty == false)
-            {
-                this.phase = Phase.FAILED_MANUAL_RECOVERY;
-                return CloseAction.REFUSE_MANUAL_RECOVERY;
-            }
-
-            this.hasOwnedHandler = false;
-            this.ownedSyncId = NO_SYNC_ID;
-            this.phase = Phase.WAITING_FOR_NEXT;
-            return CloseAction.NO_CLOSE_NEEDED;
-        }
-
-        if (identityVerified && this.canCloseHandler(currentSyncId, cursorEmpty))
-        {
-            this.hasOwnedHandler = false;
-            this.ownedSyncId = NO_SYNC_ID;
-            this.phase = Phase.WAITING_FOR_NEXT;
-            return CloseAction.CLOSE_OWNED_HANDLER;
-        }
-
-        this.phase = Phase.FAILED_MANUAL_RECOVERY;
-        return CloseAction.REFUSE_MANUAL_RECOVERY;
+        return this.resolveCloseAction(handlerOpen, currentSyncId, cursorEmpty, identityVerified, Phase.WAITING_FOR_NEXT, false);
     }
 
     public synchronized CloseAction evaluateCloseAndFinish(
@@ -340,10 +312,23 @@ public final class BackpackTransferState
             throw new IllegalArgumentException("targetTerminalPhase must be COMPLETED or ABORTED_SAFE");
         }
 
+        return this.resolveCloseAction(handlerOpen, currentSyncId, cursorEmpty, identityVerified, targetTerminalPhase, true);
+    }
+
+    private CloseAction resolveCloseAction(
+            boolean handlerOpen,
+            int currentSyncId,
+            boolean cursorEmpty,
+            boolean identityVerified,
+            Phase nextPhase,
+            boolean clearTransferFields)
+    {
         if (this.phase == Phase.FAILED_MANUAL_RECOVERY)
         {
             return CloseAction.REFUSE_MANUAL_RECOVERY;
         }
+
+        CloseAction action;
 
         if (handlerOpen == false)
         {
@@ -352,21 +337,30 @@ public final class BackpackTransferState
                 this.phase = Phase.FAILED_MANUAL_RECOVERY;
                 return CloseAction.REFUSE_MANUAL_RECOVERY;
             }
-
-            this.clearActiveTransferFields();
-            this.phase = targetTerminalPhase;
-            return CloseAction.NO_CLOSE_NEEDED;
+            action = CloseAction.NO_CLOSE_NEEDED;
+        }
+        else if (identityVerified && this.canCloseHandler(currentSyncId, cursorEmpty))
+        {
+            action = CloseAction.CLOSE_OWNED_HANDLER;
+        }
+        else
+        {
+            this.phase = Phase.FAILED_MANUAL_RECOVERY;
+            return CloseAction.REFUSE_MANUAL_RECOVERY;
         }
 
-        if (identityVerified && this.canCloseHandler(currentSyncId, cursorEmpty))
+        if (clearTransferFields)
         {
             this.clearActiveTransferFields();
-            this.phase = targetTerminalPhase;
-            return CloseAction.CLOSE_OWNED_HANDLER;
+        }
+        else
+        {
+            this.hasOwnedHandler = false;
+            this.ownedSyncId = NO_SYNC_ID;
         }
 
-        this.phase = Phase.FAILED_MANUAL_RECOVERY;
-        return CloseAction.REFUSE_MANUAL_RECOVERY;
+        this.phase = nextPhase;
+        return action;
     }
 
     public synchronized void markFailedManualRecovery()

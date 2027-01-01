@@ -204,33 +204,43 @@ public class TaskPasteSchematicSetblockToMcfunction extends TaskPasteSchematicPe
         }
     }
 
+    private static NbtElement sanitizeNbtElement(NbtElement element, boolean[] changedOut)
+    {
+        if (element instanceof NbtString nbtString)
+        {
+            String raw = nbtString.asString();
+            String sanitized = McfunctionCommandSink.sanitizeSingleLineText(raw);
+
+            if (sanitized.equals(raw) == false)
+            {
+                changedOut[0] = true;
+                return NbtString.of(sanitized);
+            }
+        }
+        else if (element instanceof NbtCompound childCompound)
+        {
+            changedOut[0] |= sanitizeNbtNewlines(childCompound);
+        }
+        else if (element instanceof NbtList childList)
+        {
+            changedOut[0] |= sanitizeNbtListNewlines(childList);
+        }
+
+        return element;
+    }
+
     private static boolean sanitizeNbtNewlines(NbtCompound compound)
     {
-        boolean changed = false;
+        boolean[] changed = new boolean[1];
 
         for (String key : new ArrayList<>(compound.getKeys()))
         {
-            NbtElement element = compound.get(key);
+            NbtElement original = compound.get(key);
+            NbtElement element = sanitizeNbtElement(original, changed);
 
-            if (element instanceof NbtString nbtString)
+            if (element != original && element != null)
             {
-                String raw = nbtString.asString();
-                String sanitized = McfunctionCommandSink.sanitizeSingleLineText(raw);
-
-                if (sanitized.equals(raw) == false)
-                {
-                    element = NbtString.of(sanitized);
-                    compound.put(key, element);
-                    changed = true;
-                }
-            }
-            else if (element instanceof NbtCompound childCompound)
-            {
-                changed |= sanitizeNbtNewlines(childCompound);
-            }
-            else if (element instanceof NbtList childList)
-            {
-                changed |= sanitizeNbtListNewlines(childList);
+                compound.put(key, element);
             }
 
             String sanitizedKey = McfunctionCommandSink.sanitizeSingleLineText(key);
@@ -253,43 +263,29 @@ public class TaskPasteSchematicSetblockToMcfunction extends TaskPasteSchematicPe
                 }
 
                 compound.put(targetKey, element);
-                changed = true;
+                changed[0] = true;
             }
         }
 
-        return changed;
+        return changed[0];
     }
 
     private static boolean sanitizeNbtListNewlines(NbtList list)
     {
-        boolean changed = false;
+        boolean[] changed = new boolean[1];
 
         for (int i = 0; i < list.size(); ++i)
         {
-            NbtElement element = list.get(i);
+            NbtElement original = list.get(i);
+            NbtElement element = sanitizeNbtElement(original, changed);
 
-            if (element instanceof NbtString nbtString)
+            if (element != original && element != null)
             {
-                String raw = nbtString.asString();
-                String sanitized = McfunctionCommandSink.sanitizeSingleLineText(raw);
-
-                if (sanitized.equals(raw) == false)
-                {
-                    list.set(i, NbtString.of(sanitized));
-                    changed = true;
-                }
-            }
-            else if (element instanceof NbtCompound childCompound)
-            {
-                changed |= sanitizeNbtNewlines(childCompound);
-            }
-            else if (element instanceof NbtList childList)
-            {
-                changed |= sanitizeNbtListNewlines(childList);
+                list.set(i, element);
             }
         }
 
-        return changed;
+        return changed[0];
     }
 
     @Override

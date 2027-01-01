@@ -34,11 +34,7 @@ public class GuiTaskManager extends GuiListBase<ITask, WidgetTaskEntry, WidgetLi
     {
         super.initGui();
 
-        int y = this.height - 26;
-
-        ButtonListenerChangeMenu.ButtonType type = ButtonListenerChangeMenu.ButtonType.MAIN_MENU;
-        ButtonGeneric button = new ButtonGeneric(this.width - 10, y, -1, true, StringUtils.translate(type.getLabelKey()));
-        this.addButton(button, new ButtonListenerChangeMenu(type, this.getParent()));
+        GuiNavigationHelper.addMainMenuButton(this.width, this.height - 26, 10, 10, this.getParent(), this::getStringWidth, this::addButton);
     }
 
     @Override

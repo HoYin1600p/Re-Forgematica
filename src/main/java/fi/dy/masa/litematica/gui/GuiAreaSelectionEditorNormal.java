@@ -154,13 +154,7 @@ public class GuiAreaSelectionEditorNormal extends GuiListBase<String, WidgetSele
         x += this.addButton(button, new ButtonListenerChangeMenu(type, this.getParent())).getWidth() + 4;
 
         this.createButton(x, y, -1, ButtonListener.Type.ANALYZE_AREA);
-
-        type = ButtonListenerChangeMenu.ButtonType.MAIN_MENU;
-        label = StringUtils.translate(type.getLabelKey());
-        int buttonWidth = this.getStringWidth(label) + 10;
-        x = this.width - buttonWidth - 10;
-        button = new ButtonGeneric(x, y, buttonWidth, 20, label);
-        this.addButton(button, new ButtonListenerChangeMenu(type, this.getParent()));
+        GuiNavigationHelper.addMainMenuButton(this.width, y, 10, 10, this.getParent(), this::getStringWidth, this::addButton);
 
         return y;
     }
@@ -440,13 +434,7 @@ public class GuiAreaSelectionEditorNormal extends GuiListBase<String, WidgetSele
             switch (this.type)
             {
                 case NUDGE_COORD_X:
-                    this.parent.moveCoordinate(amount, this.corner, this.coordinateType);
-                    break;
-
                 case NUDGE_COORD_Y:
-                    this.parent.moveCoordinate(amount, this.corner, this.coordinateType);
-                    break;
-
                 case NUDGE_COORD_Z:
                     this.parent.moveCoordinate(amount, this.corner, this.coordinateType);
                     break;

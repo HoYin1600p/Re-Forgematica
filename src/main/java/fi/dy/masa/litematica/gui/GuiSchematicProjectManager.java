@@ -76,17 +76,9 @@ public class GuiSchematicProjectManager extends GuiListBase<SchematicVersion, Wi
 
     private int createButton(int x, int y, boolean rightAlign, ButtonListener.Type type)
     {
-        ButtonGeneric button = new ButtonGeneric(x, y, -1, rightAlign, type.getTranslationKey());
-        String hover = type.getHoverText();
-
-        if (hover != null)
-        {
-            button.setHoverStrings(hover);
-        }
-
-        this.addButton(button, new ButtonListener(type, this));
-
-        return button.getWidth() + 2;
+        return GuiNavigationHelper.addHoverButton(
+                x, y, rightAlign, type.getTranslationKey(), type.getHoverText(),
+                new ButtonListener(type, this), this::addButton);
     }
 
     private void reCreateGuiElements()

@@ -221,76 +221,14 @@ public final class StorageScopeFileResolver
         for (Path source : unscopedFiles)
         {
             String fileName = source.getFileName().toString();
-            String targetName;
+            String targetName = fileName.equals(globalFileName)
+                    ? scopedPrefix + serverScope + ".json"
+                    : scopedPrefix + serverScope + "_dim_" + fileName.substring(dimPrefix.length());
 
-            if (fileName.equals(globalFileName))
+            if (migrateTargetFile(dir, source, targetName, resuming, previousFailedTargets,
+                    effectiveValidator, failedTargets, unverifiedTargets, "unscoped storage file", warnLogger))
             {
-                targetName = scopedPrefix + serverScope + ".json";
-            }
-            else
-            {
-                String dimSuffix = fileName.substring(dimPrefix.length());
-                targetName = scopedPrefix + serverScope + "_dim_" + dimSuffix;
-            }
-
-            Path target = dir.resolve(targetName);
-            boolean retryTarget = resuming && previousFailedTargets.contains(targetName);
-
-            if (Files.exists(target))
-            {
-                if (Files.isRegularFile(target) == false)
-                {
-                    failedTargets.add(targetName);
-                    warnLogger.accept("Existing target '" + targetName + "' is not a regular file; refusing to overwrite");
-                    continue;
-                }
-
-                if (retryTarget)
-                {
-                    if (backupTargetIfRegular(dir, target, targetName, warnLogger) == false)
-                    {
-                        failedTargets.add(targetName);
-                        continue;
-                    }
-                }
-                else if (resuming)
-                {
-                    JsonValidationResult validation = effectiveValidator.apply(target);
-
-                    if (validation == JsonValidationResult.VALID)
-                    {
-                        continue;
-                    }
-
-                    if (validation == JsonValidationResult.IO_ERROR)
-                    {
-                        unverifiedTargets.add(targetName);
-                        warnLogger.accept("Failed to validate existing target '" + targetName +
-                                "' due to I/O error; refusing to overwrite");
-                        continue;
-                    }
-
-                    if (backupTargetIfRegular(dir, target, targetName, warnLogger) == false)
-                    {
-                        failedTargets.add(targetName);
-                        continue;
-                    }
-                }
-                else
-                {
-                    continue;
-                }
-            }
-
-            try
-            {
-                copyAtomically(source, target);
                 ++copied;
-            }
-            catch (IOException e)
-            {
-                failedTargets.add(targetName);
-                warnLogger.accept("Failed to migrate unscoped storage file '" + fileName + "' to '" + targetName + "': " + e.getMessage());
             }
         }
 
@@ -407,8 +345,8 @@ public final class StorageScopeFileResolver
                     ? hashedGlobalName
                     : hashedDimPrefix + fileName.substring(legacyDimPrefix.length());
 
-            if (migrateLegacyTargetFile(dir, source, targetName, resuming, previousFailedTargets,
-                    effectiveValidator, failedTargets, unverifiedTargets, warnLogger))
+            if (migrateTargetFile(dir, source, targetName, resuming, previousFailedTargets,
+                    effectiveValidator, failedTargets, unverifiedTargets, "legacy scoped file", warnLogger))
             {
                 ++copied;
             }
@@ -515,7 +453,7 @@ public final class StorageScopeFileResolver
         return true;
     }
 
-    private static boolean migrateLegacyTargetFile(
+    private static boolean migrateTargetFile(
             Path dir,
             Path source,
             String targetName,
@@ -524,13 +462,14 @@ public final class StorageScopeFileResolver
             Function<Path, JsonValidationResult> effectiveValidator,
             Set<String> failedTargets,
             Set<String> unverifiedTargets,
+            String fileLabel,
             Consumer<String> warnLogger)
     {
         Path target = dir.resolve(targetName);
         boolean retryTarget = resuming && previousFailedTargets.contains(targetName);
 
         if (Files.exists(target) &&
-            prepareExistingLegacyTarget(dir, target, targetName, resuming, retryTarget,
+            prepareExistingTarget(dir, target, targetName, resuming, retryTarget,
                     effectiveValidator, failedTargets, unverifiedTargets, warnLogger) == false)
         {
             return false;
@@ -544,13 +483,13 @@ public final class StorageScopeFileResolver
         catch (IOException e)
         {
             failedTargets.add(targetName);
-            warnLogger.accept("Failed to migrate legacy scoped file '" + source.getFileName() +
+            warnLogger.accept("Failed to migrate " + fileLabel + " '" + source.getFileName() +
                     "' to '" + targetName + "': " + e.getMessage());
             return false;
         }
     }
 
-    private static boolean prepareExistingLegacyTarget(
+    private static boolean prepareExistingTarget(
             Path dir,
             Path target,
             String targetName,

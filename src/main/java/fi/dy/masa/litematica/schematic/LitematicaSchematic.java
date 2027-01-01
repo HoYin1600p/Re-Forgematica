@@ -124,28 +124,12 @@ public class LitematicaSchematic
 
     public Map<String, BlockPos> getAreaPositions()
     {
-        ImmutableMap.Builder<String, BlockPos> builder = ImmutableMap.builder();
-
-        for (String name : this.subRegionPositions.keySet())
-        {
-            BlockPos pos = this.subRegionPositions.get(name);
-            builder.put(name, pos);
-        }
-
-        return builder.build();
+        return ImmutableMap.copyOf(this.subRegionPositions);
     }
 
     public Map<String, BlockPos> getAreaSizes()
     {
-        ImmutableMap.Builder<String, BlockPos> builder = ImmutableMap.builder();
-
-        for (String name : this.subRegionSizes.keySet())
-        {
-            BlockPos pos = this.subRegionSizes.get(name);
-            builder.put(name, pos);
-        }
-
-        return builder.build();
+        return ImmutableMap.copyOf(this.subRegionSizes);
     }
 
     @Nullable
@@ -495,54 +479,6 @@ public class LitematicaSchematic
             }
         }
 
-        /*
-        if (notifyNeighbors)
-        {
-            for (int y = 0; y < sizeY; ++y)
-            {
-                for (int z = 0; z < sizeZ; ++z)
-                {
-                    for (int x = 0; x < sizeX; ++x)
-                    {
-                        posMutable.set( posMinRel.getX() + x - regionPos.getX(),
-                                        posMinRel.getY() + y - regionPos.getY(),
-                                        posMinRel.getZ() + z - regionPos.getZ());
-                        BlockPos pos = PositionUtils.getTransformedPlacementPosition(posMutable, schematicPlacement, placement).add(origin);
-                        world.updateNeighbors(pos, world.getBlockState(pos).getBlock());
-                    }
-                }
-            }
-        }
-
-        if (world instanceof ServerWorld serverWorld)
-        {
-            if (scheduledBlockTicks != null && scheduledBlockTicks.isEmpty() == false)
-            {
-                for (Map.Entry<BlockPos, OrderedTick<Block>> entry : scheduledBlockTicks.entrySet())
-                {
-                    BlockPos pos = entry.getKey().add(regionPosAbs);
-                    OrderedTick<Block> tick = entry.getValue();
-                    serverWorld.getBlockTickScheduler().scheduleTick(new OrderedTick<>(tick.type(), pos, (int) tick.triggerTick(), tick.priority(), tick.subTickOrder()));
-                }
-            }
-
-            if (scheduledFluidTicks != null && scheduledFluidTicks.isEmpty() == false)
-            {
-                for (Map.Entry<BlockPos, OrderedTick<Fluid>> entry : scheduledFluidTicks.entrySet())
-                {
-                    BlockPos pos = entry.getKey().add(regionPosAbs);
-                    BlockState state = world.getBlockState(pos);
-
-                    if (state.getFluidState().isEmpty() == false)
-                    {
-                        OrderedTick<Fluid> tick = entry.getValue();
-                        serverWorld.getFluidTickScheduler().scheduleTick(new OrderedTick<>(tick.type(), pos, (int) tick.triggerTick(), tick.priority(), tick.subTickOrder()));
-                    }
-                }
-            }
-        }
-        */
-
         return allSuccess;
     }
 
@@ -583,6 +519,18 @@ public class LitematicaSchematic
         }
     }
 
+    private static void captureEntity(Entity entity, BlockPos regionPosAbs, List<EntityInfo> list)
+    {
+        NbtCompound tag = new NbtCompound();
+
+        if (entity.saveNbt(tag))
+        {
+            Vec3d posVec = new Vec3d(entity.getX() - regionPosAbs.getX(), entity.getY() - regionPosAbs.getY(), entity.getZ() - regionPosAbs.getZ());
+            NBTUtils.writeEntityPositionToTag(posVec, tag);
+            list.add(new EntityInfo(posVec, tag));
+        }
+    }
+
     private void takeEntitiesFromWorld(World world, List<Box> boxes, BlockPos origin)
     {
         for (Box box : boxes)
@@ -590,18 +538,10 @@ public class LitematicaSchematic
             net.minecraft.util.math.Box bb = PositionUtils.createEnclosingAABB(box.getPos1(), box.getPos2());
             BlockPos regionPosAbs = box.getPos1();
             List<EntityInfo> list = new ArrayList<>();
-            List<Entity> entities = world.getOtherEntities(null, bb, EntityUtils.NOT_PLAYER);
 
-            for (Entity entity : entities)
+            for (Entity entity : world.getOtherEntities(null, bb, EntityUtils.NOT_PLAYER))
             {
-                NbtCompound tag = new NbtCompound();
-
-                if (entity.saveNbt(tag))
-                {
-                    Vec3d posVec = new Vec3d(entity.getX() - regionPosAbs.getX(), entity.getY() - regionPosAbs.getY(), entity.getZ() - regionPosAbs.getZ());
-                    NBTUtils.writeEntityPositionToTag(posVec, tag);
-                    list.add(new EntityInfo(posVec, tag));
-                }
+                captureEntity(entity, regionPosAbs, list);
             }
 
             this.entities.put(box.getName(), list);
@@ -624,26 +564,18 @@ public class LitematicaSchematic
             }
 
             net.minecraft.util.math.Box bb = PositionUtils.createAABBFrom(entry.getValue());
-            List<Entity> entities = world.getOtherEntities(null, bb, EntityUtils.NOT_PLAYER);
             BlockPos regionPosAbs = box.getPos1();
 
-            for (Entity entity : entities)
+            for (Entity entity : world.getOtherEntities(null, bb, EntityUtils.NOT_PLAYER))
             {
                 UUID uuid = entity.getUuid();
-                /*
-                if (entity.posX >= bb.minX && entity.posX < bb.maxX &&
-                    entity.posY >= bb.minY && entity.posY < bb.maxY &&
-                    entity.posZ >= bb.minZ && entity.posZ < bb.maxZ)
-                */
+
                 if (existingEntities.contains(uuid) == false)
                 {
-                    NbtCompound tag = new NbtCompound();
-
-                    if (entity.saveNbt(tag))
+                    int before = list.size();
+                    captureEntity(entity, regionPosAbs, list);
+                    if (list.size() > before)
                     {
-                        Vec3d posVec = new Vec3d(entity.getX() - regionPosAbs.getX(), entity.getY() - regionPosAbs.getY(), entity.getZ() - regionPosAbs.getZ());
-                        NBTUtils.writeEntityPositionToTag(posVec, tag);
-                        list.add(new EntityInfo(posVec, tag));
                         existingEntities.add(uuid);
                     }
                 }
@@ -652,10 +584,75 @@ public class LitematicaSchematic
     }
 
     @SuppressWarnings("unchecked")
-    private void takeBlocksFromWorld(World world, List<Box> boxes, SchematicSaveInfo info)
+    private void copyBlocksAndTicksFromWorld(
+            World world,
+            LitematicaBlockStateContainer container,
+            Map<BlockPos, NbtCompound> tileEntityMap,
+            Map<BlockPos, OrderedTick<Block>> blockTickMap,
+            Map<BlockPos, OrderedTick<Fluid>> fluidTickMap,
+            BlockPos minCorner,
+            IntBoundingBox relBounds,
+            boolean visibleOnly)
     {
+        final int offsetX = minCorner.getX();
+        final int offsetY = minCorner.getY();
+        final int offsetZ = minCorner.getZ();
         BlockPos.Mutable posMutable = new BlockPos.Mutable(0, 0, 0);
 
+        for (int y = relBounds.minY; y <= relBounds.maxY; ++y)
+        {
+            for (int z = relBounds.minZ; z <= relBounds.maxZ; ++z)
+            {
+                for (int x = relBounds.minX; x <= relBounds.maxX; ++x)
+                {
+                    posMutable.set(x + offsetX, y + offsetY, z + offsetZ);
+
+                    if (visibleOnly && isExposed(world, posMutable) == false)
+                    {
+                        continue;
+                    }
+
+                    BlockState state = world.getBlockState(posMutable);
+                    container.set(x, y, z, state);
+
+                    if (state.isAir() == false)
+                    {
+                        this.totalBlocksReadFromWorld++;
+                    }
+
+                    if (state.hasBlockEntity())
+                    {
+                        BlockEntity te = world.getBlockEntity(posMutable);
+
+                        if (te != null)
+                        {
+                            // TODO Add a TileEntity NBT cache from the Chunk packets, to get the original synced data (too)
+                            BlockPos pos = new BlockPos(x, y, z);
+                            NbtCompound tag = te.createNbt();
+                            NBTUtils.writeBlockPosToTag(pos, tag);
+                            tileEntityMap.put(pos, tag);
+                        }
+                    }
+                }
+            }
+        }
+
+        if (world instanceof ServerWorld serverWorld)
+        {
+            IntBoundingBox tickBox = IntBoundingBox.createProper(
+                    offsetX + relBounds.minX, offsetY + relBounds.minY, offsetZ + relBounds.minZ,
+                    offsetX + relBounds.maxX + 1, offsetY + relBounds.maxY + 1, offsetZ + relBounds.maxZ + 1);
+            long currentTick = world.getTime();
+
+            this.getTicksFromScheduler(((IMixinWorldTickScheduler<Block>) serverWorld.getBlockTickScheduler()).litematica_getChunkTickSchedulers(),
+                                       blockTickMap, tickBox, minCorner, currentTick);
+            this.getTicksFromScheduler(((IMixinWorldTickScheduler<Fluid>) serverWorld.getFluidTickScheduler()).litematica_getChunkTickSchedulers(),
+                                       fluidTickMap, tickBox, minCorner, currentTick);
+        }
+    }
+
+    private void takeBlocksFromWorld(World world, List<Box> boxes, SchematicSaveInfo info)
+    {
         for (Box box : boxes)
         {
             BlockPos size = box.getSize();
@@ -666,67 +663,11 @@ public class LitematicaSchematic
             Map<BlockPos, NbtCompound> tileEntityMap = new HashMap<>();
             Map<BlockPos, OrderedTick<Block>> blockTickMap = new HashMap<>();
             Map<BlockPos, OrderedTick<Fluid>> fluidTickMap = new HashMap<>();
+            BlockPos minCorner = PositionUtils.getMinCorner(box.getPos1(), box.getPos2());
+            IntBoundingBox relBounds = new IntBoundingBox(0, 0, 0, sizeX - 1, sizeY - 1, sizeZ - 1);
 
-            // We want to loop nice & easy from 0 to n here, but the per-sub-region pos1 can be at
-            // any corner of the area. Thus we need to offset from the total area origin
-            // to the minimum/negative corner (ie. 0,0 in the loop) corner here.
-            final BlockPos minCorner = PositionUtils.getMinCorner(box.getPos1(), box.getPos2());
-            final int startX = minCorner.getX();
-            final int startY = minCorner.getY();
-            final int startZ = minCorner.getZ();
-            final boolean visibleOnly = info.visibleOnly;
-
-            for (int y = 0; y < sizeY; ++y)
-            {
-                for (int z = 0; z < sizeZ; ++z)
-                {
-                    for (int x = 0; x < sizeX; ++x)
-                    {
-                        posMutable.set(x + startX, y + startY, z + startZ);
-
-                        if (visibleOnly && isExposed(world, posMutable) == false)
-                        {
-                            continue;
-                        }
-
-                        BlockState state = world.getBlockState(posMutable);
-                        container.set(x, y, z, state);
-
-                        if (state.isAir() == false)
-                        {
-                            this.totalBlocksReadFromWorld++;
-                        }
-
-                        if (state.hasBlockEntity())
-                        {
-                            BlockEntity te = world.getBlockEntity(posMutable);
-
-                            if (te != null)
-                            {
-                                // TODO Add a TileEntity NBT cache from the Chunk packets, to get the original synced data (too)
-                                BlockPos pos = new BlockPos(x, y, z);
-                                NbtCompound tag = te.createNbt();
-                                NBTUtils.writeBlockPosToTag(pos, tag);
-                                tileEntityMap.put(pos, tag);
-                            }
-                        }
-                    }
-                }
-            }
-
-            if (world instanceof ServerWorld serverWorld)
-            {
-                IntBoundingBox tickBox = IntBoundingBox.createProper(
-                        startX,         startY,         startZ,
-                        startX + sizeX, startY + sizeY, startZ + sizeZ);
-                long currentTick = world.getTime();
-
-                this.getTicksFromScheduler(((IMixinWorldTickScheduler<Block>) serverWorld.getBlockTickScheduler()).litematica_getChunkTickSchedulers(),
-                                           blockTickMap, tickBox, minCorner, currentTick);
-
-                this.getTicksFromScheduler(((IMixinWorldTickScheduler<Fluid>) serverWorld.getFluidTickScheduler()).litematica_getChunkTickSchedulers(),
-                                           fluidTickMap, tickBox, minCorner, currentTick);
-            }
+            this.copyBlocksAndTicksFromWorld(world, container, tileEntityMap, blockTickMap, fluidTickMap,
+                    minCorner, relBounds, info.visibleOnly);
 
             this.blockContainers.put(box.getName(), container);
             this.tileEntities.put(box.getName(), tileEntityMap);
@@ -795,12 +736,9 @@ public class LitematicaSchematic
         return false;
     }
 
-    @SuppressWarnings("unchecked")
     public void takeBlocksFromWorldWithinChunk(World world, ImmutableMap<String, IntBoundingBox> volumes,
                                                ImmutableMap<String, Box> boxes, SchematicSaveInfo info)
     {
-        BlockPos.Mutable posMutable = new BlockPos.Mutable(0, 0, 0);
-
         for (Map.Entry<String, IntBoundingBox> volumeEntry : volumes.entrySet())
         {
             String regionName = volumeEntry.getKey();
@@ -824,74 +762,13 @@ public class LitematicaSchematic
                 continue;
             }
 
-            // We want to loop nice & easy from 0 to n here, but the per-sub-region pos1 can be at
-            // any corner of the area. Thus we need to offset from the total area origin
-            // to the minimum/negative corner (ie. 0,0 in the loop) corner here.
-            final BlockPos minCorner = PositionUtils.getMinCorner(box.getPos1(), box.getPos2());
-            final int offsetX = minCorner.getX();
-            final int offsetY = minCorner.getY();
-            final int offsetZ = minCorner.getZ();
-            // Relative coordinates within the sub-region container:
-            final int startX = bb.minX - minCorner.getX();
-            final int startY = bb.minY - minCorner.getY();
-            final int startZ = bb.minZ - minCorner.getZ();
-            final int endX = startX + (bb.maxX - bb.minX);
-            final int endY = startY + (bb.maxY - bb.minY);
-            final int endZ = startZ + (bb.maxZ - bb.minZ);
-            final boolean visibleOnly = info.visibleOnly;
+            BlockPos minCorner = PositionUtils.getMinCorner(box.getPos1(), box.getPos2());
+            IntBoundingBox relBounds = new IntBoundingBox(
+                    bb.minX - minCorner.getX(), bb.minY - minCorner.getY(), bb.minZ - minCorner.getZ(),
+                    bb.maxX - minCorner.getX(), bb.maxY - minCorner.getY(), bb.maxZ - minCorner.getZ());
 
-            for (int y = startY; y <= endY; ++y)
-            {
-                for (int z = startZ; z <= endZ; ++z)
-                {
-                    for (int x = startX; x <= endX; ++x)
-                    {
-                        posMutable.set(x + offsetX, y + offsetY, z + offsetZ);
-
-                        if (visibleOnly && isExposed(world, posMutable) == false)
-                        {
-                            continue;
-                        }
-
-                        BlockState state = world.getBlockState(posMutable);
-                        container.set(x, y, z, state);
-
-                        if (state.isAir() == false)
-                        {
-                            this.totalBlocksReadFromWorld++;
-                        }
-
-                        if (state.hasBlockEntity())
-                        {
-                            BlockEntity te = world.getBlockEntity(posMutable);
-
-                            if (te != null)
-                            {
-                                // TODO Add a TileEntity NBT cache from the Chunk packets, to get the original synced data (too)
-                                BlockPos pos = new BlockPos(x, y, z);
-                                NbtCompound tag = te.createNbt();
-                                NBTUtils.writeBlockPosToTag(pos, tag);
-                                tileEntityMap.put(pos, tag);
-                            }
-                        }
-                    }
-                }
-            }
-
-            if (world instanceof ServerWorld serverWorld)
-            {
-                IntBoundingBox tickBox = IntBoundingBox.createProper(
-                        offsetX + startX  , offsetY + startY  , offsetZ + startZ  ,
-                        offsetX + endX + 1, offsetY + endY + 1, offsetZ + endZ + 1);
-
-                long currentTick = world.getTime();
-
-                this.getTicksFromScheduler(((IMixinWorldTickScheduler<Block>) serverWorld.getBlockTickScheduler()).litematica_getChunkTickSchedulers(),
-                                           blockTickMap, tickBox, minCorner, currentTick);
-
-                this.getTicksFromScheduler(((IMixinWorldTickScheduler<Fluid>) serverWorld.getFluidTickScheduler()).litematica_getChunkTickSchedulers(),
-                                           fluidTickMap, tickBox, minCorner, currentTick);
-            }
+            this.copyBlocksAndTicksFromWorld(world, container, tileEntityMap, blockTickMap, fluidTickMap,
+                    minCorner, relBounds, info.visibleOnly);
         }
     }
 
@@ -1229,17 +1106,7 @@ public class LitematicaSchematic
     @Nullable
     private static Vec3i readSizeFromTagImpl(NbtCompound tag)
     {
-        if (tag.contains("size", Constants.NBT.TAG_LIST))
-        {
-            NbtList tagList = tag.getList("size", Constants.NBT.TAG_INT);
-
-            if (tagList.size() == 3)
-            {
-                return new Vec3i(tagList.getInt(0), tagList.getInt(1), tagList.getInt(2));
-            }
-        }
-
-        return null;
+        return readBlockPosFromNbtList(tag, "size");
     }
 
     @Nullable

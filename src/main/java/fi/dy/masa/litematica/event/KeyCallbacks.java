@@ -592,29 +592,93 @@ public class KeyCallbacks
             this.mc = mc;
         }
 
+        private boolean handleAreaSelectionMessageKey(IKeybind key, ToolMode mode)
+        {
+            if (key == Hotkeys.ADD_SELECTION_BOX.getKeybind())
+            {
+                return mode.getUsesAreaSelection() && DataManager.getSelectionManager().createNewSubRegion(this.mc, true);
+            }
+
+            if (key == Hotkeys.MOVE_ENTIRE_SELECTION.getKeybind())
+            {
+                BlockPos pos = new BlockPos(this.mc.player.getPos());
+
+                if (mode.getUsesAreaSelection())
+                {
+                    AreaSelection selection = DataManager.getSelectionManager().getCurrentSelection();
+
+                    if (selection != null)
+                    {
+                        if (mode == ToolMode.MOVE)
+                        {
+                            SchematicUtils.moveCurrentlySelectedWorldRegionTo(pos, this.mc);
+                        }
+                        else
+                        {
+                            selection.moveEntireSelectionTo(pos, true);
+                        }
+
+                        return true;
+                    }
+                }
+                else if (mode.getUsesSchematic())
+                {
+                    DataManager.getSchematicPlacementManager().setPositionOfCurrentSelectionTo(pos, this.mc);
+                    return true;
+                }
+
+                return false;
+            }
+
+            if (mode.getUsesAreaSelection() == false)
+            {
+                return false;
+            }
+
+            AreaSelection area = DataManager.getSelectionManager().getCurrentSelection();
+
+            if (area == null)
+            {
+                return false;
+            }
+
+            if (key == Hotkeys.SET_AREA_ORIGIN.getKeybind())
+            {
+                BlockPos pos = new BlockPos(this.mc.player.getPos());
+                area.setExplicitOrigin(pos);
+                InfoUtils.printActionbarMessage("litematica.message.set_area_origin", formatBlockPos(pos));
+                return true;
+            }
+
+            if ((key == Hotkeys.SET_SELECTION_BOX_POSITION_1.getKeybind() ||
+                 key == Hotkeys.SET_SELECTION_BOX_POSITION_2.getKeybind()) &&
+                area.getSelectedSubRegionBox() != null)
+            {
+                BlockPos pos = new BlockPos(this.mc.player.getPos());
+                Corner corner = key == Hotkeys.SET_SELECTION_BOX_POSITION_1.getKeybind() ? Corner.CORNER_1 : Corner.CORNER_2;
+                area.setSelectedSubRegionCornerPos(pos, corner);
+                InfoUtils.printActionbarMessage("litematica.message.set_selection_box_point", corner.ordinal(), formatBlockPos(pos));
+                return true;
+            }
+
+            return false;
+        }
+
+        private static String formatBlockPos(BlockPos pos)
+        {
+            return String.format("x: %d, y: %d, z: %d", pos.getX(), pos.getY(), pos.getZ());
+        }
+
         @Override
         public boolean onKeyAction(KeyAction action, IKeybind key)
         {
             ToolMode mode = DataManager.getToolMode();
 
-            if (key == Hotkeys.ADD_SELECTION_BOX.getKeybind())
-            {
-                if (this.mc.player == null || this.mc.world == null)
-                {
-                    return false;
-                }
-
-                if (mode.getUsesAreaSelection())
-                {
-                    return DataManager.getSelectionManager().createNewSubRegion(this.mc, true);
-                }
-            }
-            else if (key == Hotkeys.DELETE_SELECTION_BOX.getKeybind())
+            if (key == Hotkeys.DELETE_SELECTION_BOX.getKeybind())
             {
                 if (mode.getUsesAreaSelection())
                 {
-                    SelectionManager sm = DataManager.getSelectionManager();
-                    AreaSelection selection = sm.getCurrentSelection();
+                    AreaSelection selection = DataManager.getSelectionManager().getCurrentSelection();
 
                     if (selection != null)
                     {
@@ -636,43 +700,10 @@ public class KeyCallbacks
                         }
                     }
                 }
+                return false;
             }
-            else if (key == Hotkeys.MOVE_ENTIRE_SELECTION.getKeybind())
-            {
-                if (this.mc.player == null || this.mc.world == null)
-                {
-                    return false;
-                }
 
-                if (mode.getUsesAreaSelection())
-                {
-                    SelectionManager sm = DataManager.getSelectionManager();
-                    AreaSelection selection = sm.getCurrentSelection();
-
-                    if (selection != null)
-                    {
-                        BlockPos pos = new BlockPos(this.mc.player.getPos());
-
-                        if (mode == ToolMode.MOVE)
-                        {
-                            SchematicUtils.moveCurrentlySelectedWorldRegionTo(pos, this.mc);
-                        }
-                        else
-                        {
-                            selection.moveEntireSelectionTo(pos, true);
-                        }
-
-                        return true;
-                    }
-                }
-                else if (mode.getUsesSchematic())
-                {
-                    BlockPos pos = new BlockPos(this.mc.player.getPos());
-                    DataManager.getSchematicPlacementManager().setPositionOfCurrentSelectionTo(pos, this.mc);
-                    return true;
-                }
-            }
-            else if (key == Hotkeys.SELECTION_MODE_CYCLE.getKeybind())
+            if (key == Hotkeys.SELECTION_MODE_CYCLE.getKeybind())
             {
                 if (mode == ToolMode.DELETE)
                 {
@@ -689,55 +720,13 @@ public class KeyCallbacks
 
                 return true;
             }
-            else if (key == Hotkeys.SET_AREA_ORIGIN.getKeybind())
+
+            if (this.mc.player == null || this.mc.world == null)
             {
-                if (this.mc.player == null || this.mc.world == null)
-                {
-                    return false;
-                }
-
-                if (mode.getUsesAreaSelection())
-                {
-                    SelectionManager sm = DataManager.getSelectionManager();
-                    AreaSelection area = sm.getCurrentSelection();
-
-                    if (area != null)
-                    {
-                        BlockPos pos = new BlockPos(this.mc.player.getPos());
-                        area.setExplicitOrigin(pos);
-                        String posStr = String.format("x: %d, y: %d, z: %d", pos.getX(), pos.getY(), pos.getZ());
-                        InfoUtils.printActionbarMessage("litematica.message.set_area_origin", posStr);
-                        return true;
-                    }
-                }
-            }
-            else if (key == Hotkeys.SET_SELECTION_BOX_POSITION_1.getKeybind() ||
-                     key == Hotkeys.SET_SELECTION_BOX_POSITION_2.getKeybind())
-            {
-                if (this.mc.player == null || this.mc.world == null)
-                {
-                    return false;
-                }
-
-                if (mode.getUsesAreaSelection())
-                {
-                    SelectionManager sm = DataManager.getSelectionManager();
-                    AreaSelection area = sm.getCurrentSelection();
-
-                    if (area != null && area.getSelectedSubRegionBox() != null)
-                    {
-                        BlockPos pos = new BlockPos(this.mc.player.getPos());
-                        Corner corner = key == Hotkeys.SET_SELECTION_BOX_POSITION_1.getKeybind() ? Corner.CORNER_1 : Corner.CORNER_2;
-                        area.setSelectedSubRegionCornerPos(pos, corner);
-
-                        String posStr = String.format("x: %d, y: %d, z: %d", pos.getX(), pos.getY(), pos.getZ());
-                        InfoUtils.printActionbarMessage("litematica.message.set_selection_box_point", corner.ordinal(), posStr);
-                        return true;
-                    }
-                }
+                return false;
             }
 
-            return false;
+            return this.handleAreaSelectionMessageKey(key, mode);
         }
     }
 }

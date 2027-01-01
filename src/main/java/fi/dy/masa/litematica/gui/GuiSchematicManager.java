@@ -95,10 +95,7 @@ public class GuiSchematicManager extends GuiSchematicBrowserBase implements ISel
             }
         }
 
-        ButtonListenerChangeMenu.ButtonType type = ButtonListenerChangeMenu.ButtonType.MAIN_MENU;
-        String label = StringUtils.translate(type.getLabelKey());
-        int buttonWidth = this.getStringWidth(label) + 20;
-        this.addButton(new ButtonGeneric(this.width - buttonWidth - 10, y, buttonWidth, 20, label), new ButtonListenerChangeMenu(type, null));
+        GuiNavigationHelper.addMainMenuButton(this.width, y, 20, 10, null, this::getStringWidth, this::addButton);
     }
 
     @Override
@@ -273,20 +270,10 @@ public class GuiSchematicManager extends GuiSchematicBrowserBase implements ISel
                     File imageFile = new File(entry.getDirectory(), "thumb.png");
                     if (imageFile.isFile() && imageFile.canRead())
                     {
-                        int previewDimensions = 140;
-
                         try (InputStream inputStream = Files.newInputStream(imageFile.toPath());
-                             NativeImage image = NativeImage.read(inputStream);
-                             NativeImage scaled = new NativeImage(previewDimensions, previewDimensions, false))
+                             NativeImage image = NativeImage.read(inputStream))
                         {
-                            int x = image.getWidth() >= image.getHeight() ? (image.getWidth() - image.getHeight()) / 2 : 0;
-                            int y = image.getHeight() >= image.getWidth() ? (image.getHeight() - image.getWidth()) / 2 : 0;
-                            int longerSide = Math.min(image.getWidth(), image.getHeight());
-                            image.resizeSubRectTo(x, y, longerSide, longerSide, scaled);
-                            @SuppressWarnings("deprecation")
-                            int[] pixels = scaled.makePixelArray();
-
-                            if (LitematicaSchematic.updatePreviewImageInFile(entry.getDirectory(), entry.getName(), pixels))
+                            if (PreviewGenerator.saveScaledPreview(entry.getDirectory(), entry.getName(), image))
                             {
                                 InfoUtils.showGuiAndInGameMessage(MessageType.SUCCESS, "Custom preview image set");
                                 return;
@@ -417,22 +404,30 @@ public class GuiSchematicManager extends GuiSchematicBrowserBase implements ISel
             this.fileName = fileName;
         }
 
-        public void createAndSetPreviewImage()
+        static boolean saveScaledPreview(File dir, String fileName, NativeImage source)
         {
             int previewDimensions = 140;
-            MinecraftClient mc = MinecraftClient.getInstance();
 
-            try (NativeImage screenshot = ScreenshotRecorder.takeScreenshot(mc.getFramebuffer());
-                 NativeImage scaled = new NativeImage(previewDimensions, previewDimensions, false))
+            try (NativeImage scaled = new NativeImage(previewDimensions, previewDimensions, false))
             {
-                int x = screenshot.getWidth() >= screenshot.getHeight() ? (screenshot.getWidth() - screenshot.getHeight()) / 2 : 0;
-                int y = screenshot.getHeight() >= screenshot.getWidth() ? (screenshot.getHeight() - screenshot.getWidth()) / 2 : 0;
-                int longerSide = Math.min(screenshot.getWidth(), screenshot.getHeight());
-                screenshot.resizeSubRectTo(x, y, longerSide, longerSide, scaled);
+                int x = source.getWidth() >= source.getHeight() ? (source.getWidth() - source.getHeight()) / 2 : 0;
+                int y = source.getHeight() >= source.getWidth() ? (source.getHeight() - source.getWidth()) / 2 : 0;
+                int longerSide = Math.min(source.getWidth(), source.getHeight());
+                source.resizeSubRectTo(x, y, longerSide, longerSide, scaled);
                 @SuppressWarnings("deprecation")
                 int[] pixels = scaled.makePixelArray();
 
-                if (LitematicaSchematic.updatePreviewImageInFile(this.dir, this.fileName, pixels))
+                return LitematicaSchematic.updatePreviewImageInFile(dir, fileName, pixels);
+            }
+        }
+
+        public void createAndSetPreviewImage()
+        {
+            MinecraftClient mc = MinecraftClient.getInstance();
+
+            try (NativeImage screenshot = ScreenshotRecorder.takeScreenshot(mc.getFramebuffer()))
+            {
+                if (saveScaledPreview(this.dir, this.fileName, screenshot))
                 {
                     InfoUtils.showGuiOrInGameMessage(MessageType.SUCCESS, "litematica.info.schematic_manager.preview.success");
                 }
