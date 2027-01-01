@@ -62,29 +62,21 @@ public class MaterialListEntry
     @Override
     public int hashCode()
     {
-        final int prime = 31;
-        int result = 1;
-        result = prime * result + ((this.item == null) ? 0 : this.item.hashCode());
-        return result;
+        return java.util.Objects.hashCode(this.item);
     }
 
     @Override
     public boolean equals(Object obj)
     {
         if (this == obj)
-            return true;
-        if (obj == null)
-            return false;
-        if (getClass() != obj.getClass())
-            return false;
-        MaterialListEntry other = (MaterialListEntry) obj;
-        if (this.item == null)
         {
-            if (other.item != null)
-                return false;
+            return true;
         }
-        else if (! this.item.equals(other.item))
+        if (obj == null || this.getClass() != obj.getClass())
+        {
             return false;
-        return true;
+        }
+        MaterialListEntry other = (MaterialListEntry) obj;
+        return java.util.Objects.equals(this.item, other.item);
     }
 }

@@ -61,27 +61,20 @@ public class GuiSubRegionConfiguration extends GuiBase
         y += 14;
         x += 2;
 
-        this.createCoordinateInput(x, y, 70, CoordinateType.X);
-        this.createButton(x + 85, y + 1, -1, ButtonListener.Type.NUDGE_COORD_X);
-        y += 18;
-
-        this.createCoordinateInput(x, y, 70, CoordinateType.Y);
-        this.createButton(x + 85, y + 1, -1, ButtonListener.Type.NUDGE_COORD_Y);
-        y += 18;
-
-        this.createCoordinateInput(x, y, 70, CoordinateType.Z);
-        this.createButton(x + 85, y + 1, -1, ButtonListener.Type.NUDGE_COORD_Z);
-        y += 21;
-        x -= 2;
-
-        this.createButton(x, y, width, ButtonListener.Type.MOVE_TO_PLAYER);
-        y += 21;
-
-        this.createButton(x, y, width, ButtonListener.Type.ROTATE);
-        y += 21;
-
-        this.createButton(x, y, width, ButtonListener.Type.MIRROR);
-        y += 21;
+        final int coordX = x;
+        y = GuiCoordinateWidgetHelper.addCoordinateInputsAndTransformButtons(
+                coordX, y, width, 21,
+                (rowY, coord) -> this.createCoordinateInput(coordX, rowY, 70, coord),
+                this::createButton,
+                new ButtonListener.Type[] {
+                        ButtonListener.Type.NUDGE_COORD_X,
+                        ButtonListener.Type.NUDGE_COORD_Y,
+                        ButtonListener.Type.NUDGE_COORD_Z,
+                        ButtonListener.Type.MOVE_TO_PLAYER,
+                        ButtonListener.Type.ROTATE,
+                        ButtonListener.Type.MIRROR
+                });
+        x = coordX - 2;
 
         this.createButton(x, y, width, ButtonListener.Type.RESET_PLACEMENT);
         y += 21;
@@ -112,37 +105,25 @@ public class GuiSubRegionConfiguration extends GuiBase
         this.addLabel(x, y, width, 20, 0xFFFFFFFF, label);
         int offset = this.getStringWidth(label) + 4;
 
-        // The sub-region placements are relative
         BlockPos pos = this.placement.getPos();
         pos = PositionUtils.getTransformedBlockPos(pos, this.schematicPlacement.getMirror(), this.schematicPlacement.getRotation());
         pos = pos.add(this.schematicPlacement.getOrigin());
-        String text = "";
 
-        switch (type)
-        {
-            case X: text = String.valueOf(pos.getX()); break;
-            case Y: text = String.valueOf(pos.getY()); break;
-            case Z: text = String.valueOf(pos.getZ()); break;
-        }
+        GuiTextFieldInteger textField = GuiCoordinateWidgetHelper.createCoordinateField(
+                this, x, y, width, offset, pos, type, null);
+        this.addTextField(textField, new TextFieldListener(type, this.schematicPlacement, this.placement, this));
 
-        GuiTextFieldInteger textField = new GuiTextFieldInteger(x + offset, y + 2, width, 14, this.textRenderer);
-        textField.setText(text);
-        TextFieldListener listener = new TextFieldListener(type, this.schematicPlacement, this.placement, this);
-        this.addTextField(textField, listener);
-
-        String hover = StringUtils.translate("litematica.hud.schematic_placement.hover_info.lock_coordinate");
-        x = x + offset + width + 20;
-        WidgetCheckBox cb = new WidgetCheckBox(x, y + 3, Icons.CHECKBOX_UNSELECTED, Icons.CHECKBOX_SELECTED, "", hover);
-        cb.setChecked(this.placement.isCoordinateLocked(type), false);
-        cb.setListener(new CoordinateLockListener(type, this.placement));
-        this.addWidget(cb);
+        GuiCoordinateWidgetHelper.addCoordinateLockCheckbox(
+                this, x, y, width, offset,
+                this.placement.isCoordinateLocked(type),
+                new CoordinateLockListener(type, this.placement));
     }
 
     private int createButtonOnOff(int x, int y, int width, boolean isCurrentlyOn, ButtonListener.Type type)
     {
-        ButtonOnOff button = new ButtonOnOff(x, y, width, false, type.getTranslationKey(), isCurrentlyOn);
-        this.addButton(button, new ButtonListener(type, this.schematicPlacement, this.placement, this));
-        return button.getWidth();
+        return GuiNavigationHelper.addOnOffButton(
+                x, y, width, false, type.getTranslationKey(), isCurrentlyOn, null,
+                new ButtonListener(type, this.schematicPlacement, this.placement, this), this::addButton);
     }
 
     private void createButton(int x, int y, int width, ButtonListener.Type type)
@@ -154,23 +135,17 @@ public class GuiSubRegionConfiguration extends GuiBase
         {
             case TOGGLE_RENDERING:
             {
-                boolean enabled = this.placement.isRenderingEnabled();
-                String pre = enabled ? TXT_GREEN : TXT_RED;
-                label = pre + type.getDisplayName() + TXT_RST;
-                String str = pre + StringUtils.translate("litematica.message.value." + (enabled ? "on" : "off")) + TXT_RST;
-                String hover = StringUtils.translate("litematica.gui.button.schematic_placement.hover.rendering", str);
-
-                this.addButton(new ButtonGeneric(x, y, width, 20, label, hover), listener);
-                break;
+                ButtonGeneric button = GuiCoordinateWidgetHelper.createToggleRenderingButton(
+                        x, y, width, this.placement.isRenderingEnabled(), type.getDisplayName());
+                this.addButton(button, listener);
+                return;
             }
 
             case NUDGE_COORD_X:
             case NUDGE_COORD_Y:
             case NUDGE_COORD_Z:
             {
-                String hover = StringUtils.translate("litematica.gui.button.hover.plus_minus_tip");
-                ButtonGeneric button = new ButtonGeneric(x, y, Icons.BUTTON_PLUS_MINUS_16, hover);
-                this.addButton(button, listener);
+                this.addButton(GuiCoordinateWidgetHelper.createNudgeButton(x, y, listener), listener);
                 return;
             }
 
@@ -306,7 +281,7 @@ public class GuiSubRegionConfiguration extends GuiBase
             this.parent.initGui(); // Re-create buttons/text fields
         }
 
-        public enum Type
+        public enum Type implements GuiNavigationHelper.GuiButtonType
         {
             PLACEMENT_CONFIGURATION (""),
             TOGGLE_ENABLED          ("litematica.gui.button.schematic_placement.region_enabled"),
@@ -335,14 +310,17 @@ public class GuiSubRegionConfiguration extends GuiBase
                 this.hoverText = hoverText;
             }
 
+            @Override
             public String getTranslationKey()
             {
                 return this.translationKey;
             }
 
-            public String getDisplayName(Object... args)
+            @Override
+            @Nullable
+            public String getHoverKey()
             {
-                return StringUtils.translate(this.translationKey, args);
+                return this.hoverText;
             }
         }
     }
@@ -388,6 +366,7 @@ public class GuiSubRegionConfiguration extends GuiBase
             }
             catch (NumberFormatException e)
             {
+                return false;
             }
 
             return false;

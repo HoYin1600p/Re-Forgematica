@@ -38,80 +38,37 @@ public class GuiSchematicSaveImported extends GuiSchematicSaveBase
     }
 
     @Override
-    public File getDefaultDirectory()
-    {
-        return DataManager.getSchematicsBaseDirectory();
-    }
-
-    @Override
     protected IButtonActionListener createButtonListener(ButtonType type)
     {
-        return new ButtonListener(type, this);
+        if (type == ButtonType.SAVE)
+        {
+            return this.createSaveActionListener((dir, name) -> name.isEmpty() == false, this::performImport);
+        }
+        return (button, mouseButton) -> {};
     }
 
-    private static class ButtonListener implements IButtonActionListener
+    private void performImport()
     {
-        private final GuiSchematicSaveImported gui;
-        private final ButtonType type;
-
-        public ButtonListener(ButtonType type, GuiSchematicSaveImported gui)
-        {
-            this.type = type;
-            this.gui = gui;
-        }
-
-        @Override
-        public void actionPerformedWithButton(ButtonBase button, int mouseButton)
-        {
-            if (this.type == ButtonType.SAVE)
-            {
-                File dir = this.gui.getListWidget().getCurrentDirectory();
-                String fileName = this.gui.getTextFieldText();
-
-                if (dir.isDirectory() == false)
-                {
-                    this.gui.addMessage(MessageType.ERROR, "litematica.error.schematic_save.invalid_directory", dir.getAbsolutePath());
-                    return;
-                }
-
-                if (fileName.isEmpty())
-                {
-                    this.gui.addMessage(MessageType.ERROR, "litematica.error.schematic_save.invalid_schematic_name", fileName);
-                    return;
-                }
-
-                if (this.gui.type == DirectoryEntryType.FILE)
-                {
-                    File inDir = this.gui.dirSource;
-                    String inFile = this.gui.inputFileName;
-                    boolean override = GuiBase.isShiftDown();
-                    boolean ignoreEntities = this.gui.checkboxIgnoreEntities.isChecked();
-                    FileType fileType = FileType.fromFile(new File(inDir, inFile));
-
+        this.convertSourceFile(this.type, this.dirSource, this.inputFileName,
+                "litematica.error.schematic_load.unsupported_type",
+                (inDir, inFile, outDir, outName, ignoreEntities, override, fileType) -> {
                     if (fileType == FileType.SCHEMATICA_SCHEMATIC)
                     {
-                        if (WorldUtils.convertSchematicaSchematicToLitematicaSchematic(inDir, inFile, dir, fileName, ignoreEntities, override, this.gui))
+                        if (WorldUtils.convertSchematicaSchematicToLitematicaSchematic(inDir, inFile, outDir, outName, ignoreEntities, override, this))
                         {
-                            this.gui.addMessage(MessageType.SUCCESS, "litematica.message.schematic_saved_as", fileName);
-                            this.gui.getListWidget().refreshEntries();
+                            this.reportSavedAndRefresh("litematica.message.schematic_saved_as", outName);
                         }
-
-                        return;
+                        return true;
                     }
                     else if (fileType == FileType.VANILLA_STRUCTURE)
                     {
-                        if (WorldUtils.convertStructureToLitematicaSchematic(inDir, inFile, dir, fileName, override))
+                        if (WorldUtils.convertStructureToLitematicaSchematic(inDir, inFile, outDir, outName, override))
                         {
-                            this.gui.addMessage(MessageType.SUCCESS, "litematica.message.schematic_saved_as", fileName);
-                            this.gui.getListWidget().refreshEntries();
+                            this.reportSavedAndRefresh("litematica.message.schematic_saved_as", outName);
                         }
-
-                        return;
+                        return true;
                     }
-                }
-
-                this.gui.addMessage(MessageType.ERROR, "litematica.error.schematic_load.unsupported_type", this.gui.inputFileName);
-            }
-        }
+                    return false;
+                });
     }
 }

@@ -17,6 +17,7 @@ import fi.dy.masa.litematica.schematic.placement.SubRegionPlacement;
 import fi.dy.masa.litematica.schematic.placement.SubRegionPlacement.RequiredEnabled;
 import fi.dy.masa.litematica.schematic.projects.SchematicProject;
 import fi.dy.masa.litematica.selection.AreaSelection;
+import fi.dy.masa.litematica.selection.Box;
 import fi.dy.masa.litematica.selection.SelectionManager;
 import fi.dy.masa.litematica.tool.ToolMode;
 import fi.dy.masa.litematica.util.RayTraceUtils.RayTraceWrapper;
@@ -191,26 +192,140 @@ public class SchematicUtils
         return false;
     }
 
-    public static boolean breakSchematicBlocks(MinecraftClient mc)
+    private static int computeNonAirBlockDelta(BlockState stateOriginal, BlockState stateNew)
+    {
+        if (stateOriginal.isAir() == false)
+        {
+            return stateNew.isAir() ? -1 : 0;
+        }
+        return stateNew.isAir() ? 0 : 1;
+    }
+
+    @Nullable
+    private static PlacementPart findTargetedPlacementPart(SchematicPlacementManager manager, BlockPos pos)
+    {
+        if (pos == null)
+        {
+            return null;
+        }
+
+        List<PlacementPart> list = manager.getAllPlacementsTouchingSubChunk(new SubChunkPos(pos));
+
+        for (PlacementPart part : list)
+        {
+            if (part.getBox().containsPos(pos))
+            {
+                return part;
+            }
+        }
+
+        return null;
+    }
+
+    @Nullable
+    private static BlockHitResult getTargetedSchematicBlockHit(MinecraftClient mc, int distance)
     {
         Entity entity = fi.dy.masa.malilib.util.EntityUtils.getCameraEntity();
-        RayTraceWrapper wrapper = RayTraceUtils.getSchematicWorldTraceWrapperIfClosest(mc.world, entity, 10);
+        RayTraceWrapper wrapper = RayTraceUtils.getSchematicWorldTraceWrapperIfClosest(mc.world, entity, distance);
 
         if (wrapper != null && wrapper.getHitType() == RayTraceWrapper.HitType.SCHEMATIC_BLOCK)
         {
-            BlockHitResult trace = wrapper.getBlockHitResult();
+            return wrapper.getBlockHitResult();
+        }
+
+        return null;
+    }
+
+    private static void markSchematicMetadataModified(SchematicPlacement placement, int totalBlocks)
+    {
+        SchematicMetadata metadata = placement.getSchematic().getMetadata();
+        metadata.setTotalBlocks(totalBlocks);
+        metadata.setTimeModifiedToNow();
+        metadata.setModifiedSinceSaved();
+    }
+
+    @Nullable
+    private static List<String> resolveTargetRegionsForRebuild(SchematicPlacementManager manager, SchematicPlacement schematicPlacement)
+    {
+        String selected = schematicPlacement.getSelectedSubRegionName();
+        List<String> regions = new ArrayList<>();
+
+        if (selected != null)
+        {
+            regions.add(selected);
+            return regions;
+        }
+
+        if (manager.getSelectedSchematicPlacement() == schematicPlacement)
+        {
+            regions.addAll(schematicPlacement.getSubRegionBoxes(RequiredEnabled.PLACEMENT_ENABLED).keySet());
+            return regions;
+        }
+
+        InfoUtils.showInGameMessage(MessageType.WARNING, 20000, "litematica.message.warn.schematic_rebuild_placement_not_selected");
+        return null;
+    }
+
+    @Nullable
+    private static BlockPos[] computeClampedRegionBounds(
+            SchematicPlacement schematicPlacement,
+            String regionName,
+            LitematicaBlockStateContainer container,
+            LayerRange range,
+            World world)
+    {
+        int minX = range.getClampedValue(-30000000, Direction.Axis.X);
+        int minZ = range.getClampedValue(-30000000, Direction.Axis.Z);
+        int maxX = range.getClampedValue( 30000000, Direction.Axis.X);
+        int maxZ = range.getClampedValue( 30000000, Direction.Axis.Z);
+        int minY = range.getClampedValue(world.getBottomY(), Direction.Axis.Y);
+        int maxY = range.getClampedValue(world.getTopY() - 1, Direction.Axis.Y);
+
+        SubRegionPlacement subPlacement = schematicPlacement.getRelativeSubRegionPlacement(regionName);
+        BlockPos pos1 = getReverserTransformedWorldPosition(new BlockPos(minX, minY, minZ),
+                schematicPlacement.getSchematic(), regionName, schematicPlacement, subPlacement);
+        BlockPos pos2 = getReverserTransformedWorldPosition(new BlockPos(maxX, maxY, maxZ),
+                schematicPlacement.getSchematic(), regionName, schematicPlacement, subPlacement);
+
+        if (pos1 == null || pos2 == null)
+        {
+            return null;
+        }
+
+        BlockPos posStartWorld = PositionUtils.getMinCorner(pos1, pos2);
+        BlockPos posEndWorld = PositionUtils.getMaxCorner(pos1, pos2);
+        Vec3i size = container.getSize();
+        int startX = Math.max(posStartWorld.getX(), 0);
+        int startY = Math.max(posStartWorld.getY(), 0);
+        int startZ = Math.max(posStartWorld.getZ(), 0);
+        int endX = Math.min(posEndWorld.getX(), size.getX() - 1);
+        int endY = Math.min(posEndWorld.getY(), size.getY() - 1);
+        int endZ = Math.min(posEndWorld.getZ(), size.getZ() - 1);
+
+        if (endX >= size.getX() || endY >= size.getY() || endZ >= size.getZ())
+        {
+            return null;
+        }
+
+        return new BlockPos[]{ new BlockPos(startX, startY, startZ), new BlockPos(endX, endY, endZ) };
+    }
+
+    public static boolean breakSchematicBlocks(MinecraftClient mc)
+    {
+        BlockHitResult trace = getTargetedSchematicBlockHit(mc, 10);
+
+        if (trace != null)
+        {
             BlockPos pos = trace.getBlockPos();
             Direction playerFacingH = mc.player.getHorizontalFacing();
             Direction direction = fi.dy.masa.malilib.util.PositionUtils.getTargetedDirection(trace.getSide(), playerFacingH, pos, trace.getPos());
 
-            // Center region
             if (direction == trace.getSide())
             {
                 direction = direction.getOpposite();
             }
 
             BlockPos posEnd = getReplacementBoxEndPos(pos, direction);
-
             return setSchematicBlockStates(pos, posEnd, Blocks.AIR.getDefaultState());
         }
 
@@ -219,23 +334,13 @@ public class SchematicUtils
 
     public static boolean breakAllIdenticalSchematicBlocks(MinecraftClient mc)
     {
-        Entity entity = fi.dy.masa.malilib.util.EntityUtils.getCameraEntity();
-        RayTraceWrapper wrapper = RayTraceUtils.getSchematicWorldTraceWrapperIfClosest(mc.world, entity, 10);
+        BlockHitResult trace = getTargetedSchematicBlockHit(mc, 10);
+        WorldSchematic worldSchematic = SchematicWorldHandler.getSchematicWorld();
 
-        if (wrapper != null && wrapper.getHitType() == RayTraceWrapper.HitType.SCHEMATIC_BLOCK)
+        if (trace != null && worldSchematic != null)
         {
-            BlockHitResult trace = wrapper.getBlockHitResult();
             BlockPos pos = trace.getBlockPos();
-            WorldSchematic worldSchematic = SchematicWorldHandler.getSchematicWorld();
-
-            if (worldSchematic == null)
-            {
-                return false;
-            }
-
-            BlockState stateOriginal = worldSchematic.getBlockState(pos);
-
-            return setAllIdenticalSchematicBlockStates(pos, stateOriginal, Blocks.AIR.getDefaultState(), mc.world);
+            return setAllIdenticalSchematicBlockStates(pos, worldSchematic.getBlockState(pos), Blocks.AIR.getDefaultState(), mc.world);
         }
 
         return false;
@@ -265,23 +370,13 @@ public class SchematicUtils
 
     public static boolean breakAllSchematicBlocksExceptTargeted(MinecraftClient mc)
     {
-        Entity entity = fi.dy.masa.malilib.util.EntityUtils.getCameraEntity();
-        RayTraceWrapper wrapper = RayTraceUtils.getSchematicWorldTraceWrapperIfClosest(mc.world, entity, 10);
+        BlockHitResult trace = getTargetedSchematicBlockHit(mc, 10);
+        WorldSchematic worldSchematic = SchematicWorldHandler.getSchematicWorld();
 
-        if (wrapper != null && wrapper.getHitType() == RayTraceWrapper.HitType.SCHEMATIC_BLOCK)
+        if (trace != null && worldSchematic != null)
         {
-            BlockHitResult trace = wrapper.getBlockHitResult();
             BlockPos pos = trace.getBlockPos();
-            WorldSchematic worldSchematic = SchematicWorldHandler.getSchematicWorld();
-
-            if (worldSchematic == null)
-            {
-                return false;
-            }
-
-            BlockState stateOriginal = worldSchematic.getBlockState(pos);
-
-            return setAllStatesToAirExcept(pos, stateOriginal, mc.world);
+            return setAllStatesToAirExcept(pos, worldSchematic.getBlockState(pos), mc.world);
         }
 
         return false;
@@ -400,141 +495,91 @@ public class SchematicUtils
 
     private static boolean setTargetedSchematicBlockState(BlockPos pos, BlockState state)
     {
-        if (pos != null)
+        SchematicPlacementManager manager = DataManager.getSchematicPlacementManager();
+        PlacementPart part = findTargetedPlacementPart(manager, pos);
+
+        if (part == null)
         {
-            SubChunkPos cpos = new SubChunkPos(pos);
-            List<PlacementPart> list = DataManager.getSchematicPlacementManager().getAllPlacementsTouchingSubChunk(cpos);
-
-            if (list.isEmpty() == false)
-            {
-                for (PlacementPart part : list)
-                {
-                    if (part.getBox().containsPos(pos))
-                    {
-                        SchematicPlacement placement = part.getPlacement();
-                        String regionName = part.getSubRegionName();
-                        LitematicaBlockStateContainer container = placement.getSchematic().getSubRegionContainer(regionName);
-                        BlockPos posSchematic = getSchematicContainerPositionFromWorldPosition(pos, placement.getSchematic(),
-                                regionName, placement, placement.getRelativeSubRegionPlacement(regionName), container);
-
-                        if (posSchematic != null)
-                        {
-                            state = getUntransformedBlockState(state, placement, regionName);
-
-                            BlockState stateOriginal = container.get(posSchematic.getX(), posSchematic.getY(), posSchematic.getZ());
-
-                            int totalBlocks = part.getPlacement().getSchematic().getMetadata().getTotalBlocks();
-                            int increment = 0;
-
-                            if (stateOriginal.isAir() == false)
-                            {
-                                increment = state.isAir() == false ? 0 : -1;
-                            }
-                            else
-                            {
-                                increment = state.isAir() == false ? 1 : 0;
-                            }
-
-                            totalBlocks += increment;
-
-                            container.set(posSchematic.getX(), posSchematic.getY(), posSchematic.getZ(), state);
-
-                            SchematicMetadata metadata = part.getPlacement().getSchematic().getMetadata();
-                            metadata.setTotalBlocks(totalBlocks);
-                            metadata.setTimeModifiedToNow();
-                            metadata.setModifiedSinceSaved();
-
-                            DataManager.getSchematicPlacementManager().markChunkForRebuild(new ChunkPos(cpos.getX(), cpos.getZ()));
-
-                            return true;
-                        }
-
-                        return false;
-                    }
-                }
-            }
+            return false;
         }
 
-        return false;
+        SchematicPlacement placement = part.getPlacement();
+        String regionName = part.getSubRegionName();
+        LitematicaBlockStateContainer container = placement.getSchematic().getSubRegionContainer(regionName);
+        BlockPos posSchematic = getSchematicContainerPositionFromWorldPosition(pos, placement.getSchematic(),
+                regionName, placement, placement.getRelativeSubRegionPlacement(regionName), container);
+
+        if (posSchematic == null)
+        {
+            return false;
+        }
+
+        state = getUntransformedBlockState(state, placement, regionName);
+        BlockState stateOriginal = container.get(posSchematic.getX(), posSchematic.getY(), posSchematic.getZ());
+        int totalBlocks = placement.getSchematic().getMetadata().getTotalBlocks() + computeNonAirBlockDelta(stateOriginal, state);
+        container.set(posSchematic.getX(), posSchematic.getY(), posSchematic.getZ(), state);
+        markSchematicMetadataModified(placement, totalBlocks);
+
+        SubChunkPos cpos = new SubChunkPos(pos);
+        manager.markChunkForRebuild(new ChunkPos(cpos.getX(), cpos.getZ()));
+        return true;
     }
 
     private static boolean setSchematicBlockStates(BlockPos posStart, BlockPos posEnd, BlockState state)
     {
-        if (posStart != null && posEnd != null)
+        if (posStart == null || posEnd == null)
         {
-            SubChunkPos cpos = new SubChunkPos(posStart);
-            List<PlacementPart> list = DataManager.getSchematicPlacementManager().getAllPlacementsTouchingSubChunk(cpos);
+            return false;
+        }
 
-            if (list.isEmpty() == false)
+        SchematicPlacementManager manager = DataManager.getSchematicPlacementManager();
+        PlacementPart part = findTargetedPlacementPart(manager, posStart);
+
+        if (part == null)
+        {
+            return false;
+        }
+
+        SchematicPlacement placement = part.getPlacement();
+        String regionName = part.getSubRegionName();
+        LitematicaBlockStateContainer container = placement.getSchematic().getSubRegionContainer(regionName);
+        SubRegionPlacement subPlacement = placement.getRelativeSubRegionPlacement(regionName);
+        BlockPos posStartSchematic = getSchematicContainerPositionFromWorldPosition(posStart, placement.getSchematic(),
+                regionName, placement, subPlacement, container);
+        BlockPos posEndSchematic = getSchematicContainerPositionFromWorldPosition(posEnd, placement.getSchematic(),
+                regionName, placement, subPlacement, container);
+
+        if (posStartSchematic == null || posEndSchematic == null)
+        {
+            return false;
+        }
+
+        BlockPos posMin = PositionUtils.getMinCorner(posStartSchematic, posEndSchematic);
+        BlockPos posMax = PositionUtils.getMaxCorner(posStartSchematic, posEndSchematic);
+        int minX = Math.max(posMin.getX(), 0);
+        int minY = Math.max(posMin.getY(), 0);
+        int minZ = Math.max(posMin.getZ(), 0);
+        int maxX = Math.min(posMax.getX(), container.getSize().getX() - 1);
+        int maxY = Math.min(posMax.getY(), container.getSize().getY() - 1);
+        int maxZ = Math.min(posMax.getZ(), container.getSize().getZ() - 1);
+        int totalBlocks = placement.getSchematic().getMetadata().getTotalBlocks();
+        state = getUntransformedBlockState(state, placement, regionName);
+
+        for (int y = minY; y <= maxY; ++y)
+        {
+            for (int z = minZ; z <= maxZ; ++z)
             {
-                for (PlacementPart part : list)
+                for (int x = minX; x <= maxX; ++x)
                 {
-                    if (part.getBox().containsPos(posStart))
-                    {
-                        SchematicPlacement placement = part.getPlacement();
-                        String regionName = part.getSubRegionName();
-                        LitematicaBlockStateContainer container = placement.getSchematic().getSubRegionContainer(regionName);
-                        BlockPos posStartSchematic = getSchematicContainerPositionFromWorldPosition(posStart, placement.getSchematic(),
-                                regionName, placement, placement.getRelativeSubRegionPlacement(regionName), container);
-                        BlockPos posEndSchematic = getSchematicContainerPositionFromWorldPosition(posEnd, placement.getSchematic(),
-                                regionName, placement, placement.getRelativeSubRegionPlacement(regionName), container);
-
-                        if (posStartSchematic != null && posEndSchematic != null)
-                        {
-                            BlockPos posMin = PositionUtils.getMinCorner(posStartSchematic, posEndSchematic);
-                            BlockPos posMax = PositionUtils.getMaxCorner(posStartSchematic, posEndSchematic);
-                            final int minX = Math.max(posMin.getX(), 0);
-                            final int minY = Math.max(posMin.getY(), 0);
-                            final int minZ = Math.max(posMin.getZ(), 0);
-                            final int maxX = Math.min(posMax.getX(), container.getSize().getX() - 1);
-                            final int maxY = Math.min(posMax.getY(), container.getSize().getY() - 1);
-                            final int maxZ = Math.min(posMax.getZ(), container.getSize().getZ() - 1);
-                            int totalBlocks = part.getPlacement().getSchematic().getMetadata().getTotalBlocks();
-                            int increment = 0;
-
-                            state = getUntransformedBlockState(state, placement, regionName);
-
-                            for (int y = minY; y <= maxY; ++y)
-                            {
-                                for (int z = minZ; z <= maxZ; ++z)
-                                {
-                                    for (int x = minX; x <= maxX; ++x)
-                                    {
-                                        BlockState stateOriginal = container.get(x, y, z);
-
-                                        if (stateOriginal.isAir() == false)
-                                        {
-                                            increment = state.isAir() == false ? 0 : -1;
-                                        }
-                                        else
-                                        {
-                                            increment = state.isAir() == false ? 1 : 0;
-                                        }
-
-                                        totalBlocks += increment;
-
-                                        container.set(x, y, z, state);
-                                    }
-                                }
-                            }
-
-                            SchematicMetadata metadata = part.getPlacement().getSchematic().getMetadata();
-                            metadata.setTotalBlocks(totalBlocks);
-                            metadata.setTimeModifiedToNow();
-                            metadata.setModifiedSinceSaved();
-
-                            DataManager.getSchematicPlacementManager().markAllPlacementsOfSchematicForRebuild(placement.getSchematic());
-
-                            return true;
-                        }
-
-                        return false;
-                    }
+                    totalBlocks += computeNonAirBlockDelta(container.get(x, y, z), state);
+                    container.set(x, y, z, state);
                 }
             }
         }
 
-        return false;
+        markSchematicMetadataModified(placement, totalBlocks);
+        manager.markAllPlacementsOfSchematicForRebuild(placement.getSchematic());
+        return true;
     }
 
     private static boolean setAllIdenticalSchematicBlockStates(BlockPos posStart,
@@ -554,29 +599,14 @@ public class SchematicUtils
                                                                BiFunction<BlockState, BlockState, BlockState> blockModifier,
                                                                World world)
     {
-        if (posStart != null)
+        SchematicPlacementManager manager = DataManager.getSchematicPlacementManager();
+        PlacementPart part = findTargetedPlacementPart(manager, posStart);
+
+        if (part != null && replaceAllIdenticalBlocks(manager, part, stateOriginal, stateNew,
+                blockStateTest, blockModifier, world))
         {
-            SubChunkPos cpos = new SubChunkPos(posStart);
-            SchematicPlacementManager manager = DataManager.getSchematicPlacementManager();
-            List<PlacementPart> list = manager.getAllPlacementsTouchingSubChunk(cpos);
-
-            if (list.isEmpty() == false)
-            {
-                for (PlacementPart part : list)
-                {
-                    if (part.getBox().containsPos(posStart))
-                    {
-                        if (replaceAllIdenticalBlocks(manager, part, stateOriginal, stateNew,
-                                                      blockStateTest, blockModifier, world))
-                        {
-                            manager.markAllPlacementsOfSchematicForRebuild(part.getPlacement().getSchematic());
-                            return true;
-                        }
-
-                        return false;
-                    }
-                }
-            }
+            manager.markAllPlacementsOfSchematicForRebuild(part.getPlacement().getSchematic());
+            return true;
         }
 
         return false;
@@ -584,28 +614,13 @@ public class SchematicUtils
 
     private static boolean setAllStatesToAirExcept(BlockPos pos, BlockState state, World world)
     {
-        if (pos != null)
+        SchematicPlacementManager manager = DataManager.getSchematicPlacementManager();
+        PlacementPart part = findTargetedPlacementPart(manager, pos);
+
+        if (part != null && setAllStatesToAirExcept(manager, part, state, world))
         {
-            SubChunkPos cpos = new SubChunkPos(pos);
-            SchematicPlacementManager manager = DataManager.getSchematicPlacementManager();
-            List<PlacementPart> list = manager.getAllPlacementsTouchingSubChunk(cpos);
-
-            if (list.isEmpty() == false)
-            {
-                for (PlacementPart part : list)
-                {
-                    if (part.getBox().containsPos(pos))
-                    {
-                        if (setAllStatesToAirExcept(manager, part, state, world))
-                        {
-                            manager.markAllPlacementsOfSchematicForRebuild(part.getPlacement().getSchematic());
-                            return true;
-                        }
-
-                        return false;
-                    }
-                }
-            }
+            manager.markAllPlacementsOfSchematicForRebuild(part.getPlacement().getSchematic());
+            return true;
         }
 
         return false;
@@ -617,29 +632,16 @@ public class SchematicUtils
                                                    World world)
     {
         SchematicPlacement schematicPlacement = part.getPlacement();
-        String selected = schematicPlacement.getSelectedSubRegionName();
-        List<String> regions = new ArrayList<>();
-        final BlockState air = Blocks.AIR.getDefaultState();
+        List<String> regions = resolveTargetRegionsForRebuild(manager, schematicPlacement);
 
-        // Some sub-region selected, only replace in that region
-        if (selected != null)
+        if (regions == null)
         {
-            regions.add(selected);
-        }
-        // The entire placement is selected, replace in all sub-regions
-        else if (manager.getSelectedSchematicPlacement() == schematicPlacement)
-        {
-            regions.addAll(schematicPlacement.getSubRegionBoxes(RequiredEnabled.PLACEMENT_ENABLED).keySet());
-        }
-        // Nothing from the targeted placement is selected, don't replace anything
-        else
-        {
-            InfoUtils.showInGameMessage(MessageType.WARNING, 20000, "litematica.message.warn.schematic_rebuild_placement_not_selected");
             return false;
         }
 
         LayerRange range = DataManager.getRenderLayerRange();
         int totalBlocks = schematicPlacement.getSchematic().getMetadata().getTotalBlocks();
+        BlockState air = Blocks.AIR.getDefaultState();
 
         for (String regionName : regions)
         {
@@ -651,72 +653,18 @@ public class SchematicUtils
                 continue;
             }
 
-            int minX = range.getClampedValue(-30000000, Direction.Axis.X);
-            int minZ = range.getClampedValue(-30000000, Direction.Axis.Z);
-            int maxX = range.getClampedValue( 30000000, Direction.Axis.X);
-            int maxZ = range.getClampedValue( 30000000, Direction.Axis.Z);
-            int minY = range.getClampedValue(world.getBottomY(), Direction.Axis.Y);
-            int maxY = range.getClampedValue(world.getTopY() - 1, Direction.Axis.Y);
-
-            BlockPos posStart = new BlockPos(minX, minY, minZ);
-            BlockPos posEnd = new BlockPos(maxX, maxY, maxZ);
-
-            BlockPos pos1 = getReverserTransformedWorldPosition(posStart, schematicPlacement.getSchematic(),
-                                                                regionName, schematicPlacement, schematicPlacement.getRelativeSubRegionPlacement(regionName));
-            BlockPos pos2 = getReverserTransformedWorldPosition(posEnd, schematicPlacement.getSchematic(),
-                                                                regionName, schematicPlacement, schematicPlacement.getRelativeSubRegionPlacement(regionName));
-
-            if (pos1 == null || pos2 == null)
+            BlockPos[] bounds = computeClampedRegionBounds(schematicPlacement, regionName, container, range, world);
+            if (bounds == null)
             {
                 return false;
             }
-
-            BlockPos posStartWorld = PositionUtils.getMinCorner(pos1, pos2);
-            BlockPos posEndWorld   = PositionUtils.getMaxCorner(pos1, pos2);
-
-            Vec3i size = container.getSize();
-            final int startX = Math.max(posStartWorld.getX(), 0);
-            final int startY = Math.max(posStartWorld.getY(), 0);
-            final int startZ = Math.max(posStartWorld.getZ(), 0);
-            final int endX = Math.min(posEndWorld.getX(), size.getX() - 1);
-            final int endY = Math.min(posEndWorld.getY(), size.getY() - 1);
-            final int endZ = Math.min(posEndWorld.getZ(), size.getZ() - 1);
-
-            //System.out.printf("DEBUG == region: %s, sx: %d, sy: %s, sz: %d, ex: %d, ey: %d, ez: %d - size x: %d y: %d z: %d =============\n",
-            //        regionName, startX, startY, startZ, endX, endY, endZ, container.getSize().getX(), container.getSize().getY(), container.getSize().getZ());
-
-            if (endX >= size.getX() || endY >= size.getY() || endZ >= size.getZ())
-            {
-                System.out.printf("OUT OF BOUNDS == region: %s, sx: %d, sy: %s, sz: %d, ex: %d, ey: %d, ez: %d - size x: %d y: %d z: %d =============\n",
-                                  regionName, startX, startY, startZ, endX, endY, endZ, size.getX(), size.getY(), size.getZ());
-                return false;
-            }
-
-            //System.out.printf("DEBUG == region: %s, sx: %d, sy: %s, sz: %d, ex: %d, ey: %d, ez: %d - size x: %d y: %d z: %d =============\n",
-            //        regionName, startX, startY, startZ, endX, endY, endZ, size.getX(), size.getY(), size.getZ());
 
             BlockState stateOriginal = getUntransformedBlockState(state, schematicPlacement, regionName);
-
-            for (int y = startY; y <= endY; ++y)
-            {
-                for (int z = startZ; z <= endZ; ++z)
-                {
-                    for (int x = startX; x <= endX; ++x)
-                    {
-                        BlockState oldState = container.get(x, y, z);
-
-                        if (oldState != stateOriginal && oldState.isAir() == false)
-                        {
-                            container.set(x, y, z, air);
-                            --totalBlocks;
-                        }
-                    }
-                }
-            }
+            totalBlocks += applyBlockTransformInBounds(container, bounds[0], bounds[1],
+                    old -> old != stateOriginal && old.isAir() == false, old -> air);
         }
 
         schematicPlacement.getSchematic().getMetadata().setTotalBlocks(totalBlocks);
-
         return true;
     }
 
@@ -729,39 +677,15 @@ public class SchematicUtils
                                                      World world)
     {
         SchematicPlacement schematicPlacement = part.getPlacement();
-        String selected = schematicPlacement.getSelectedSubRegionName();
-        List<String> regions = new ArrayList<>();
+        List<String> regions = resolveTargetRegionsForRebuild(manager, schematicPlacement);
 
-        // Some sub-region selected, only replace in that region
-        if (selected != null)
+        if (regions == null)
         {
-            regions.add(selected);
-        }
-        // The entire placement is selected, replace in all sub-regions
-        else if (manager.getSelectedSchematicPlacement() == schematicPlacement)
-        {
-            regions.addAll(schematicPlacement.getSubRegionBoxes(RequiredEnabled.PLACEMENT_ENABLED).keySet());
-        }
-        // Nothing from the targeted placement is selected, don't replace anything
-        else
-        {
-            InfoUtils.showInGameMessage(MessageType.WARNING, 20000, "litematica.message.warn.schematic_rebuild_placement_not_selected");
             return false;
         }
 
         LayerRange range = DataManager.getRenderLayerRange();
-
         int totalBlocks = schematicPlacement.getSchematic().getMetadata().getTotalBlocks();
-        int increment = 0;
-
-        if (stateOriginalIn.isAir() == false)
-        {
-            increment = stateNewIn.isAir() == false ? 0 : -1;
-        }
-        else
-        {
-            increment = stateNewIn.isAir() == false ? 1 : 0;
-        }
 
         for (String regionName : regions)
         {
@@ -773,81 +697,49 @@ public class SchematicUtils
                 continue;
             }
 
-            int minX = range.getClampedValue(-30000000, Direction.Axis.X);
-            int minZ = range.getClampedValue(-30000000, Direction.Axis.Z);
-            int maxX = range.getClampedValue( 30000000, Direction.Axis.X);
-            int maxZ = range.getClampedValue( 30000000, Direction.Axis.Z);
-            int minY = range.getClampedValue(world.getBottomY(), Direction.Axis.Y);
-            int maxY = range.getClampedValue(world.getTopY() - 1, Direction.Axis.Y);
-
-            BlockPos posStart = new BlockPos(minX, minY, minZ);
-            BlockPos posEnd = new BlockPos(maxX, maxY, maxZ);
-
-            BlockPos pos1 = getReverserTransformedWorldPosition(posStart, schematicPlacement.getSchematic(),
-                    regionName, schematicPlacement, schematicPlacement.getRelativeSubRegionPlacement(regionName));
-            BlockPos pos2 = getReverserTransformedWorldPosition(posEnd, schematicPlacement.getSchematic(),
-                    regionName, schematicPlacement, schematicPlacement.getRelativeSubRegionPlacement(regionName));
-
-            if (pos1 == null || pos2 == null)
+            BlockPos[] bounds = computeClampedRegionBounds(schematicPlacement, regionName, container, range, world);
+            if (bounds == null)
             {
                 return false;
             }
-
-            BlockPos posStartWorld = PositionUtils.getMinCorner(pos1, pos2);
-            BlockPos posEndWorld   = PositionUtils.getMaxCorner(pos1, pos2);
-
-            Vec3i size = container.getSize();
-            final int startX = Math.max(posStartWorld.getX(), 0);
-            final int startY = Math.max(posStartWorld.getY(), 0);
-            final int startZ = Math.max(posStartWorld.getZ(), 0);
-            final int endX = Math.min(posEndWorld.getX(), size.getX() - 1);
-            final int endY = Math.min(posEndWorld.getY(), size.getY() - 1);
-            final int endZ = Math.min(posEndWorld.getZ(), size.getZ() - 1);
-
-            //System.out.printf("DEBUG == region: %s, sx: %d, sy: %s, sz: %d, ex: %d, ey: %d, ez: %d - size x: %d y: %d z: %d =============\n",
-            //        regionName, startX, startY, startZ, endX, endY, endZ, container.getSize().getX(), container.getSize().getY(), container.getSize().getZ());
-
-            if (startX < 0 || startY < 0 || startZ < 0 ||
-                endX >= size.getX() ||
-                endY >= size.getY() ||
-                endZ >= size.getZ())
-            {
-                System.out.printf("OUT OF BOUNDS == region: %s, sx: %d, sy: %s, sz: %d, ex: %d, ey: %d, ez: %d - size x: %d y: %d z: %d =============\n",
-                        regionName, startX, startY, startZ, endX, endY, endZ, size.getX(), size.getY(), size.getZ());
-                return false;
-            }
-
-            //System.out.printf("DEBUG == region: %s, sx: %d, sy: %s, sz: %d, ex: %d, ey: %d, ez: %d - size x: %d y: %d z: %d =============\n",
-            //        regionName, startX, startY, startZ, endX, endY, endZ, size.getX(), size.getY(), size.getZ());
 
             BlockState stateOriginal = getUntransformedBlockState(stateOriginalIn, schematicPlacement, regionName);
             BlockState stateNew = getUntransformedBlockState(stateNewIn, schematicPlacement, regionName);
+            totalBlocks += applyBlockTransformInBounds(container, bounds[0], bounds[1],
+                    old -> blockStateTest.test(old, stateOriginal), old -> blockModifier.apply(stateNew, old));
+        }
 
-            for (int y = startY; y <= endY; ++y)
+        markSchematicMetadataModified(schematicPlacement, totalBlocks);
+        return true;
+    }
+
+    private static int applyBlockTransformInBounds(
+            LitematicaBlockStateContainer container,
+            BlockPos min,
+            BlockPos max,
+            java.util.function.Predicate<BlockState> predicate,
+            java.util.function.Function<BlockState, BlockState> transformer)
+    {
+        int delta = 0;
+
+        for (int y = min.getY(); y <= max.getY(); ++y)
+        {
+            for (int z = min.getZ(); z <= max.getZ(); ++z)
             {
-                for (int z = startZ; z <= endZ; ++z)
+                for (int x = min.getX(); x <= max.getX(); ++x)
                 {
-                    for (int x = startX; x <= endX; ++x)
+                    BlockState oldState = container.get(x, y, z);
+                    if (predicate.test(oldState))
                     {
-                        BlockState oldState = container.get(x, y, z);
-
-                        if (blockStateTest.test(oldState, stateOriginal))
-                        {
-                            BlockState finalState = blockModifier.apply(stateNew, oldState);
-                            container.set(x, y, z, finalState);
-                            totalBlocks += increment;
-                        }
+                        BlockState newState = transformer.apply(oldState);
+                        container.set(x, y, z, newState);
+                        delta += computeNonAirBlockDelta(oldState, newState);
                     }
                 }
             }
         }
 
-        SchematicMetadata metadata = part.getPlacement().getSchematic().getMetadata();
-        metadata.setTotalBlocks(totalBlocks);
-        metadata.setTimeModifiedToNow();
-        metadata.setModifiedSinceSaved();
-
-        return true;
+        return delta;
     }
 
     public static void moveCurrentlySelectedWorldRegionToLookingDirection(int amount, Entity entity, MinecraftClient mc)
@@ -892,18 +784,149 @@ public class SchematicUtils
 
         if (area != null && area.getAllSubRegionBoxes().size() > 0)
         {
-            LitematicaSchematic schematic = LitematicaSchematic.createEmptySchematic(area, "");
+            if (mc.world == null)
+            {
+                return;
+            }
+
+            final AreaSelection areaSnapshot = area.copy();
+            final BlockPos origOrigin = areaSnapshot.getEffectiveOrigin();
+            final int dx = pos.getX() - origOrigin.getX();
+            final int dy = pos.getY() - origOrigin.getY();
+            final int dz = pos.getZ() - origOrigin.getZ();
+            int worldMinY = mc.world.getBottomY();
+            int worldMaxY = mc.world.getTopY() - 1;
+            final List<AreaMovePreflight.IntBox> srcBoxes = new ArrayList<>();
+            final List<AreaMovePreflight.IntBox> dstBoxes = new ArrayList<>();
+
+            for (Box box : areaSnapshot.getAllSubRegionBoxes())
+            {
+                if (box.getPos1() == null || box.getPos2() == null)
+                {
+                    continue;
+                }
+
+                AreaMovePreflight.IntBox srcBox = AreaMovePreflight.IntBox.proper(
+                        box.getPos1().getX(), box.getPos1().getY(), box.getPos1().getZ(),
+                        box.getPos2().getX(), box.getPos2().getY(), box.getPos2().getZ());
+                AreaMovePreflight.IntBox dstBox = srcBox.translated(dx, dy, dz);
+
+                if (dstBox.minY() < worldMinY || dstBox.maxY() > worldMaxY)
+                {
+                    InfoUtils.showGuiOrInGameMessage(MessageType.ERROR, "litematica.message.error.placement_paste_outside_world");
+                    return;
+                }
+
+                srcBoxes.add(srcBox);
+                dstBoxes.add(dstBox);
+            }
+
+            final ReplaceBehavior replaceBehavior = (ReplaceBehavior) Configs.Generic.PASTE_REPLACE_BEHAVIOR.getOptionListValue();
+
+            LitematicaSchematic schematic = LitematicaSchematic.createEmptySchematic(areaSnapshot, "");
+
+            if (schematic == null)
+            {
+                InfoUtils.showGuiOrInGameMessage(MessageType.ERROR, "litematica.message.error.schematic_save_failed", "");
+                return;
+            }
+
+            final boolean removeEntities = Configs.Generic.PASTE_IGNORE_ENTITIES.getBooleanValue() == false;
             LitematicaSchematic.SchematicSaveInfo info = new LitematicaSchematic.SchematicSaveInfo(false, false);
-            TaskSaveSchematic taskSave = new TaskSaveSchematic(schematic, area, info);
+            TaskSaveSchematic taskSave = new TaskSaveSchematic(schematic, areaSnapshot, info);
             taskSave.disableCompletionMessage();
             areaMovedTime = System.currentTimeMillis();
 
             taskSave.setCompletionListener(() ->
             {
+                if (mc.world == null)
+                {
+                    SchematicHolder.getInstance().removeSchematic(schematic);
+                    return;
+                }
+
+                // Check destination chunks plus 1-chunk margin (matching paste tasks'
+                // areSurroundingChunksLoaded(..., 1) requirement) for EVERY replace behavior.
+                for (AreaMovePreflight.IntBox dstBox : dstBoxes)
+                {
+                    int minCx = (dstBox.minX() >> 4) - 1;
+                    int maxCx = (dstBox.maxX() >> 4) + 1;
+                    int minCz = (dstBox.minZ() >> 4) - 1;
+                    int maxCz = (dstBox.maxZ() >> 4) + 1;
+
+                    for (int cx = minCx; cx <= maxCx; ++cx)
+                    {
+                        for (int cz = minCz; cz <= maxCz; ++cz)
+                        {
+                            if (WorldUtils.isClientChunkLoaded(mc.world, cx, cz) == false)
+                            {
+                                InfoUtils.showGuiOrInGameMessage(MessageType.ERROR,
+                                        "litematica.message.error.area_move.destination_unloaded", cx, cz);
+                                SchematicHolder.getInstance().removeSchematic(schematic);
+                                return;
+                            }
+                        }
+                    }
+                }
+
+                if (replaceBehavior == ReplaceBehavior.NONE)
+                {
+                    boolean replaceAll = replaceBehavior == ReplaceBehavior.ALL;
+                    boolean replaceWithNonAir = replaceBehavior == ReplaceBehavior.WITH_NON_AIR;
+                    BlockPos.Mutable dstMutable = new BlockPos.Mutable();
+
+                    for (String regionName : areaSnapshot.getAllSubRegionNames())
+                    {
+                        Box srcBoxObj = areaSnapshot.getSubRegionBox(regionName);
+                        LitematicaBlockStateContainer container = schematic.getSubRegionContainer(regionName);
+
+                        if (srcBoxObj == null || srcBoxObj.getPos1() == null || srcBoxObj.getPos2() == null || container == null)
+                        {
+                            continue;
+                        }
+
+                        int baseX = Math.min(srcBoxObj.getPos1().getX(), srcBoxObj.getPos2().getX()) + dx;
+                        int baseY = Math.min(srcBoxObj.getPos1().getY(), srcBoxObj.getPos2().getY()) + dy;
+                        int baseZ = Math.min(srcBoxObj.getPos1().getZ(), srcBoxObj.getPos2().getZ()) + dz;
+                        Vec3i size = container.getSize();
+
+                        for (int y = 0; y < size.getY(); ++y)
+                        {
+                            for (int z = 0; z < size.getZ(); ++z)
+                            {
+                                for (int x = 0; x < size.getX(); ++x)
+                                {
+                                    BlockState srcState = container.get(x, y, z);
+
+                                    if (srcState.isAir())
+                                    {
+                                        continue;
+                                    }
+
+                                    int dstX = baseX + x;
+                                    int dstY = baseY + y;
+                                    int dstZ = baseZ + z;
+                                    dstMutable.set(dstX, dstY, dstZ);
+                                    BlockState dstState = mc.world.getBlockState(dstMutable);
+                                    boolean insideSource = AreaMovePreflight.isInsideAnyBox(dstX, dstY, dstZ, srcBoxes);
+
+                                    if (AreaMovePreflight.isDestinationConflict(replaceAll, replaceWithNonAir, false, dstState.isAir(), insideSource))
+                                    {
+                                        InfoUtils.showGuiOrInGameMessage(MessageType.ERROR,
+                                                "litematica.message.error.area_move.destination_occupied", dstX, dstY, dstZ);
+                                        SchematicHolder.getInstance().removeSchematic(schematic);
+                                        return;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
                 SchematicPlacement placement = SchematicPlacement.createFor(schematic, pos, "-", true, true);
                 DataManager.getSchematicPlacementManager().addSchematicPlacement(placement, false);
 
-                TaskDeleteArea taskDelete = new TaskDeleteArea(area.getAllSubRegionBoxes(), true);
+                TaskDeleteArea taskDelete = new TaskDeleteArea(areaSnapshot.getAllSubRegionBoxes(), removeEntities);
                 taskDelete.disableCompletionMessage();
                 areaMovedTime = System.currentTimeMillis();
 
@@ -914,11 +937,12 @@ public class SchematicUtils
 
                     if (mc.isIntegratedServerRunning())
                     {
-                        taskPaste = new TaskPasteSchematicPerChunkDirect(Collections.singletonList(placement), range, false);
+                        SchematicPlacement snapshot = DataManager.getSchematicPlacementManager().createDetachedSnapshot(placement);
+                        taskPaste = new TaskPasteSchematicPerChunkDirect(Collections.singletonList(snapshot), range, false, replaceBehavior);
                     }
                     else
                     {
-                        taskPaste = new TaskPasteSchematicPerChunkCommand(Collections.singletonList(placement), range, false);
+                        taskPaste = new TaskPasteSchematicPerChunkCommand(Collections.singletonList(placement), range, false, replaceBehavior, srcBoxes);
                     }
 
                     taskPaste.disableCompletionMessage();
@@ -953,6 +977,13 @@ public class SchematicUtils
         if (area != null && area.getAllSubRegionBoxes().size() > 0)
         {
             LitematicaSchematic schematic = LitematicaSchematic.createEmptySchematic(area, mc.player.getName().getString());
+
+            if (schematic == null)
+            {
+                InfoUtils.showGuiOrInGameMessage(MessageType.ERROR, "litematica.message.error.schematic_save_failed", "");
+                return;
+            }
+
             LitematicaSchematic.SchematicSaveInfo info = new LitematicaSchematic.SchematicSaveInfo(false, false);
             TaskSaveSchematic taskSave = new TaskSaveSchematic(schematic, area, info);
             taskSave.disableCompletionMessage();
@@ -1074,14 +1105,7 @@ public class SchematicUtils
         {
             final BlockRotation rotationCombined = PositionUtils.getReverseRotation(schematicPlacement.getRotation().rotate(placement.getRotation()));
             final BlockMirror mirrorMain = schematicPlacement.getMirror();
-            BlockMirror mirrorSub = placement.getMirror();
-
-            if (mirrorSub != BlockMirror.NONE &&
-                (schematicPlacement.getRotation() == BlockRotation.CLOCKWISE_90 ||
-                 schematicPlacement.getRotation() == BlockRotation.COUNTERCLOCKWISE_90))
-            {
-                mirrorSub = mirrorSub == BlockMirror.FRONT_BACK ? BlockMirror.LEFT_RIGHT : BlockMirror.FRONT_BACK;
-            }
+            final BlockMirror mirrorSub = PositionUtils.getEffectiveSubRegionMirror(schematicPlacement.getRotation(), placement.getMirror());
 
             if (rotationCombined != BlockRotation.NONE)
             {

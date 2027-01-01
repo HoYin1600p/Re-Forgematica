@@ -1,11 +1,13 @@
 package fi.dy.masa.litematica.gui;
 
+import fi.dy.masa.litematica.config.Configs;
 import fi.dy.masa.litematica.data.DataManager;
 import fi.dy.masa.litematica.gui.widgets.WidgetListSchematicVersions;
 import fi.dy.masa.litematica.gui.widgets.WidgetSchematicVersion;
 import fi.dy.masa.litematica.schematic.projects.SchematicProject;
 import fi.dy.masa.litematica.schematic.projects.SchematicVersion;
 import fi.dy.masa.litematica.selection.SelectionManager;
+import fi.dy.masa.litematica.util.SchematicPlacementBounds;
 import fi.dy.masa.litematica.util.SchematicUtils;
 import fi.dy.masa.malilib.gui.GuiBase;
 import fi.dy.masa.malilib.gui.GuiConfirmAction;
@@ -22,29 +24,17 @@ import net.minecraft.client.MinecraftClient;
 
 import javax.annotation.Nullable;
 
-public class GuiSchematicProjectManager extends GuiListBase<SchematicVersion, WidgetSchematicVersion, WidgetListSchematicVersions>
+public class GuiSchematicProjectManager extends GuiLitematicaListBase<SchematicVersion, WidgetSchematicVersion, WidgetListSchematicVersions>
                                         implements ISelectionListener<SchematicVersion>, ICompletionListener
 {
     private final SchematicProject project;
 
     public GuiSchematicProjectManager(SchematicProject project)
     {
-        super(10, 24);
+        super(10, 24, 20, 74);
 
         this.project = project;
         this.title = StringUtils.translate("litematica.gui.title.schematic_project_manager");
-    }
-
-    @Override
-    protected int getBrowserWidth()
-    {
-        return this.width - 20;
-    }
-
-    @Override
-    protected int getBrowserHeight()
-    {
-        return this.height - 74;
     }
 
     @Override
@@ -60,39 +50,16 @@ public class GuiSchematicProjectManager extends GuiListBase<SchematicVersion, Wi
         int x = 10;
         int y = this.height - 46;
 
-        x += this.createButton(x, y, false, ButtonListener.Type.SAVE_VERSION);
-        x += this.createButton(x, y, false, ButtonListener.Type.OPEN_AREA_EDITOR);
-        x += this.createButton(x, y, false, ButtonListener.Type.MOVE_ORIGIN);
-        x += this.createButton(x, y, false, ButtonListener.Type.PLACE_TO_WORLD);
-        x += this.createButton(x, y, false, ButtonListener.Type.DELETE_AREA);
+        x += this.addHoverButton(x, y, false, ButtonListener.Type.SAVE_VERSION, new ButtonListener(ButtonListener.Type.SAVE_VERSION, this));
+        x += this.addHoverButton(x, y, false, ButtonListener.Type.OPEN_AREA_EDITOR, new ButtonListener(ButtonListener.Type.OPEN_AREA_EDITOR, this));
+        x += this.addHoverButton(x, y, false, ButtonListener.Type.MOVE_ORIGIN, new ButtonListener(ButtonListener.Type.MOVE_ORIGIN, this));
+        x += this.addHoverButton(x, y, false, ButtonListener.Type.PLACE_TO_WORLD, new ButtonListener(ButtonListener.Type.PLACE_TO_WORLD, this));
+        x += this.addHoverButton(x, y, false, ButtonListener.Type.DELETE_AREA, new ButtonListener(ButtonListener.Type.DELETE_AREA, this));
 
         y += 22;
         x = 10;
-        x += this.createButton(x, y, false, ButtonListener.Type.OPEN_PROJECT_BROWSER);
-        x += this.createButton(x, y, false, ButtonListener.Type.CLOSE_PROJECT);
-    }
-
-    private int createButton(int x, int y, boolean rightAlign, ButtonListener.Type type)
-    {
-        ButtonGeneric button = new ButtonGeneric(x, y, -1, rightAlign, type.getTranslationKey());
-        String hover = type.getHoverText();
-
-        if (hover != null)
-        {
-            button.setHoverStrings(hover);
-        }
-
-        this.addButton(button, new ButtonListener(type, this));
-
-        return button.getWidth() + 2;
-    }
-
-    private void reCreateGuiElements()
-    {
-        this.clearButtons();
-        this.clearWidgets();
-
-        this.createElements();
+        x += this.addHoverButton(x, y, false, ButtonListener.Type.OPEN_PROJECT_BROWSER, new ButtonListener(ButtonListener.Type.OPEN_PROJECT_BROWSER, this));
+        x += this.addHoverButton(x, y, false, ButtonListener.Type.CLOSE_PROJECT, new ButtonListener(ButtonListener.Type.CLOSE_PROJECT, this));
     }
 
     @Override
@@ -110,7 +77,7 @@ public class GuiSchematicProjectManager extends GuiListBase<SchematicVersion, Wi
             this.getListWidget().refreshEntries();
         }
 
-        this.reCreateGuiElements();
+        this.reCreateGuiElements(this::createElements);
     }
 
     @Override
@@ -123,6 +90,11 @@ public class GuiSchematicProjectManager extends GuiListBase<SchematicVersion, Wi
     protected WidgetListSchematicVersions createListWidget(int listX, int listY)
     {
         return new WidgetListSchematicVersions(listX, listY, this.getBrowserWidth() - 186, this.getBrowserHeight(), this.project, this);
+    }
+
+    private static void openConfirmAction(GuiBase parent, IConfirmationListener executor, String titleKey, String messageKey)
+    {
+        GuiBase.openGui(new GuiConfirmAction(320, titleKey, executor, parent, messageKey));
     }
 
     private static class ButtonListener implements IButtonActionListener
@@ -159,19 +131,32 @@ public class GuiSchematicProjectManager extends GuiListBase<SchematicVersion, Wi
             }
             else if (this.type == Type.PLACE_TO_WORLD)
             {
-                PlaceToWorldExecutor executor = new PlaceToWorldExecutor();
-                String title = "litematica.gui.title.schematic_projects.confirm_place_to_world";
-                String msg = "litematica.gui.message.schematic_projects.confirm_place_to_world";
-                GuiConfirmAction gui = new GuiConfirmAction(320, title, executor, this.gui, msg);
-                GuiBase.openGui(gui);
+                SchematicPlacementBounds.PasteOperationMode mode = SchematicPlacementBounds.resolvePasteMode(
+                        Configs.Generic.PASTE_TO_MCFUNCTION.getBooleanValue(),
+                        this.gui.mc.isIntegratedServerRunning());
+
+                if (SchematicPlacementBounds.shouldDeleteBeforeProjectPaste(mode) == false)
+                {
+                    // Export mode never deletes live blocks; bypass the destructive delete/paste warning
+                    // so MaFgLib doesn't immediately clobber the nested export confirm dialog.
+                    DataManager.getSchematicProjectsManager().pasteCurrentVersionToWorld();
+                }
+                else
+                {
+                    openConfirmAction(
+                            this.gui,
+                            new PlaceToWorldExecutor(),
+                            "litematica.gui.title.schematic_projects.confirm_place_to_world",
+                            "litematica.gui.message.schematic_projects.confirm_place_to_world");
+                }
             }
             else if (this.type == Type.DELETE_AREA)
             {
-                DeleteAreaExecutor executor = new DeleteAreaExecutor();
-                String title = "litematica.gui.title.schematic_projects.confirm_delete_area";
-                String msg = "litematica.gui.message.schematic_projects.confirm_delete_area";
-                GuiConfirmAction gui = new GuiConfirmAction(320, title, executor, this.gui, msg);
-                GuiBase.openGui(gui);
+                openConfirmAction(
+                        this.gui,
+                        new DeleteAreaExecutor(),
+                        "litematica.gui.title.schematic_projects.confirm_delete_area",
+                        "litematica.gui.message.schematic_projects.confirm_delete_area");
             }
             else if (this.type == Type.MOVE_ORIGIN)
             {
@@ -180,7 +165,7 @@ public class GuiSchematicProjectManager extends GuiListBase<SchematicVersion, Wi
                 if (project != null)
                 {
                     project.setOrigin(fi.dy.masa.malilib.util.PositionUtils.getEntityBlockPos(this.gui.mc.player));
-                    this.gui.reCreateGuiElements();
+                    this.gui.reCreateGuiElements(this.gui::createElements);
                 }
             }
             else if (this.type == Type.CLOSE_PROJECT)
@@ -191,7 +176,7 @@ public class GuiSchematicProjectManager extends GuiListBase<SchematicVersion, Wi
             }
         }
 
-        public enum Type
+        public enum Type implements GuiNavigationHelper.GuiButtonType
         {
             CLOSE_PROJECT           ("litematica.gui.button.schematic_projects.close_project"),
             DELETE_AREA             ("litematica.gui.button.schematic_projects.delete_area", "litematica.gui.button.hover.schematic_projects.delete_area"),
@@ -209,21 +194,23 @@ public class GuiSchematicProjectManager extends GuiListBase<SchematicVersion, Wi
                 this(label, null);
             }
 
-            private Type(String translationKey, String hoverText)
+            private Type(String translationKey, @Nullable String hoverText)
             {
                 this.translationKey = translationKey;
                 this.hoverText = hoverText;
             }
 
+            @Override
             public String getTranslationKey()
             {
                 return this.translationKey;
             }
 
+            @Override
             @Nullable
-            public String getHoverText()
+            public String getHoverKey()
             {
-                return this.hoverText != null ? StringUtils.translate(this.hoverText) : null;
+                return this.hoverText;
             }
         }
     }
@@ -233,7 +220,20 @@ public class GuiSchematicProjectManager extends GuiListBase<SchematicVersion, Wi
         @Override
         public boolean onActionConfirmed()
         {
-            DataManager.getSchematicProjectsManager().pasteCurrentVersionToWorld();
+            MinecraftClient mc = MinecraftClient.getInstance();
+            SchematicPlacementBounds.PasteOperationMode mode = SchematicPlacementBounds.resolvePasteMode(
+                    Configs.Generic.PASTE_TO_MCFUNCTION.getBooleanValue(),
+                    mc.isIntegratedServerRunning());
+
+            if (SchematicPlacementBounds.shouldDeleteBeforeProjectPaste(mode) == false)
+            {
+                mc.execute(() -> DataManager.getSchematicProjectsManager().pasteCurrentVersionToWorld());
+            }
+            else
+            {
+                DataManager.getSchematicProjectsManager().pasteCurrentVersionToWorld();
+            }
+
             return true;
         }
 

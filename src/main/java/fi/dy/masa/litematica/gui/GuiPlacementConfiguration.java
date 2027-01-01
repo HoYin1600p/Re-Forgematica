@@ -30,7 +30,7 @@ import net.minecraft.util.math.BlockPos;
 
 import javax.annotation.Nullable;
 
-public class GuiPlacementConfiguration  extends GuiListBase<SubRegionPlacement, WidgetPlacementSubRegion, WidgetListPlacementSubRegions>
+public class GuiPlacementConfiguration  extends GuiLitematicaListBase<SubRegionPlacement, WidgetPlacementSubRegion, WidgetListPlacementSubRegions>
                                         implements ISelectionListener<SubRegionPlacement>
 {
     public final SchematicPlacement placement;
@@ -39,21 +39,9 @@ public class GuiPlacementConfiguration  extends GuiListBase<SubRegionPlacement, 
 
     public GuiPlacementConfiguration(SchematicPlacement placement)
     {
-        super(10, 62);
+        super(10, 62, 150, 84);
         this.placement = placement;
         this.title = StringUtils.translate("litematica.gui.title.configure_schematic_placement");
-    }
-
-    @Override
-    protected int getBrowserWidth()
-    {
-        return this.width - 150;
-    }
-
-    @Override
-    protected int getBrowserHeight()
-    {
-        return this.height - 84;
     }
 
     @Override
@@ -98,27 +86,20 @@ public class GuiPlacementConfiguration  extends GuiListBase<SubRegionPlacement, 
         this.addLabel(x, y, width, 20, 0xFFFFFFFF, label);
         y += 14;
 
-        this.createCoordinateInput(x, y, 70, CoordinateType.X);
-        this.createButton(x + 85, y + 1, -1, ButtonListener.Type.NUDGE_COORD_X);
-        y += 18;
-
-        this.createCoordinateInput(x, y, 70, CoordinateType.Y);
-        this.createButton(x + 85, y + 1, -1, ButtonListener.Type.NUDGE_COORD_Y);
-        y += 18;
-
-        this.createCoordinateInput(x, y, 70, CoordinateType.Z);
-        this.createButton(x + 85, y + 1, -1, ButtonListener.Type.NUDGE_COORD_Z);
-        y += 20;
-        x -= 2;
-
-        this.createButton(x, y, width, ButtonListener.Type.MOVE_TO_PLAYER);
-        y += 21;
-
-        this.createButton(x, y, width, ButtonListener.Type.ROTATE);
-        y += 21;
-
-        this.createButton(x, y, width, ButtonListener.Type.MIRROR);
-        y += 21;
+        final int coordX = x;
+        y = GuiCoordinateWidgetHelper.addCoordinateInputsAndTransformButtons(
+                coordX, y, width, 20,
+                (rowY, coord) -> this.createCoordinateInput(coordX, rowY, 70, coord),
+                this::createButton,
+                new ButtonListener.Type[] {
+                        ButtonListener.Type.NUDGE_COORD_X,
+                        ButtonListener.Type.NUDGE_COORD_Y,
+                        ButtonListener.Type.NUDGE_COORD_Z,
+                        ButtonListener.Type.MOVE_TO_PLAYER,
+                        ButtonListener.Type.ROTATE,
+                        ButtonListener.Type.MIRROR
+                });
+        x = coordX - 2;
 
         this.createButton(x, y, width, ButtonListener.Type.RESET_SUB_REGIONS);
 
@@ -166,42 +147,21 @@ public class GuiPlacementConfiguration  extends GuiListBase<SubRegionPlacement, 
         this.addLabel(x, y, width, 20, 0xFFFFFFFF, label);
         int offset = this.getStringWidth(label) + 4;
 
-        BlockPos pos = this.placement.getOrigin();
-        String text = "";
+        GuiTextFieldInteger textField = GuiCoordinateWidgetHelper.createCoordinateField(
+                this, x, y, width, offset, this.placement.getOrigin(), type, null);
+        this.addTextField(textField, new TextFieldListener(type, this.placement, this));
 
-        switch (type)
-        {
-            case X: text = String.valueOf(pos.getX()); break;
-            case Y: text = String.valueOf(pos.getY()); break;
-            case Z: text = String.valueOf(pos.getZ()); break;
-        }
-
-        GuiTextFieldInteger textField = new GuiTextFieldInteger(x + offset, y + 2, width, 14, this.textRenderer);
-        textField.setText(text);
-        TextFieldListener listener = new TextFieldListener(type, this.placement, this);
-        this.addTextField(textField, listener);
-
-        String hover = StringUtils.translate("litematica.hud.schematic_placement.hover_info.lock_coordinate");
-        x = x + offset + width + 20;
-        WidgetCheckBox cb = new WidgetCheckBox(x, y + 3, Icons.CHECKBOX_UNSELECTED, Icons.CHECKBOX_SELECTED, "", hover);
-        cb.setChecked(this.placement.isCoordinateLocked(type), false);
-        cb.setListener(new CoordinateLockListener(type, this.placement));
-        this.addWidget(cb);
+        GuiCoordinateWidgetHelper.addCoordinateLockCheckbox(
+                this, x, y, width, offset,
+                this.placement.isCoordinateLocked(type),
+                new CoordinateLockListener(type, this.placement));
     }
 
     public int createButtonOnOff(int x, int y, int width, boolean isCurrentlyOn, ButtonListener.Type type)
     {
-        ButtonOnOff button = new ButtonOnOff(x, y, width, false, type.getTranslationKey(), isCurrentlyOn);
-        String hoverString = type.getHoverText();
-
-        if (hoverString != null)
-        {
-            button.setHoverStrings(hoverString);
-        }
-
-        this.addButton(button, new ButtonListener(type, this.placement, this));
-
-        return button.getWidth();
+        return GuiNavigationHelper.addOnOffButton(
+                x, y, width, false, type.getTranslationKey(), isCurrentlyOn, type.getHoverText(),
+                new ButtonListener(type, this.placement, this), this::addButton);
     }
 
     public int createButton(int x, int y, int width, ButtonListener.Type type)
@@ -225,14 +185,10 @@ public class GuiPlacementConfiguration  extends GuiListBase<SubRegionPlacement, 
 
             case TOGGLE_RENDERING:
             {
-                boolean enabled = this.placement.isRenderingEnabled();
-                String pre = enabled ? TXT_GREEN : TXT_RED;
-                label = pre + type.getDisplayName() + TXT_RST;
-                String str = pre + StringUtils.translate("litematica.message.value." + (enabled ? "on" : "off")) + TXT_RST;
-                String hover = StringUtils.translate("litematica.gui.button.schematic_placement.hover.rendering", str);
-
-                this.addButton(new ButtonGeneric(x, y, width, 20, label, hover), listener);
-                break;
+                ButtonGeneric button = GuiCoordinateWidgetHelper.createToggleRenderingButton(
+                        x, y, width, this.placement.isRenderingEnabled(), type.getDisplayName());
+                this.addButton(button, listener);
+                return width;
             }
 
             case ROTATE:
@@ -253,9 +209,7 @@ public class GuiPlacementConfiguration  extends GuiListBase<SubRegionPlacement, 
             case NUDGE_COORD_Y:
             case NUDGE_COORD_Z:
             {
-                String hover = StringUtils.translate("litematica.gui.button.hover.plus_minus_tip");
-                ButtonGeneric button = new ButtonGeneric(x, y, Icons.BUTTON_PLUS_MINUS_16, hover);
-                this.addButton(button, listener);
+                this.addButton(GuiCoordinateWidgetHelper.createNudgeButton(x, y, listener), listener);
                 return width;
             }
 
@@ -445,7 +399,7 @@ public class GuiPlacementConfiguration  extends GuiListBase<SubRegionPlacement, 
             this.parent.initGui(); // Re-create buttons/text fields
         }
 
-        public enum Type
+        public enum Type implements GuiNavigationHelper.GuiButtonType
         {
             RENAME_PLACEMENT        ("litematica.gui.button.rename"),
             ROTATE                  ("litematica.gui.button.rotation_value"),
@@ -479,20 +433,17 @@ public class GuiPlacementConfiguration  extends GuiListBase<SubRegionPlacement, 
                 this.hoverText = hoverText;
             }
 
+            @Override
             public String getTranslationKey()
             {
                 return this.translationKey;
             }
 
-            public String getDisplayName(Object... args)
-            {
-                return StringUtils.translate(this.translationKey, args);
-            }
-
+            @Override
             @Nullable
-            public String getHoverText()
+            public String getHoverKey()
             {
-                return this.hoverText != null ? StringUtils.translate(this.hoverText) : null;
+                return this.hoverText;
             }
         }
     }
@@ -530,6 +481,7 @@ public class GuiPlacementConfiguration  extends GuiListBase<SubRegionPlacement, 
             }
             catch (NumberFormatException e)
             {
+                return false;
             }
 
             return false;

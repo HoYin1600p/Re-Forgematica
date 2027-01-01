@@ -86,24 +86,34 @@ public class ChunkCacheSchematic implements BlockRenderView, ChunkProvider
         return this.empty;
     }
 
-    @Override
-    public BlockState getBlockState(BlockPos pos)
+    @Nullable
+    private WorldChunk getChunkAt(BlockPos pos)
     {
+        int y = pos.getY();
+        int bottomY = this.getBottomY();
+
+        if (y < bottomY || y >= bottomY + this.getHeight())
+        {
+            return null;
+        }
+
         int cx = (pos.getX() >> 4) - this.chunkStartX;
         int cz = (pos.getZ() >> 4) - this.chunkStartZ;
 
         if (cx >= 0 && cx < this.chunkArray.length &&
             cz >= 0 && cz < this.chunkArray[cx].length)
         {
-            Chunk chunk = this.chunkArray[cx][cz];
-
-            if (chunk != null)
-            {
-                return chunk.getBlockState(pos);
-            }
+            return this.chunkArray[cx][cz];
         }
 
-        return AIR;
+        return null;
+    }
+
+    @Override
+    public BlockState getBlockState(BlockPos pos)
+    {
+        Chunk chunk = this.getChunkAt(pos);
+        return chunk != null ? chunk.getBlockState(pos) : AIR;
     }
 
     @Override
@@ -116,10 +126,8 @@ public class ChunkCacheSchematic implements BlockRenderView, ChunkProvider
     @Nullable
     public BlockEntity getBlockEntity(BlockPos pos, WorldChunk.CreationType type)
     {
-        int i = (pos.getX() >> 4) - this.chunkStartX;
-        int j = (pos.getZ() >> 4) - this.chunkStartZ;
-
-        return this.chunkArray[i][j].getBlockEntity(pos, type);
+        WorldChunk chunk = this.getChunkAt(pos);
+        return chunk != null ? chunk.getBlockEntity(pos, type) : null;
     }
 
     @Override

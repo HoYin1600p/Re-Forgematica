@@ -154,13 +154,7 @@ public class GuiAreaSelectionEditorNormal extends GuiListBase<String, WidgetSele
         x += this.addButton(button, new ButtonListenerChangeMenu(type, this.getParent())).getWidth() + 4;
 
         this.createButton(x, y, -1, ButtonListener.Type.ANALYZE_AREA);
-
-        type = ButtonListenerChangeMenu.ButtonType.MAIN_MENU;
-        label = StringUtils.translate(type.getLabelKey());
-        int buttonWidth = this.getStringWidth(label) + 10;
-        x = this.width - buttonWidth - 10;
-        button = new ButtonGeneric(x, y, buttonWidth, 20, label);
-        this.addButton(button, new ButtonListenerChangeMenu(type, this.getParent()));
+        GuiNavigationHelper.addMainMenuButton(this.width, y, 10, 10, this.getParent(), this::getStringWidth, this::addButton);
 
         return y;
     }
@@ -274,9 +268,9 @@ public class GuiAreaSelectionEditorNormal extends GuiListBase<String, WidgetSele
 
     protected int createButtonOnOff(int x, int y, int width, boolean isCurrentlyOn, ButtonListener.Type type)
     {
-        ButtonOnOff button = new ButtonOnOff(x, y, width, false, type.getTranslationKey(), isCurrentlyOn);
-        this.addButton(button, new ButtonListener(type, null, null, this));
-        return button.getWidth();
+        return GuiNavigationHelper.addOnOffButton(
+                x, y, width, false, type.getTranslationKey(), isCurrentlyOn, null,
+                new ButtonListener(type, null, null, this), this::addButton);
     }
 
     protected int createButton(int x, int y, int width, ButtonListener.Type type)
@@ -368,6 +362,7 @@ public class GuiAreaSelectionEditorNormal extends GuiListBase<String, WidgetSele
         }
         catch (NumberFormatException e)
         {
+            return;
         }
     }
 
@@ -439,13 +434,7 @@ public class GuiAreaSelectionEditorNormal extends GuiListBase<String, WidgetSele
             switch (this.type)
             {
                 case NUDGE_COORD_X:
-                    this.parent.moveCoordinate(amount, this.corner, this.coordinateType);
-                    break;
-
                 case NUDGE_COORD_Y:
-                    this.parent.moveCoordinate(amount, this.corner, this.coordinateType);
-                    break;
-
                 case NUDGE_COORD_Z:
                     this.parent.moveCoordinate(amount, this.corner, this.coordinateType);
                     break;
@@ -538,7 +527,7 @@ public class GuiAreaSelectionEditorNormal extends GuiListBase<String, WidgetSele
             this.parent.initGui(); // Re-create buttons/text fields
         }
 
-        public enum Type
+        public enum Type implements GuiNavigationHelper.GuiButtonType
         {
             SET_SELECTION_NAME      ("litematica.gui.button.area_editor.set_selection_name"),
             SET_BOX_NAME            ("litematica.gui.button.area_editor.set_box_name"),
@@ -567,14 +556,17 @@ public class GuiAreaSelectionEditorNormal extends GuiListBase<String, WidgetSele
                 this.hoverText = hoverText;
             }
 
+            @Override
             public String getTranslationKey()
             {
                 return this.translationKey;
             }
 
-            public String getDisplayName(Object... args)
+            @Override
+            @Nullable
+            public String getHoverKey()
             {
-                return StringUtils.translate(this.translationKey, args);
+                return this.hoverText;
             }
         }
     }

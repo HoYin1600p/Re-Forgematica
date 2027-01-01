@@ -30,17 +30,26 @@ public abstract class MixinBlockItem extends Item
     private void modifyPlacementState(ItemPlacementContext ctx, CallbackInfoReturnable<BlockState> cir)
     {
         // Printer mode and Easy Place both encode requested state into the hit vector.
-        // Decode that data whenever it is present, even if Easy Place itself is disabled.
-        if ((Configs.Generic.EASY_PLACE_MODE.getBooleanValue() &&
-             Configs.Generic.EASY_PLACE_SP_HANDLING.getBooleanValue()) ||
-            PlacementHandler.hasPlacementProtocolData(ctx))
+        // Gate both paths on EASY_PLACE_SP_HANDLING so singleplayer protocol decoding can be disabled cleanly.
+        if (Configs.Generic.EASY_PLACE_SP_HANDLING.getBooleanValue() &&
+            (Configs.Generic.EASY_PLACE_MODE.getBooleanValue() ||
+             PlacementHandler.hasPlacementProtocolData(ctx)))
         {
             BlockState stateOrig = this.getBlock().getPlacementState(ctx);
 
             if (stateOrig != null && this.canPlace(ctx, stateOrig))
             {
                 UseContext context = UseContext.from(ctx, ctx.getHand());
-                cir.setReturnValue(PlacementHandler.applyPlacementProtocolToPlacementState(stateOrig, context));
+                BlockState modifiedState = PlacementHandler.applyPlacementProtocolToPlacementState(stateOrig, context);
+
+                if (modifiedState == null || this.canPlace(ctx, modifiedState) == false)
+                {
+                    cir.setReturnValue(null);
+                }
+                else
+                {
+                    cir.setReturnValue(modifiedState);
+                }
             }
         }
     }

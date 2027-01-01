@@ -28,7 +28,18 @@ import java.util.function.BiConsumer;
 
 public class PositionUtils
 {
+    /**
+     * @deprecated Shared mutable comparator instance is not thread-safe.
+     * Instantiate {@code new BlockPosComparator()} per thread/task instead.
+     */
+    @Deprecated
     public static final BlockPosComparator BLOCK_POS_COMPARATOR = new BlockPosComparator();
+
+    /**
+     * @deprecated Shared mutable comparator instance is not thread-safe.
+     * Instantiate {@code new ChunkPosComparator()} per thread/task instead.
+     */
+    @Deprecated
     public static final ChunkPosComparator CHUNK_POS_COMPARATOR = new ChunkPosComparator();
 
     public static final Direction.Axis[] AXES_ALL = new Direction.Axis[] { Direction.Axis.X, Direction.Axis.Y, Direction.Axis.Z };
@@ -36,23 +47,29 @@ public class PositionUtils
     public static final Direction[] ADJACENT_SIDES_XY = new Direction[] { Direction.DOWN, Direction.UP, Direction.EAST, Direction.WEST };
     public static final Direction[] ADJACENT_SIDES_XZ = new Direction[] { Direction.NORTH, Direction.SOUTH, Direction.EAST, Direction.WEST };
 
-    private static final Vec3i[] EDGE_NEIGHBOR_OFFSETS_XN_ZN = new Vec3i[] { new Vec3i( 0,  0,  0), new Vec3i(-1,  0,  0), new Vec3i( 0,  0, -1), new Vec3i(-1,  0, -1) };
-    private static final Vec3i[] EDGE_NEIGHBOR_OFFSETS_XP_ZN = new Vec3i[] { new Vec3i( 0,  0,  0), new Vec3i( 1,  0,  0), new Vec3i( 0,  0, -1), new Vec3i( 1,  0, -1) };
-    private static final Vec3i[] EDGE_NEIGHBOR_OFFSETS_XN_ZP = new Vec3i[] { new Vec3i( 0,  0,  0), new Vec3i(-1,  0,  0), new Vec3i( 0,  0,  1), new Vec3i(-1,  0,  1) };
-    private static final Vec3i[] EDGE_NEIGHBOR_OFFSETS_XP_ZP = new Vec3i[] { new Vec3i( 0,  0,  0), new Vec3i( 1,  0,  0), new Vec3i( 0,  0,  1), new Vec3i( 1,  0,  1) };
-    private static final Vec3i[][] EDGE_NEIGHBOR_OFFSETS_Y = new Vec3i[][] { EDGE_NEIGHBOR_OFFSETS_XN_ZN, EDGE_NEIGHBOR_OFFSETS_XP_ZN, EDGE_NEIGHBOR_OFFSETS_XN_ZP, EDGE_NEIGHBOR_OFFSETS_XP_ZP };
+    private static final Vec3i[][] EDGE_NEIGHBOR_OFFSETS_Y = buildEdgeNeighborOffsets(Direction.Axis.Y);
+    private static final Vec3i[][] EDGE_NEIGHBOR_OFFSETS_Z = buildEdgeNeighborOffsets(Direction.Axis.Z);
+    private static final Vec3i[][] EDGE_NEIGHBOR_OFFSETS_X = buildEdgeNeighborOffsets(Direction.Axis.X);
 
-    private static final Vec3i[] EDGE_NEIGHBOR_OFFSETS_XN_YN = new Vec3i[] { new Vec3i( 0,  0,  0), new Vec3i(-1,  0,  0), new Vec3i( 0, -1,  0), new Vec3i(-1, -1,  0) };
-    private static final Vec3i[] EDGE_NEIGHBOR_OFFSETS_XP_YN = new Vec3i[] { new Vec3i( 0,  0,  0), new Vec3i( 1,  0,  0), new Vec3i( 0, -1,  0), new Vec3i( 1, -1,  0) };
-    private static final Vec3i[] EDGE_NEIGHBOR_OFFSETS_XN_YP = new Vec3i[] { new Vec3i( 0,  0,  0), new Vec3i(-1,  0,  0), new Vec3i( 0,  1,  0), new Vec3i(-1,  1,  0) };
-    private static final Vec3i[] EDGE_NEIGHBOR_OFFSETS_XP_YP = new Vec3i[] { new Vec3i( 0,  0,  0), new Vec3i( 1,  0,  0), new Vec3i( 0,  1,  0), new Vec3i( 1,  1,  0) };
-    private static final Vec3i[][] EDGE_NEIGHBOR_OFFSETS_Z = new Vec3i[][] { EDGE_NEIGHBOR_OFFSETS_XN_YN, EDGE_NEIGHBOR_OFFSETS_XP_YN, EDGE_NEIGHBOR_OFFSETS_XN_YP, EDGE_NEIGHBOR_OFFSETS_XP_YP };
+    private static Vec3i[][] buildEdgeNeighborOffsets(Direction.Axis axis)
+    {
+        Vec3i[][] result = new Vec3i[4][];
+        int idx = 0;
 
-    private static final Vec3i[] EDGE_NEIGHBOR_OFFSETS_YN_ZN = new Vec3i[] { new Vec3i( 0,  0,  0), new Vec3i( 0, -1,  0), new Vec3i( 0,  0, -1), new Vec3i( 0, -1, -1) };
-    private static final Vec3i[] EDGE_NEIGHBOR_OFFSETS_YP_ZN = new Vec3i[] { new Vec3i( 0,  0,  0), new Vec3i( 0,  1,  0), new Vec3i( 0,  0, -1), new Vec3i( 0,  1, -1) };
-    private static final Vec3i[] EDGE_NEIGHBOR_OFFSETS_YN_ZP = new Vec3i[] { new Vec3i( 0,  0,  0), new Vec3i( 0, -1,  0), new Vec3i( 0,  0,  1), new Vec3i( 0, -1,  1) };
-    private static final Vec3i[] EDGE_NEIGHBOR_OFFSETS_YP_ZP = new Vec3i[] { new Vec3i( 0,  0,  0), new Vec3i( 0,  1,  0), new Vec3i( 0,  0,  1), new Vec3i( 0,  1,  1) };
-    private static final Vec3i[][] EDGE_NEIGHBOR_OFFSETS_X = new Vec3i[][] { EDGE_NEIGHBOR_OFFSETS_YN_ZN, EDGE_NEIGHBOR_OFFSETS_YP_ZN, EDGE_NEIGHBOR_OFFSETS_YN_ZP, EDGE_NEIGHBOR_OFFSETS_YP_ZP };
+        for (int b : new int[] { -1, 1 })
+        {
+            for (int a : new int[] { -1, 1 })
+            {
+                Vec3i v1 = axis == Direction.Axis.X ? new Vec3i(0, a, 0) : new Vec3i(a, 0, 0);
+                Vec3i v2 = axis == Direction.Axis.Z ? new Vec3i(0, b, 0) : new Vec3i(0, 0, b);
+                Vec3i v3 = axis == Direction.Axis.X ? new Vec3i(0, a, b)
+                         : (axis == Direction.Axis.Y ? new Vec3i(a, 0, b) : new Vec3i(a, b, 0));
+                result[idx++] = new Vec3i[] { Vec3i.ZERO, v1, v2, v3 };
+            }
+        }
+
+        return result;
+    }
 
     public static Vec3i[] getEdgeNeighborOffsets(Direction.Axis axis, int cornerIndex)
     {
@@ -154,24 +171,15 @@ public class PositionUtils
         int y = posEndRelative.getY();
         int z = posEndRelative.getZ();
 
-        x = x >= 0 ? x + 1 : x - 1;
-        y = y >= 0 ? y + 1 : y - 1;
-        z = z >= 0 ? z + 1 : z - 1;
-
-        return new BlockPos(x, y, z);
+        return new BlockPos(x >= 0 ? x + 1 : x - 1,
+                            y >= 0 ? y + 1 : y - 1,
+                            z >= 0 ? z + 1 : z - 1);
     }
 
     public static BlockPos getAreaSizeFromRelativeEndPositionAbs(BlockPos posEndRelative)
     {
-        int x = posEndRelative.getX();
-        int y = posEndRelative.getY();
-        int z = posEndRelative.getZ();
-
-        x = x >= 0 ? x + 1 : x - 1;
-        y = y >= 0 ? y + 1 : y - 1;
-        z = z >= 0 ? z + 1 : z - 1;
-
-        return new BlockPos(Math.abs(x), Math.abs(y), Math.abs(z));
+        BlockPos size = getAreaSizeFromRelativeEndPosition(posEndRelative);
+        return new BlockPos(Math.abs(size.getX()), Math.abs(size.getY()), Math.abs(size.getZ()));
     }
 
     public static BlockPos getRelativeEndPositionFromAreaSize(Vec3i size)
@@ -262,6 +270,11 @@ public class PositionUtils
     @Nullable
     public static IntBoundingBox clampBoxToWorldHeightRange(IntBoundingBox box, World world)
     {
+        if (box.minY > box.maxY)
+        {
+            return null;
+        }
+
         int minY = world.getBottomY();
         int maxY = world.getTopY() - 1;
 
@@ -372,59 +385,119 @@ public class PositionUtils
         final int chunkXMax = chunkXMin + 15;
         final int chunkZMax = chunkZMin + 15;
 
-        final int boxXMin = Math.min(box.getPos1().getX(), box.getPos2().getX());
-        final int boxZMin = Math.min(box.getPos1().getZ(), box.getPos2().getZ());
-        final int boxXMax = Math.max(box.getPos1().getX(), box.getPos2().getX());
-        final int boxZMax = Math.max(box.getPos1().getZ(), box.getPos2().getZ());
-
-        boolean notOverlapping = boxXMin > chunkXMax || boxZMin > chunkZMax || boxXMax < chunkXMin || boxZMax < chunkZMin;
+        IntBoundingBox bb = toIntBoundingBox(box);
+        boolean notOverlapping = bb.minX > chunkXMax || bb.minZ > chunkZMax || bb.maxX < chunkXMin || bb.maxZ < chunkZMin;
 
         if (notOverlapping == false)
         {
-            final int xMin = Math.max(chunkXMin, boxXMin);
-            final int yMin = Math.min(box.getPos1().getY(), box.getPos2().getY());
-            final int zMin = Math.max(chunkZMin, boxZMin);
-            final int xMax = Math.min(chunkXMax, boxXMax);
-            final int yMax = Math.max(box.getPos1().getY(), box.getPos2().getY());
-            final int zMax = Math.min(chunkZMax, boxZMax);
-
-            return new IntBoundingBox(xMin, yMin, zMin, xMax, yMax, zMax);
+            return new IntBoundingBox(
+                    Math.max(chunkXMin, bb.minX), bb.minY, Math.max(chunkZMin, bb.minZ),
+                    Math.min(chunkXMax, bb.maxX), bb.maxY, Math.min(chunkZMax, bb.maxZ));
         }
 
         return null;
+    }
+
+    public static IntBoundingBox toIntBoundingBox(Box box)
+    {
+        return new IntBoundingBox(
+                Math.min(box.getPos1().getX(), box.getPos2().getX()),
+                Math.min(box.getPos1().getY(), box.getPos2().getY()),
+                Math.min(box.getPos1().getZ(), box.getPos2().getZ()),
+                Math.max(box.getPos1().getX(), box.getPos2().getX()),
+                Math.max(box.getPos1().getY(), box.getPos2().getY()),
+                Math.max(box.getPos1().getZ(), box.getPos2().getZ()));
+    }
+
+    public static SchematicPlacementBounds.ClampedBox clampBoxToWorldAndLayer(
+            Box box, int worldMinY, int worldMaxY, @Nullable SchematicPlacementBounds.LayerBoundsSnapshot snapshot)
+    {
+        return SchematicPlacementBounds.intersect(
+                box.getPos1().getX(), box.getPos1().getY(), box.getPos1().getZ(),
+                box.getPos2().getX(), box.getPos2().getY(), box.getPos2().getZ(),
+                worldMinY, worldMaxY, snapshot);
+    }
+
+    public static IntBoundingBox clampIntBoundingBoxToLayerRange(IntBoundingBox box, LayerRange range)
+    {
+        Direction.Axis axis = range.getAxis();
+        int startX = axis == Direction.Axis.X ? Math.max(box.minX, range.getLayerMin()) : box.minX;
+        int startY = axis == Direction.Axis.Y ? Math.max(box.minY, range.getLayerMin()) : box.minY;
+        int startZ = axis == Direction.Axis.Z ? Math.max(box.minZ, range.getLayerMin()) : box.minZ;
+        int endX = axis == Direction.Axis.X ? Math.min(box.maxX, range.getLayerMax()) : box.maxX;
+        int endY = axis == Direction.Axis.Y ? Math.min(box.maxY, range.getLayerMax()) : box.maxY;
+        int endZ = axis == Direction.Axis.Z ? Math.min(box.maxZ, range.getLayerMax()) : box.maxZ;
+        return new IntBoundingBox(startX, startY, startZ, endX, endY, endZ);
+    }
+
+    @Nullable
+    public static IntBoundingBox clampBoxToLayerRange(Box box, LayerRange range)
+    {
+        if (range.getLayerMin() > range.getLayerMax())
+        {
+            return null;
+        }
+
+        final int rangeMin = range.getLayerMin();
+        final int rangeMax = range.getLayerMax();
+        IntBoundingBox bb = toIntBoundingBox(box);
+        int boxMinX = bb.minX;
+        int boxMinY = bb.minY;
+        int boxMinZ = bb.minZ;
+        int boxMaxX = bb.maxX;
+        int boxMaxY = bb.maxY;
+        int boxMaxZ = bb.maxZ;
+
+        switch (range.getAxis())
+        {
+            case X:
+                if (rangeMax < boxMinX || rangeMin > boxMaxX) { return null; }
+                boxMinX = Math.max(boxMinX, rangeMin);
+                boxMaxX = Math.min(boxMaxX, rangeMax);
+                break;
+            case Y:
+                if (rangeMax < boxMinY || rangeMin > boxMaxY) { return null; }
+                boxMinY = Math.max(boxMinY, rangeMin);
+                boxMaxY = Math.min(boxMaxY, rangeMax);
+                break;
+            case Z:
+                if (rangeMax < boxMinZ || rangeMin > boxMaxZ) { return null; }
+                boxMinZ = Math.max(boxMinZ, rangeMin);
+                boxMaxZ = Math.min(boxMaxZ, rangeMax);
+                break;
+        }
+
+        return new IntBoundingBox(boxMinX, boxMinY, boxMinZ, boxMaxX, boxMaxY, boxMaxZ);
+    }
+
+    private static void emitPerChunkBoxes(IntBoundingBox bb, BiConsumer<ChunkPos, IntBoundingBox> consumer)
+    {
+        final int boxMinChunkX = bb.minX >> 4;
+        final int boxMinChunkZ = bb.minZ >> 4;
+        final int boxMaxChunkX = bb.maxX >> 4;
+        final int boxMaxChunkZ = bb.maxZ >> 4;
+
+        for (int cz = boxMinChunkZ; cz <= boxMaxChunkZ; ++cz)
+        {
+            for (int cx = boxMinChunkX; cx <= boxMaxChunkX; ++cx)
+            {
+                final int chunkMinX = cx << 4;
+                final int chunkMinZ = cz << 4;
+                final int minX = Math.max(chunkMinX, bb.minX);
+                final int minZ = Math.max(chunkMinZ, bb.minZ);
+                final int maxX = Math.min(chunkMinX + 15, bb.maxX);
+                final int maxZ = Math.min(chunkMinZ + 15, bb.maxZ);
+
+                consumer.accept(new ChunkPos(cx, cz), new IntBoundingBox(minX, bb.minY, minZ, maxX, bb.maxY, maxZ));
+            }
+        }
     }
 
     public static void getPerChunkBoxes(Collection<Box> boxes, BiConsumer<ChunkPos, IntBoundingBox> consumer)
     {
         for (Box box : boxes)
         {
-            final int boxMinX = Math.min(box.getPos1().getX(), box.getPos2().getX());
-            final int boxMinY = Math.min(box.getPos1().getY(), box.getPos2().getY());
-            final int boxMinZ = Math.min(box.getPos1().getZ(), box.getPos2().getZ());
-            final int boxMaxX = Math.max(box.getPos1().getX(), box.getPos2().getX());
-            final int boxMaxY = Math.max(box.getPos1().getY(), box.getPos2().getY());
-            final int boxMaxZ = Math.max(box.getPos1().getZ(), box.getPos2().getZ());
-            final int boxMinChunkX = boxMinX >> 4;
-            final int boxMinChunkZ = boxMinZ >> 4;
-            final int boxMaxChunkX = boxMaxX >> 4;
-            final int boxMaxChunkZ = boxMaxZ >> 4;
-
-            for (int cz = boxMinChunkZ; cz <= boxMaxChunkZ; ++cz)
-            {
-                for (int cx = boxMinChunkX; cx <= boxMaxChunkX; ++cx)
-                {
-                    final int chunkMinX = cx << 4;
-                    final int chunkMinZ = cz << 4;
-                    final int chunkMaxX = chunkMinX + 15;
-                    final int chunkMaxZ = chunkMinZ + 15;
-                    final int minX = Math.max(chunkMinX, boxMinX);
-                    final int minZ = Math.max(chunkMinZ, boxMinZ);
-                    final int maxX = Math.min(chunkMaxX, boxMaxX);
-                    final int maxZ = Math.min(chunkMaxZ, boxMaxZ);
-
-                    consumer.accept(new ChunkPos(cx, cz), new IntBoundingBox(minX, boxMinY, minZ, maxX, boxMaxY, maxZ));
-                }
-            }
+            emitPerChunkBoxes(toIntBoundingBox(box), consumer);
         }
     }
 
@@ -432,56 +505,18 @@ public class PositionUtils
                                                          LayerRange range,
                                                          BiConsumer<ChunkPos, IntBoundingBox> consumer)
     {
+        if (range.getLayerMin() > range.getLayerMax())
+        {
+            return;
+        }
+
         for (Box box : boxes)
         {
-            final int rangeMin = range.getLayerMin();
-            final int rangeMax = range.getLayerMax();
-            int boxMinX = Math.min(box.getPos1().getX(), box.getPos2().getX());
-            int boxMinY = Math.min(box.getPos1().getY(), box.getPos2().getY());
-            int boxMinZ = Math.min(box.getPos1().getZ(), box.getPos2().getZ());
-            int boxMaxX = Math.max(box.getPos1().getX(), box.getPos2().getX());
-            int boxMaxY = Math.max(box.getPos1().getY(), box.getPos2().getY());
-            int boxMaxZ = Math.max(box.getPos1().getZ(), box.getPos2().getZ());
+            IntBoundingBox clamped = clampBoxToLayerRange(box, range);
 
-            switch (range.getAxis())
+            if (clamped != null)
             {
-                case X:
-                    if (rangeMax < boxMinX || rangeMin > boxMaxX) { continue; }
-                    boxMinX = Math.max(boxMinX, rangeMin);
-                    boxMaxX = Math.min(boxMaxX, rangeMax);
-                    break;
-                case Y:
-                    if (rangeMax < boxMinY || rangeMin > boxMaxY) { continue; }
-                    boxMinY = Math.max(boxMinY, rangeMin);
-                    boxMaxY = Math.min(boxMaxY, rangeMax);
-                    break;
-                case Z:
-                    if (rangeMax < boxMinZ || rangeMin > boxMaxZ) { continue; }
-                    boxMinZ = Math.max(boxMinZ, rangeMin);
-                    boxMaxZ = Math.min(boxMaxZ, rangeMax);
-                    break;
-            }
-
-            final int boxMinChunkX = boxMinX >> 4;
-            final int boxMinChunkZ = boxMinZ >> 4;
-            final int boxMaxChunkX = boxMaxX >> 4;
-            final int boxMaxChunkZ = boxMaxZ >> 4;
-
-            for (int cz = boxMinChunkZ; cz <= boxMaxChunkZ; ++cz)
-            {
-                for (int cx = boxMinChunkX; cx <= boxMaxChunkX; ++cx)
-                {
-                    final int chunkMinX = cx << 4;
-                    final int chunkMinZ = cz << 4;
-                    final int chunkMaxX = chunkMinX + 15;
-                    final int chunkMaxZ = chunkMinZ + 15;
-                    final int minX = Math.max(chunkMinX, boxMinX);
-                    final int minZ = Math.max(chunkMinZ, boxMinZ);
-                    final int maxX = Math.min(chunkMaxX, boxMaxX);
-                    final int maxZ = Math.min(chunkMaxZ, boxMaxZ);
-
-                    consumer.accept(new ChunkPos(cx, cz), new IntBoundingBox(minX, boxMinY, minZ, maxX, boxMaxY, maxZ));
-                }
+                emitPerChunkBoxes(clamped, consumer);
             }
         }
     }
@@ -663,14 +698,13 @@ public class PositionUtils
                     boxNew = growOrShrinkBox(boxNew, amount);
                 }
 
-                BlockPos pos1 = boxNew.getPos1();
-                BlockPos pos2 = boxNew.getPos2();
-                int xMin = Math.min(pos1.getX(), pos2.getX());
-                int yMin = Math.min(pos1.getY(), pos2.getY());
-                int zMin = Math.min(pos1.getZ(), pos2.getZ());
-                int xMax = Math.max(pos1.getX(), pos2.getX());
-                int yMax = Math.max(pos1.getY(), pos2.getY());
-                int zMax = Math.max(pos1.getZ(), pos2.getZ());
+                IntBoundingBox bb = toIntBoundingBox(boxNew);
+                int xMin = bb.minX;
+                int yMin = bb.minY;
+                int zMin = bb.minZ;
+                int xMax = bb.maxX;
+                int yMax = bb.maxY;
+                int zMax = bb.maxZ;
                 int emptySides = 0;
 
                 // Slices along the z axis
@@ -892,6 +926,28 @@ public class PositionUtils
         }
     }
 
+    public static BlockMirror getEffectiveSubRegionMirror(BlockRotation mainRotation, BlockMirror subMirror)
+    {
+        if (subMirror != BlockMirror.NONE &&
+            (mainRotation == BlockRotation.CLOCKWISE_90 || mainRotation == BlockRotation.COUNTERCLOCKWISE_90))
+        {
+            return subMirror == BlockMirror.FRONT_BACK ? BlockMirror.LEFT_RIGHT : BlockMirror.FRONT_BACK;
+        }
+
+        return subMirror;
+    }
+
+    public static int updateCoordinateLockMask(int mask, CoordinateType coord, boolean locked)
+    {
+        int bit = 0x1 << coord.ordinal();
+        return locked ? (mask | bit) : (mask & ~bit);
+    }
+
+    public static boolean isCoordinateLocked(int mask, CoordinateType coord)
+    {
+        return (mask & (0x1 << coord.ordinal())) != 0;
+    }
+
     public static BlockRotation getReverseRotation(BlockRotation rotationIn)
     {
         switch (rotationIn)
@@ -971,36 +1027,23 @@ public class PositionUtils
         return z2 > z1 ? Direction.SOUTH : Direction.WEST;
     }
 
+    private static <T extends Enum<T>> T cycleEnum(T value, T[] values, boolean reverse)
+    {
+        int ordinal = value.ordinal();
+        ordinal = reverse
+                ? (ordinal == 0 ? values.length - 1 : ordinal - 1)
+                : (ordinal >= values.length - 1 ? 0 : ordinal + 1);
+        return values[ordinal];
+    }
+
     public static BlockRotation cycleRotation(BlockRotation rotation, boolean reverse)
     {
-        int ordinal = rotation.ordinal();
-
-        if (reverse)
-        {
-            ordinal = ordinal == 0 ? BlockRotation.values().length - 1 : ordinal - 1;
-        }
-        else
-        {
-            ordinal = ordinal >= BlockRotation.values().length - 1 ? 0 : ordinal + 1;
-        }
-
-        return BlockRotation.values()[ordinal];
+        return cycleEnum(rotation, BlockRotation.values(), reverse);
     }
 
     public static BlockMirror cycleMirror(BlockMirror mirror, boolean reverse)
     {
-        int ordinal = mirror.ordinal();
-
-        if (reverse)
-        {
-            ordinal = ordinal == 0 ? BlockMirror.values().length - 1 : ordinal - 1;
-        }
-        else
-        {
-            ordinal = ordinal >= BlockMirror.values().length - 1 ? 0 : ordinal + 1;
-        }
-
-        return BlockMirror.values()[ordinal];
+        return cycleEnum(mirror, BlockMirror.values(), reverse);
     }
 
     public static String getRotationNameShort(BlockRotation rotation)

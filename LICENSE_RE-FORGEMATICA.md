@@ -9,7 +9,7 @@ The combined Re-Forgematica mod is therefore distributed under the GNU Lesser Ge
 To the maximum extent the following Re-Forgematica additions are separable from the upstream LGPLv3-covered work, HoYin1600p licenses those original additions under the MIT License below:
 
 - Re-Forgematica documentation and project notices.
-- Forge Controls integration added for the `Forgematica` / `Open Menu` keybind.
+- Forge Controls integration added for the `Re-Forgematica` / `Open Menu` keybind.
 - Optional Sophisticated Backpacks Easy Place compatibility code newly written for this fork.
 - Optional Quark rotation-lock Easy Place compatibility code newly written for this fork.
 - Backend server storage scoping and transfer recovery code newly written for this fork.

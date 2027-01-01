@@ -84,66 +84,20 @@ public class ToolHud extends InfoHud
     @Override
     protected void updateHudText()
     {
-        String str;
         String green = GuiBase.TXT_GREEN;
         String rst = GuiBase.TXT_RST;
         boolean hasTool = this.hasEnabledTool();
-
         List<String> lines = this.lineList;
 
         if (hasTool && DataManager.getSchematicProjectsManager().hasProjectOpen())
         {
-            SchematicProject project = DataManager.getSchematicProjectsManager().getCurrentProject();
-
-            lines.add(StringUtils.translate("litematica.hud.schematic_projects.project_name", green + project.getName() + rst));
-            SchematicVersion version = project.getCurrentVersion();
-
-            if (version != null)
-            {
-                lines.add(StringUtils.translate("litematica.hud.schematic_projects.current_version", green + version.getVersion() + rst, green + project.getVersionCount() + rst, green + version.getName() + rst));
-                DATE.setTime(version.getTimeStamp());
-                lines.add(StringUtils.translate("litematica.hud.schematic_projects.current_version_date", green + SIMPLE_DATE_FORMAT.format(DATE) + rst));
-                BlockPos o = project.getOrigin();
-                str = String.format("%d, %d, %d", o.getX(), o.getY(), o.getZ());
-                lines.add(StringUtils.translate("litematica.hud.schematic_projects.origin", green + str + rst));
-            }
-            else
-            {
-                lines.add(StringUtils.translate("litematica.hud.schematic_projects.no_versions"));
-            }
-
-            SelectionManager sm = DataManager.getSelectionManager();
-            AreaSelection selection = sm.getCurrentSelection();
-
-            if (selection != null && sm.getSelectionMode() == SelectionMode.NORMAL)
-            {
-                String subRegionName = selection.getCurrentSubRegionBoxName();
-
-                if (subRegionName != null)
-                {
-                    lines.add(StringUtils.translate("litematica.hud.area_selection.selected_sub_region", green + subRegionName + rst));
-                }
-            }
-
-            str = green + Configs.Generic.SELECTION_CORNERS_MODE.getOptionListValue().getDisplayName() + rst;
-            lines.add(StringUtils.translate("litematica.hud.area_selection.selection_corners_mode", str));
-
-            // The Projects Mode indicator gets rendered via the status info HUD, if it's enabled.
-            // If it's not enabled, then it gets rendered here if the player is currently holding the tool
-            if (StatusInfoRenderer.getInstance().shouldRenderStatusInfoHud() == false)
-            {
-                lines.add(StringUtils.translate("litematica.hud.schematic_projects_mode"));
-            }
-
+            this.appendProjectHudText(lines, green, rst);
             return;
         }
 
         ToolMode mode = DataManager.getToolMode();
         String orange = GuiBase.TXT_GOLD;
-        String red = GuiBase.TXT_RED;
         String white = GuiBase.TXT_WHITE;
-        String strYes = green + StringUtils.translate("litematica.label.yes") + rst;
-        String strNo = GuiBase.TXT_RED + StringUtils.translate("litematica.label.no") + rst;
 
         if (hasTool && mode == ToolMode.DELETE)
         {
@@ -153,176 +107,189 @@ public class ToolHud extends InfoHud
 
         if (hasTool && mode.getUsesAreaSelection())
         {
-            SelectionManager sm = DataManager.getSelectionManager();
-            AreaSelection selection = sm.getCurrentSelection();
-
-            if (selection != null)
-            {
-                String name = green + selection.getName() + rst;
-
-                if (sm.getSelectionMode() == SelectionMode.NORMAL)
-                {
-                    lines.add(StringUtils.translate("litematica.hud.area_selection.selected_area_normal", name));
-                }
-                else
-                {
-                    lines.add(StringUtils.translate("litematica.hud.area_selection.selected_area_simple", name));
-                }
-
-                String strOr;
-                BlockPos o = selection.getExplicitOrigin();
-
-                if (o == null)
-                {
-                    o = selection.getEffectiveOrigin();
-                    strOr = StringUtils.translate("litematica.gui.label.origin.auto");
-                }
-                else
-                {
-                    strOr = StringUtils.translate("litematica.gui.label.origin.manual");
-                }
-                int count = selection.getAllSubRegionBoxes().size();
-
-                str = String.format("%d, %d, %d %s[%s%s%s]", o.getX(), o.getY(), o.getZ(), rst, orange, strOr, rst);
-                String strOrigin = StringUtils.translate("litematica.hud.area_selection.origin", green + str + rst);
-                String strBoxes = StringUtils.translate("litematica.hud.area_selection.box_count", green + count + rst);
-
-                lines.add(strOrigin + " - " + strBoxes);
-
-                String subRegionName = selection.getCurrentSubRegionBoxName();
-                Box box = selection.getSelectedSubRegionBox();
-
-                if (subRegionName != null && box != null)
-                {
-                    lines.add(StringUtils.translate("litematica.hud.area_selection.selected_sub_region", green + subRegionName + rst));
-                    BlockPos p1 = box.getPos1();
-                    BlockPos p2 = box.getPos2();
-
-                    if (p1 != null && p2 != null)
-                    {
-                        BlockPos size = PositionUtils.getAreaSizeFromRelativeEndPositionAbs(p2.subtract(p1));
-                        String strDim = green + String.format("%dx%dx%d", size.getX(), size.getY(), size.getZ()) + rst;
-                        String strp1 = green + String.format("%d, %d, %d", p1.getX(), p1.getY(), p1.getZ()) + rst;
-                        String strp2 = green + String.format("%d, %d, %d", p2.getX(), p2.getY(), p2.getZ()) + rst;
-                        lines.add(StringUtils.translate("litematica.hud.area_selection.dimensions_position", strDim, strp1, strp2));
-                    }
-                }
-            }
-
-            if (mode.getUsesBlockPrimary())
-            {
-                BlockState state = mode.getPrimaryBlock();
-
-                if (state != null)
-                {
-                    lines.add(StringUtils.translate("litematica.tool_hud.block_1", this.getBlockString(state)));
-                }
-            }
-
-            if (mode.getUsesBlockSecondary())
-            {
-                BlockState state = mode.getSecondaryBlock();
-
-                if (state != null)
-                {
-                    lines.add(StringUtils.translate("litematica.tool_hud.block_2", this.getBlockString(state)));
-                }
-            }
-
-            str = green + Configs.Generic.SELECTION_CORNERS_MODE.getOptionListValue().getDisplayName() + rst;
-            lines.add(StringUtils.translate("litematica.hud.area_selection.selection_corners_mode", str));
+            this.appendAreaSelectionHudText(lines, mode, green, orange, rst);
         }
         else if ((hasTool || mode == ToolMode.REBUILD) && mode.getUsesSchematic())
         {
-            SchematicPlacement schematicPlacement = DataManager.getSchematicPlacementManager().getSelectedSchematicPlacement();
-
-            if (schematicPlacement != null)
-            {
-                str = StringUtils.translate("litematica.hud.schematic_placement.selected_placement");
-                lines.add(String.format("%s: %s%s%s", str, green, schematicPlacement.getName(), rst));
-
-                str = StringUtils.translate("litematica.hud.schematic_placement.sub_region_count");
-                int count = schematicPlacement.getSubRegionCount();
-                String strCount = String.format("%s: %s%d%s", str, green, count, rst);
-
-                str = StringUtils.translate("litematica.hud.schematic_placement.sub_regions_modified");
-                String strTmp = schematicPlacement.isRegionPlacementModified() ? strYes : strNo;
-                lines.add(strCount + String.format(" - %s: %s", str, strTmp));
-
-                BlockPos or = schematicPlacement.getOrigin();
-                str = String.format("%d, %d, %d", or.getX(), or.getY(), or.getZ());
-
-                lines.add(StringUtils.translate("litematica.hud.area_selection.origin", green + str + rst));
-
-                BlockState state = mode.getPrimaryBlock();
-                ItemStack stack = this.mc.player.getMainHandStack();
-
-                if (state != null && mode == ToolMode.REBUILD &&
-                    (stack.isEmpty() || EntityUtils.hasToolItemInHand(this.mc.player, Hand.MAIN_HAND)))
-                {
-                    lines.add(StringUtils.translate("litematica.tool_hud.block_1", this.getBlockString(state)));
-                }
-
-                SubRegionPlacement placement = schematicPlacement.getSelectedSubRegionPlacement();
-
-                if (placement != null)
-                {
-                    String areaName = placement.getName();
-                    str = StringUtils.translate("litematica.hud.schematic_placement.selected_sub_region");
-                    String str2 = StringUtils.translate("litematica.hud.schematic_placement.sub_region_modified");
-                    strTmp = placement.isRegionPlacementModifiedFromDefault() ? strYes : strNo;
-                    lines.add(String.format("%s: %s%s%s - %s: %s", str, green, areaName, rst, str2, strTmp));
-
-                    or = placement.getPos();
-                    or = PositionUtils.getTransformedBlockPos(or, schematicPlacement.getMirror(), schematicPlacement.getRotation());
-                    or = or.add(schematicPlacement.getOrigin());
-                    str = String.format("%d, %d, %d", or.getX(), or.getY(), or.getZ());
-                    lines.add(StringUtils.translate("litematica.hud.schematic_placement.sub_region_origin", green + str + rst));
-                }
-
-                if (mode == ToolMode.PASTE_SCHEMATIC)
-                {
-                    ReplaceBehavior replace = (ReplaceBehavior) Configs.Generic.PASTE_REPLACE_BEHAVIOR.getOptionListValue();
-                    str = replace.getDisplayName();
-
-                    if (replace == ReplaceBehavior.NONE)
-                    {
-                        str = red + str + rst;
-                    }
-                    else
-                    {
-                        str = orange + str + rst;
-                    }
-
-                    lines.add(StringUtils.translate("litematica.hud.misc.schematic_paste.replace_mode", str));
-
-                    str = Configs.Generic.PASTE_NBT_BEHAVIOR.getOptionListValue().getDisplayName();
-                    lines.add(StringUtils.translate("litematica.hud.misc.schematic_paste.data_restore_mode", str));
-
-                    String strVal = Configs.Generic.PASTE_IGNORE_INVENTORY.getBooleanValue() ? strYes : strNo;
-                    lines.add(String.format("Ignore inventory contents: %s", strVal));
-                }
-            }
-            else
-            {
-                String strTmp = "<" + StringUtils.translate("litematica.label.none_lower") + ">";
-                str = StringUtils.translate("litematica.hud.schematic_placement.selected_placement");
-                lines.add(String.format("%s: %s%s%s", str, white, strTmp, rst));
-            }
+            this.appendSchematicPlacementHudText(lines, mode, green, orange, white, rst);
         }
 
         if (hasTool || mode == ToolMode.REBUILD)
         {
-            str = StringUtils.translate("litematica.hud.selected_mode");
-            String modeName = mode.getName();
-
-            if (mode == ToolMode.REBUILD)
-            {
-                modeName = orange + modeName + rst;
-            }
-
+            String str = StringUtils.translate("litematica.hud.selected_mode");
+            String modeName = mode == ToolMode.REBUILD ? orange + mode.getName() + rst : mode.getName();
             lines.add(String.format("%s [%s%d%s/%s%d%s]: %s%s%s", str, green, mode.ordinal() + 1, white,
                     green, ToolMode.values().length, white, green, modeName, rst));
+        }
+    }
+
+    private void appendProjectHudText(List<String> lines, String green, String rst)
+    {
+        SchematicProject project = DataManager.getSchematicProjectsManager().getCurrentProject();
+        lines.add(StringUtils.translate("litematica.hud.schematic_projects.project_name", green + project.getName() + rst));
+        SchematicVersion version = project.getCurrentVersion();
+
+        if (version != null)
+        {
+            lines.add(StringUtils.translate("litematica.hud.schematic_projects.current_version", green + version.getVersion() + rst, green + project.getVersionCount() + rst, green + version.getName() + rst));
+            DATE.setTime(version.getTimeStamp());
+            lines.add(StringUtils.translate("litematica.hud.schematic_projects.current_version_date", green + SIMPLE_DATE_FORMAT.format(DATE) + rst));
+            BlockPos o = project.getOrigin();
+            String str = String.format("%d, %d, %d", o.getX(), o.getY(), o.getZ());
+            lines.add(StringUtils.translate("litematica.hud.schematic_projects.origin", green + str + rst));
+        }
+        else
+        {
+            lines.add(StringUtils.translate("litematica.hud.schematic_projects.no_versions"));
+        }
+
+        SelectionManager sm = DataManager.getSelectionManager();
+        AreaSelection selection = sm.getCurrentSelection();
+
+        if (selection != null && sm.getSelectionMode() == SelectionMode.NORMAL)
+        {
+            String subRegionName = selection.getCurrentSubRegionBoxName();
+            if (subRegionName != null)
+            {
+                lines.add(StringUtils.translate("litematica.hud.area_selection.selected_sub_region", green + subRegionName + rst));
+            }
+        }
+
+        String corners = green + Configs.Generic.SELECTION_CORNERS_MODE.getOptionListValue().getDisplayName() + rst;
+        lines.add(StringUtils.translate("litematica.hud.area_selection.selection_corners_mode", corners));
+
+        if (StatusInfoRenderer.getInstance().shouldRenderStatusInfoHud() == false)
+        {
+            lines.add(StringUtils.translate("litematica.hud.schematic_projects_mode"));
+        }
+    }
+
+    private void appendAreaSelectionHudText(List<String> lines, ToolMode mode, String green, String orange, String rst)
+    {
+        SelectionManager sm = DataManager.getSelectionManager();
+        AreaSelection selection = sm.getCurrentSelection();
+
+        if (selection != null)
+        {
+            String name = green + selection.getName() + rst;
+            String key = sm.getSelectionMode() == SelectionMode.NORMAL
+                    ? "litematica.hud.area_selection.selected_area_normal"
+                    : "litematica.hud.area_selection.selected_area_simple";
+            lines.add(StringUtils.translate(key, name));
+
+            BlockPos o = selection.getExplicitOrigin();
+            String strOr;
+
+            if (o == null)
+            {
+                o = selection.getEffectiveOrigin();
+                strOr = StringUtils.translate("litematica.gui.label.origin.auto");
+            }
+            else
+            {
+                strOr = StringUtils.translate("litematica.gui.label.origin.manual");
+            }
+
+            int count = selection.getAllSubRegionBoxes().size();
+            String str = String.format("%d, %d, %d %s[%s%s%s]", o.getX(), o.getY(), o.getZ(), rst, orange, strOr, rst);
+            lines.add(StringUtils.translate("litematica.hud.area_selection.origin", green + str + rst) + " - " +
+                      StringUtils.translate("litematica.hud.area_selection.box_count", green + count + rst));
+
+            this.appendSelectedSubRegionBoxText(lines, selection, green, rst);
+        }
+
+        if (mode.getUsesBlockPrimary() && mode.getPrimaryBlock() != null)
+        {
+            lines.add(StringUtils.translate("litematica.tool_hud.block_1", this.getBlockString(mode.getPrimaryBlock())));
+        }
+
+        if (mode.getUsesBlockSecondary() && mode.getSecondaryBlock() != null)
+        {
+            lines.add(StringUtils.translate("litematica.tool_hud.block_2", this.getBlockString(mode.getSecondaryBlock())));
+        }
+
+        String corners = green + Configs.Generic.SELECTION_CORNERS_MODE.getOptionListValue().getDisplayName() + rst;
+        lines.add(StringUtils.translate("litematica.hud.area_selection.selection_corners_mode", corners));
+    }
+
+    private void appendSelectedSubRegionBoxText(List<String> lines, AreaSelection selection, String green, String rst)
+    {
+        String subRegionName = selection.getCurrentSubRegionBoxName();
+        Box box = selection.getSelectedSubRegionBox();
+
+        if (subRegionName == null || box == null)
+        {
+            return;
+        }
+
+        lines.add(StringUtils.translate("litematica.hud.area_selection.selected_sub_region", green + subRegionName + rst));
+        BlockPos p1 = box.getPos1();
+        BlockPos p2 = box.getPos2();
+
+        if (p1 != null && p2 != null)
+        {
+            BlockPos size = PositionUtils.getAreaSizeFromRelativeEndPositionAbs(p2.subtract(p1));
+            String strDim = green + String.format("%dx%dx%d", size.getX(), size.getY(), size.getZ()) + rst;
+            String strp1 = green + String.format("%d, %d, %d", p1.getX(), p1.getY(), p1.getZ()) + rst;
+            String strp2 = green + String.format("%d, %d, %d", p2.getX(), p2.getY(), p2.getZ()) + rst;
+            lines.add(StringUtils.translate("litematica.hud.area_selection.dimensions_position", strDim, strp1, strp2));
+        }
+    }
+
+    private void appendSchematicPlacementHudText(List<String> lines, ToolMode mode, String green, String orange, String white, String rst)
+    {
+        String red = GuiBase.TXT_RED;
+        String strYes = green + StringUtils.translate("litematica.label.yes") + rst;
+        String strNo = red + StringUtils.translate("litematica.label.no") + rst;
+        SchematicPlacement schematicPlacement = DataManager.getSchematicPlacementManager().getSelectedSchematicPlacement();
+
+        if (schematicPlacement == null)
+        {
+            String strTmp = "<" + StringUtils.translate("litematica.label.none_lower") + ">";
+            String str = StringUtils.translate("litematica.hud.schematic_placement.selected_placement");
+            lines.add(String.format("%s: %s%s%s", str, white, strTmp, rst));
+            return;
+        }
+
+        String str = StringUtils.translate("litematica.hud.schematic_placement.selected_placement");
+        lines.add(String.format("%s: %s%s%s", str, green, schematicPlacement.getName(), rst));
+
+        str = StringUtils.translate("litematica.hud.schematic_placement.sub_region_count");
+        String strCount = String.format("%s: %s%d%s", str, green, schematicPlacement.getSubRegionCount(), rst);
+        str = StringUtils.translate("litematica.hud.schematic_placement.sub_regions_modified");
+        lines.add(strCount + String.format(" - %s: %s", str, schematicPlacement.isRegionPlacementModified() ? strYes : strNo));
+
+        BlockPos or = schematicPlacement.getOrigin();
+        lines.add(StringUtils.translate("litematica.hud.area_selection.origin", green + String.format("%d, %d, %d", or.getX(), or.getY(), or.getZ()) + rst));
+
+        BlockState state = mode.getPrimaryBlock();
+        ItemStack stack = this.mc.player.getMainHandStack();
+        if (state != null && mode == ToolMode.REBUILD &&
+            (stack.isEmpty() || EntityUtils.hasToolItemInHand(this.mc.player, Hand.MAIN_HAND)))
+        {
+            lines.add(StringUtils.translate("litematica.tool_hud.block_1", this.getBlockString(state)));
+        }
+
+        SubRegionPlacement placement = schematicPlacement.getSelectedSubRegionPlacement();
+        if (placement != null)
+        {
+            str = StringUtils.translate("litematica.hud.schematic_placement.selected_sub_region");
+            String str2 = StringUtils.translate("litematica.hud.schematic_placement.sub_region_modified");
+            String strTmp = placement.isRegionPlacementModifiedFromDefault() ? strYes : strNo;
+            lines.add(String.format("%s: %s%s%s - %s: %s", str, green, placement.getName(), rst, str2, strTmp));
+
+            or = PositionUtils.getTransformedBlockPos(placement.getPos(), schematicPlacement.getMirror(), schematicPlacement.getRotation())
+                    .add(schematicPlacement.getOrigin());
+            lines.add(StringUtils.translate("litematica.hud.schematic_placement.sub_region_origin", green + String.format("%d, %d, %d", or.getX(), or.getY(), or.getZ()) + rst));
+        }
+
+        if (mode == ToolMode.PASTE_SCHEMATIC)
+        {
+            ReplaceBehavior replace = (ReplaceBehavior) Configs.Generic.PASTE_REPLACE_BEHAVIOR.getOptionListValue();
+            String replaceColor = replace == ReplaceBehavior.NONE ? red : orange;
+            lines.add(StringUtils.translate("litematica.hud.misc.schematic_paste.replace_mode", replaceColor + replace.getDisplayName() + rst));
+            lines.add(StringUtils.translate("litematica.hud.misc.schematic_paste.data_restore_mode", Configs.Generic.PASTE_NBT_BEHAVIOR.getOptionListValue().getDisplayName()));
+            lines.add(String.format("Ignore inventory contents: %s", Configs.Generic.PASTE_IGNORE_INVENTORY.getBooleanValue() ? strYes : strNo));
         }
     }
 

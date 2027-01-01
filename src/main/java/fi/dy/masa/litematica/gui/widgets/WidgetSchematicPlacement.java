@@ -73,61 +73,18 @@ public class WidgetSchematicPlacement extends WidgetListEntryBase<SchematicPlace
     @Override
     public void render(int mouseX, int mouseY, boolean selected, MatrixStack matrixStack)
     {
-        RenderUtils.color(1f, 1f, 1f, 1f);
-
         boolean placementSelected = this.manager.getSelectedSchematicPlacement() == this.placement;
+        boolean highlighted = selected || placementSelected || this.isMouseOver(mouseX, mouseY);
+        String formattedName = PlacementWidgetHelper.formatEnabledName(this.placement.getName(), this.placement.isEnabled());
 
-        // Draw a lighter background for the hovered and the selected entry
-        if (selected || placementSelected || this.isMouseOver(mouseX, mouseY))
-        {
-            RenderUtils.drawRect(this.x, this.y, this.width, this.height, 0xA0707070);
-        }
-        else if (this.isOdd)
-        {
-            RenderUtils.drawRect(this.x, this.y, this.width, this.height, 0xA0101010);
-        }
-        // Draw a slightly lighter background for even entries
-        else
-        {
-            RenderUtils.drawRect(this.x, this.y, this.width, this.height, 0xA0303030);
-        }
-
-        if (placementSelected)
-        {
-            RenderUtils.drawOutline(this.x, this.y, this.width, this.height, 0xFFE0E0E0);
-        }
-
-        String name = this.placement.getName();
-        String pre = this.placement.isEnabled() ? GuiBase.TXT_GREEN : GuiBase.TXT_RED;
-        this.drawString(this.x + 20, this.y + 7, 0xFFFFFFFF, pre + name, matrixStack);
-
-        Icons icon;
-
-        if (this.placement.getSchematic().getFile() != null)
-        {
-            icon = Icons.SCHEMATIC_TYPE_FILE;
-        }
-        else
-        {
-            icon = Icons.SCHEMATIC_TYPE_MEMORY;
-        }
-
-        RenderUtils.color(1, 1, 1, 1);
-
-        this.parent.bindTexture(Icons.TEXTURE);
-        icon.renderAt(this.x + 2, this.y + 5, this.zLevel, false, false);
-
-        if (this.placement.isRegionPlacementModified())
-        {
-            icon = Icons.NOTICE_EXCLAMATION_11;
-            icon.renderAt(this.buttonsStartX - 13, this.y + 6, this.zLevel, false, false);
-        }
-
-        if (this.placement.isLocked())
-        {
-            icon = Icons.LOCK_LOCKED;
-            icon.renderAt(this.buttonsStartX - 26, this.y + 6, this.zLevel, false, false);
-        }
+        PlacementWidgetHelper.drawPlacementRowCore(
+                this.parent, this.placement.getSchematic(), this.x, this.y, this.width, this.height, this.zLevel,
+                highlighted, this.isOdd, placementSelected,
+                () -> this.drawString(this.x + 20, this.y + 7, 0xFFFFFFFF, formattedName, matrixStack));
+        PlacementWidgetHelper.drawPlacementStatusIcons(
+                this.placement.isRegionPlacementModified(), 13,
+                this.placement.isLocked(), 26,
+                this.buttonsStartX, this.y, this.zLevel);
 
         super.render(mouseX, mouseY, placementSelected, matrixStack);
     }
@@ -136,34 +93,24 @@ public class WidgetSchematicPlacement extends WidgetListEntryBase<SchematicPlace
     public void postRenderHovered(int mouseX, int mouseY, boolean selected, MatrixStack matrixStack)
     {
         if (this.placement.isLocked() &&
-            GuiBase.isMouseOver(mouseX, mouseY, this.x + this.buttonsStartX - 38, this.y + 6, 11, 11))
+            PlacementWidgetHelper.isIconHovered(mouseX, mouseY, this.x, this.y, this.buttonsStartX, 38))
         {
-            String str = StringUtils.translate("litematica.hud.schematic_placement.hover_info.placement_locked");
-            RenderUtils.drawHoverText(mouseX, mouseY, ImmutableList.of(str), matrixStack);
+            PlacementWidgetHelper.drawIconHover(mouseX, mouseY, "litematica.hud.schematic_placement.hover_info.placement_locked", matrixStack);
         }
         else if (this.placement.isRegionPlacementModified() &&
-                 GuiBase.isMouseOver(mouseX, mouseY, this.x + this.buttonsStartX - 25, this.y + 6, 11, 11))
+                 PlacementWidgetHelper.isIconHovered(mouseX, mouseY, this.x, this.y, this.buttonsStartX, 25))
         {
-            String str = StringUtils.translate("litematica.hud.schematic_placement.hover_info.placement_modified");
-            RenderUtils.drawHoverText(mouseX, mouseY, ImmutableList.of(str), matrixStack);
+            PlacementWidgetHelper.drawIconHover(mouseX, mouseY, "litematica.hud.schematic_placement.hover_info.placement_modified", matrixStack);
         }
-        else if (GuiBase.isMouseOver(mouseX, mouseY, this.x, this.y, this.buttonsStartX - 18, this.height))
+        else
         {
-            File schematicFile = this.placement.getSchematic().getFile();
-            String fileName = schematicFile != null ? schematicFile.getName() : StringUtils.translate("litematica.gui.label.schematic_placement.in_memory");
-            List<String> text = new ArrayList<>();
-            text.add(StringUtils.translate("litematica.gui.label.schematic_placement.schematic_name", this.placement.getSchematic().getMetadata().getName()));
-            text.add(StringUtils.translate("litematica.gui.label.schematic_placement.schematic_file", fileName));
-            BlockPos o = this.placement.getOrigin();
-            String strOrigin = String.format("x: %d, y: %d, z: %d", o.getX(), o.getY(), o.getZ());
-            text.add(StringUtils.translate("litematica.gui.label.schematic_placement.origin", strOrigin));
-            text.add(StringUtils.translate("litematica.gui.label.schematic_placement.sub_region_count", String.valueOf(this.placement.getSubRegionCount())));
-
-            Vec3i size = this.placement.getSchematic().getTotalSize();
-            String strSize = String.format("%d x %d x %d", size.getX(), size.getY(), size.getZ());
-            text.add(StringUtils.translate("litematica.gui.label.schematic_placement.enclosing_size", strSize));
-
-            RenderUtils.drawHoverText(mouseX, mouseY, text, matrixStack);
+            List<String> extra = new ArrayList<>(2);
+            extra.add(StringUtils.translate("litematica.gui.label.schematic_placement.sub_region_count", String.valueOf(this.placement.getSubRegionCount())));
+            extra.add(StringUtils.translate("litematica.gui.label.schematic_placement.enclosing_size",
+                    PlacementWidgetHelper.formatSize(this.placement.getSchematic().getTotalSize())));
+            PlacementWidgetHelper.drawPlacementRowTooltip(
+                    mouseX, mouseY, this.x, this.y, this.buttonsStartX, this.height, 18,
+                    this.placement.getSchematic(), this.placement.getOrigin(), extra, matrixStack);
         }
     }
 

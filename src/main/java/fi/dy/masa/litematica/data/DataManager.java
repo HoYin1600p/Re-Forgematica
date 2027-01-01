@@ -8,8 +8,10 @@ import fi.dy.masa.litematica.Litematica;
 import fi.dy.masa.litematica.Reference;
 import fi.dy.masa.litematica.config.Configs;
 import fi.dy.masa.litematica.gui.GuiConfigs.ConfigGuiTab;
+import fi.dy.masa.litematica.gui.GuiSchematicManager;
 import fi.dy.masa.litematica.materials.MaterialListBase;
 import fi.dy.masa.litematica.materials.MaterialListHudRenderer;
+import fi.dy.masa.litematica.render.OverlayRenderer;
 import fi.dy.masa.litematica.render.infohud.InfoHud;
 import fi.dy.masa.litematica.scheduler.TaskScheduler;
 import fi.dy.masa.litematica.schematic.placement.SchematicPlacementManager;
@@ -17,13 +19,20 @@ import fi.dy.masa.litematica.schematic.projects.SchematicProjectsManager;
 import fi.dy.masa.litematica.schematic.verifier.SchematicVerifier;
 import fi.dy.masa.litematica.selection.AreaSelectionSimple;
 import fi.dy.masa.litematica.selection.SelectionManager;
+import fi.dy.masa.litematica.selection.SelectionMode;
 import fi.dy.masa.litematica.tool.ToolMode;
 import fi.dy.masa.litematica.tool.ToolModeData;
 import fi.dy.masa.litematica.util.NetworkServerStorageScope;
+import fi.dy.masa.litematica.util.QuarkRotationCompat;
+import fi.dy.masa.litematica.util.SchematicPrinter;
 import fi.dy.masa.litematica.util.SchematicWorldRefresher;
+import fi.dy.masa.litematica.util.SophisticatedBackpacksCompat;
 import fi.dy.masa.litematica.util.ToBooleanFunction;
+import fi.dy.masa.litematica.util.WorldUtils;
+import fi.dy.masa.malilib.gui.Message.MessageType;
 import fi.dy.masa.malilib.gui.interfaces.IDirectoryCache;
 import fi.dy.masa.malilib.util.FileUtils;
+import fi.dy.masa.malilib.util.InfoUtils;
 import fi.dy.masa.malilib.util.JsonUtils;
 import fi.dy.masa.malilib.util.LayerRange;
 import fi.dy.masa.malilib.util.StringUtils;
@@ -40,9 +49,14 @@ import net.minecraft.world.World;
 
 import javax.annotation.Nullable;
 import java.io.File;
-import java.util.ArrayList;
+import java.io.IOException;
+import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -53,16 +67,19 @@ public class DataManager implements IDirectoryCache
     private static final Pattern PATTERN_ITEM_NBT = Pattern.compile("^(?<name>[a-z0-9\\._-]+:[a-z0-9\\._-]+)(?<nbt>\\{.*\\})$");
     private static final Pattern PATTERN_ITEM_BASE = Pattern.compile("^(?<name>(?:[a-z0-9\\._-]+:)[a-z0-9\\._-]+)$");
     private static final Map<String, File> LAST_DIRECTORIES = new HashMap<>();
-    private static final ArrayList<ToBooleanFunction<Text>> CHAT_LISTENERS = new ArrayList<>();
+    private static final ChatListenerRegistry<Text> CHAT_LISTENERS = new ChatListenerRegistry<>();
 
     private static ItemStack toolItem = new ItemStack(Items.STICK);
     private static ConfigGuiTab configGuiTab = ConfigGuiTab.GENERIC;
     private static boolean createPlacementOnLoad = true;
     private static boolean canSave;
+    private static boolean canSaveGlobal;
+    private static boolean canSavePerDimension;
     private static boolean isCarpetServer;
     private static long clientTickStart;
     @Nullable private static String lastScopedWorldOrServerName;
     @Nullable private static String lastScopedDimensionId;
+    @Nullable private static String loadedDatasetScope;
 
     private final SelectionManager selectionManager = new SelectionManager();
     private final SchematicPlacementManager schematicPlacementManager = new SchematicPlacementManager();
@@ -114,41 +131,22 @@ public class DataManager implements IDirectoryCache
 
     public static void addChatListener(ToBooleanFunction<Text> listener)
     {
-        synchronized (CHAT_LISTENERS)
-        {
-            CHAT_LISTENERS.add(listener);
-        }
+        CHAT_LISTENERS.add(listener);
     }
 
     public static void removeChatListener(ToBooleanFunction<Text> listener)
     {
-        synchronized (CHAT_LISTENERS)
-        {
-            CHAT_LISTENERS.remove(listener);
-        }
+        CHAT_LISTENERS.remove(listener);
     }
 
     public static void clearChatListeners()
     {
-        synchronized (CHAT_LISTENERS)
-        {
-            CHAT_LISTENERS.clear();
-        }
+        CHAT_LISTENERS.clear();
     }
 
     public static boolean onChatMessage(Text text)
     {
-        synchronized (CHAT_LISTENERS)
-        {
-            boolean cancel = false;
-
-            for (ToBooleanFunction<Text> listener : CHAT_LISTENERS)
-            {
-                cancel |= listener.applyAsBoolean(text);
-            }
-
-            return cancel;
-        }
+        return CHAT_LISTENERS.dispatch(text);
     }
 
     public static boolean getCreatePlacementOnLoad()
@@ -243,19 +241,46 @@ public class DataManager implements IDirectoryCache
         LAST_DIRECTORIES.put(context, dir);
     }
 
+    private static boolean loadValidatedStorageFile(File file, String label, java.util.function.Consumer<JsonObject> onValid)
+    {
+        if (file.exists() == false)
+        {
+            return true;
+        }
+
+        StorageScopeFileResolver.JsonValidationResult validation =
+                StorageScopeFileResolver.validateJsonObjectFile(file.toPath());
+
+        if (validation == StorageScopeFileResolver.JsonValidationResult.VALID)
+        {
+            JsonElement element = JsonUtils.parseJsonFile(file);
+
+            if (element != null && element.isJsonObject())
+            {
+                onValid.accept(element.getAsJsonObject());
+                return true;
+            }
+        }
+
+        return handleUnparseableStorageFile(file, label, validation);
+    }
+
     public static void load()
     {
+        canSave = false;
+        canSaveGlobal = false;
+        canSavePerDimension = false;
+
+        runMigrationsIfNeeded();
+
         getInstance().loadPerDimensionData();
 
+        LAST_DIRECTORIES.clear();
+        configGuiTab = ConfigGuiTab.GENERIC;
+        createPlacementOnLoad = true;
+
         File file = getCurrentStorageFile(true);
-        JsonElement element = JsonUtils.parseJsonFile(file);
-
-        if (element != null && element.isJsonObject())
-        {
-            LAST_DIRECTORIES.clear();
-
-            JsonObject root = element.getAsJsonObject();
-
+        canSaveGlobal = loadValidatedStorageFile(file, "global", root -> {
             if (JsonUtils.hasObject(root, "last_directories"))
             {
                 JsonObject obj = root.get("last_directories").getAsJsonObject();
@@ -283,7 +308,10 @@ public class DataManager implements IDirectoryCache
                 {
                     configGuiTab = ConfigGuiTab.valueOf(root.get("config_gui_tab").getAsString());
                 }
-                catch (Exception e) {}
+                catch (Exception e)
+                {
+                    configGuiTab = ConfigGuiTab.GENERIC;
+                }
 
                 if (configGuiTab == null)
                 {
@@ -292,7 +320,7 @@ public class DataManager implements IDirectoryCache
             }
 
             createPlacementOnLoad = JsonUtils.getBooleanOrDefault(root, "create_placement_on_load", true);
-        }
+        });
 
         canSave = true;
     }
@@ -309,8 +337,80 @@ public class DataManager implements IDirectoryCache
             return;
         }
 
-        getInstance().savePerDimensionData();
+        if (canSavePerDimension)
+        {
+            getInstance().savePerDimensionData();
+        }
+        else
+        {
+            getInstance().saveIndependentPerDimensionArtifacts();
+        }
 
+        if (canSaveGlobal)
+        {
+            getInstance().saveGlobalData();
+        }
+
+        canSave = false;
+        canSaveGlobal = false;
+        canSavePerDimension = false;
+    }
+
+    public static void saveForServerTransfer()
+    {
+        if (canSave && MinecraftClient.getInstance().world != null)
+        {
+            if (canSavePerDimension)
+            {
+                getInstance().savePerDimensionData();
+            }
+            else
+            {
+                getInstance().saveIndependentPerDimensionArtifacts();
+            }
+        }
+    }
+
+    public static void clearScopedFallbackNames()
+    {
+        lastScopedWorldOrServerName = null;
+        lastScopedDimensionId = null;
+        loadedDatasetScope = null;
+    }
+
+    public static void clear()
+    {
+        canSave = false;
+        canSaveGlobal = false;
+        canSavePerDimension = false;
+
+        SchematicVerifier.clearActiveVerifiers();
+        TaskScheduler.getInstanceClient().clearTasks();
+        TaskScheduler.getInstanceServer().clearTasks();
+
+        getSchematicPlacementManager().clear();
+        getSchematicProjectsManager().clear();
+        getSelectionManager().clear();
+        setMaterialList(null);
+        clearChatListeners();
+        GuiSchematicManager.clearPendingPreviewTask();
+        SophisticatedBackpacksCompat.resetSessionState();
+        QuarkRotationCompat.resetSessionState();
+        SchematicPrinter.resetSessionState();
+        WorldUtils.clearEasyPlacePositions();
+
+        InfoHud.getInstance().reset(); // remove the line providers and clear the data
+        setIsCarpetServer(false);
+        OverlayRenderer.getInstance().updatePlacementCache();
+
+        if (NetworkServerStorageScope.isKeepingScopeDuringTransfer() == false)
+        {
+            clearScopedFallbackNames();
+        }
+    }
+
+    private void saveGlobalData()
+    {
         JsonObject root = new JsonObject();
         JsonObject objDirs = new JsonObject();
 
@@ -325,32 +425,17 @@ public class DataManager implements IDirectoryCache
         root.add("config_gui_tab", new JsonPrimitive(configGuiTab.name()));
 
         File file = getCurrentStorageFile(true);
-        JsonUtils.writeJsonToFile(root, file);
 
-        canSave = false;
-    }
-
-    public static void saveForServerTransfer()
-    {
-        if (MinecraftClient.getInstance().world != null)
+        if (JsonUtils.writeJsonToFile(root, file) == false)
         {
-            getInstance().savePerDimensionData();
+            Litematica.logger.warn("Failed to write global storage file '{}'", file.getAbsolutePath());
         }
     }
 
-    public static void clear()
+    private void saveIndependentPerDimensionArtifacts()
     {
-        TaskScheduler.getInstanceClient().clearTasks();
-        SchematicVerifier.clearActiveVerifiers();
-
-        getSchematicPlacementManager().clear();
-        getSchematicProjectsManager().clear();
-        getSelectionManager().clear();
-        setMaterialList(null);
-        clearChatListeners();
-
-        InfoHud.getInstance().reset(); // remove the line providers and clear the data
-        setIsCarpetServer(false);
+        this.schematicProjectsManager.saveCurrentProject();
+        this.selectionManager.toJson();
     }
 
     private void savePerDimensionData()
@@ -359,24 +444,109 @@ public class DataManager implements IDirectoryCache
         JsonObject root = this.toJson();
 
         File file = getCurrentStorageFile(false);
-        JsonUtils.writeJsonToFile(root, file);
+
+        if (JsonUtils.writeJsonToFile(root, file) == false)
+        {
+            Litematica.logger.warn("Failed to write per-dimension storage file '{}'", file.getAbsolutePath());
+        }
+    }
+
+    private static boolean warnStorageIssue(String message, @Nullable Throwable error)
+    {
+        if (error != null)
+        {
+            Litematica.logger.warn(message, error);
+        }
+        else
+        {
+            Litematica.logger.warn(message);
+        }
+        InfoUtils.showGuiOrInGameMessage(MessageType.WARNING, "%s", message);
+        return false;
+    }
+
+    private static File ensureDirectoryExists(File dir, String label)
+    {
+        if (dir.exists() == false && dir.mkdirs() == false)
+        {
+            Litematica.logger.warn("Failed to create the {} '{}'", label, dir.getAbsolutePath());
+        }
+        return dir;
+    }
+
+    private static boolean handleUnparseableStorageFile(
+            File file,
+            String label,
+            StorageScopeFileResolver.JsonValidationResult result)
+    {
+        Path path = file.toPath();
+
+        if (Files.isRegularFile(path) == false)
+        {
+            return warnStorageIssue("Existing " + label + " storage path '" + file.getName() +
+                    "' is not a regular file; suppressing " + label + " saves", null);
+        }
+
+        if (result == StorageScopeFileResolver.JsonValidationResult.INVALID_SYNTAX_OR_EMPTY)
+        {
+            Path dir = path.getParent();
+            String baseName = path.getFileName().toString();
+            long ts = System.currentTimeMillis();
+            Path backup = dir.resolve(baseName + ".corrupt-" + ts + ".bak");
+            int counter = 1;
+
+            while (Files.exists(backup))
+            {
+                backup = dir.resolve(baseName + ".corrupt-" + ts + "-" + counter + ".bak");
+                ++counter;
+            }
+
+            try
+            {
+                try
+                {
+                    Files.move(path, backup, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+                }
+                catch (AtomicMoveNotSupportedException e)
+                {
+                    Files.move(path, backup, StandardCopyOption.REPLACE_EXISTING);
+                }
+
+                warnStorageIssue("Backed up corrupt " + label + " storage file '" + baseName +
+                        "' to '" + backup.getFileName() + "' and reset defaults", null);
+                return true;
+            }
+            catch (IOException e)
+            {
+                return warnStorageIssue("Failed to back up corrupt " + label + " storage file '" + baseName +
+                        "'; suppressing " + label + " saves to preserve existing file", e);
+            }
+        }
+
+        return warnStorageIssue("Failed to read " + label + " storage file '" + file.getName() +
+                "'; suppressing " + label + " saves to preserve existing file", null);
     }
 
     private void loadPerDimensionData()
     {
+        SchematicVerifier.clearActiveVerifiers();
+        TaskScheduler.getInstanceClient().clearTasks();
+
         this.selectionManager.clear();
+        this.selectionManager.setSelectionMode(SelectionMode.SIMPLE);
         this.schematicPlacementManager.clear();
         this.schematicProjectsManager.clear();
-        this.materialList = null;
+        setMaterialList(null);
+
+        this.renderRange = new LayerRange(SchematicWorldRefresher.INSTANCE);
+        this.operationMode = ToolMode.SCHEMATIC_PLACEMENT;
+        this.areaSimple = new AreaSelectionSimple(true);
+        ToolModeData.DELETE.fromJson(new JsonObject());
 
         File file = getCurrentStorageFile(false);
-        JsonElement element = JsonUtils.parseJsonFile(file);
+        canSavePerDimension = loadValidatedStorageFile(file, "per-dimension", this::fromJson);
 
-        if (element != null && element.isJsonObject())
-        {
-            JsonObject root = element.getAsJsonObject();
-            this.fromJson(root);
-        }
+        OverlayRenderer.getInstance().updatePlacementCache();
     }
 
     private void fromJson(JsonObject obj)
@@ -407,7 +577,10 @@ public class DataManager implements IDirectoryCache
             {
                 this.operationMode = ToolMode.valueOf(obj.get("operation_mode").getAsString());
             }
-            catch (Exception e) {}
+            catch (Exception e)
+            {
+                this.operationMode = ToolMode.AREA_SELECTION;
+            }
 
             if (this.operationMode == null)
             {
@@ -479,12 +652,7 @@ public class DataManager implements IDirectoryCache
             dir = getDefaultBaseSchematicDirectory();
         }
 
-        if (dir.exists() == false && dir.mkdirs() == false)
-        {
-            Litematica.logger.warn("Failed to create the schematic directory '{}'", dir.getAbsolutePath());
-        }
-
-        return dir;
+        return ensureDirectoryExists(dir, "schematic directory");
     }
 
     public static File getAreaSelectionsBaseDirectory()
@@ -503,47 +671,118 @@ public class DataManager implements IDirectoryCache
             dir = FileUtils.getCanonicalFileIfPossible(new File(getCurrentConfigDirectory(), "area_selections"));
         }
 
-        if (dir.exists() == false && dir.mkdirs() == false)
+        return ensureDirectoryExists(dir, "area selections base directory");
+    }
+
+    private static void runMigrationsIfNeeded()
+    {
+        File dir = getCurrentConfigDirectory();
+        MinecraftClient mc = MinecraftClient.getInstance();
+        boolean integratedServer = NetworkServerStorageScope.isIntegratedOrSingleplayer(mc);
+        String serverScope = NetworkServerStorageScope.getActiveStorageScope();
+        String legacyScope = NetworkServerStorageScope.getActiveLegacyStorageScope();
+
+        loadedDatasetScope = serverScope;
+
+        if (ensureConfigDirectoryExists(dir) == false)
         {
-            Litematica.logger.warn("Failed to create the area selections base directory '{}'", dir.getAbsolutePath());
+            return;
         }
 
-        return dir;
+        if (serverScope != null)
+        {
+            String name = resolveScopedWorldOrServerName();
+
+            if (name != null && name.isEmpty() == false)
+            {
+                if (NetworkServerStorageScope.isUnscopedMigrationAllowed())
+                {
+                    StorageScopeFileResolver.migrateUnscopedToFirstBackendIfNeeded(
+                            dir.toPath(),
+                            name,
+                            serverScope,
+                            msg -> Litematica.logger.info(msg),
+                            msg -> Litematica.logger.warn(msg));
+                }
+
+                if (legacyScope != null && legacyScope.equals(serverScope) == false)
+                {
+                    StorageScopeFileResolver.migrateLegacyNonAsciiScopedFilesIfNeeded(
+                            dir.toPath(),
+                            name,
+                            legacyScope,
+                            serverScope,
+                            msg -> Litematica.logger.info(msg),
+                            msg -> Litematica.logger.warn(msg));
+                }
+            }
+        }
+        else if (integratedServer)
+        {
+            String name = StringUtils.getWorldOrServerName();
+
+            if (name != null && name.isEmpty() == false)
+            {
+                Set<String> knownLocalScopes = StorageScopeFileResolver.readKnownLocalScopes(dir.toPath().getParent());
+                StorageScopeFileResolver.recoverSingleplayerScopedFilesIfNeeded(
+                        dir.toPath(),
+                        name,
+                        knownLocalScopes,
+                        msg -> Litematica.logger.info(msg),
+                        msg -> Litematica.logger.warn(msg));
+            }
+        }
+    }
+
+    private static boolean ensureConfigDirectoryExists(File dir)
+    {
+        if (dir.exists() == false && dir.mkdirs() == false)
+        {
+            Litematica.logger.warn("Failed to create the config directory '{}'", dir.getAbsolutePath());
+            return false;
+        }
+
+        return true;
+    }
+
+    private static String resolveScopedWorldOrServerName()
+    {
+        String name = StringUtils.getWorldOrServerName();
+
+        if (name != null)
+        {
+            lastScopedWorldOrServerName = name;
+        }
+        else
+        {
+            name = lastScopedWorldOrServerName;
+        }
+
+        return name;
     }
 
     private static File getCurrentStorageFile(boolean globalData)
     {
         File dir = getCurrentConfigDirectory();
-        String serverScope = NetworkServerStorageScope.getActiveStorageScope();
+        MinecraftClient mc = MinecraftClient.getInstance();
+        String serverScope = loadedDatasetScope;
 
-        if (dir.exists() == false && dir.mkdirs() == false)
-        {
-            Litematica.logger.warn("Failed to create the config directory '{}'", dir.getAbsolutePath());
-        }
+        ensureConfigDirectoryExists(dir);
 
         if (serverScope != null)
         {
-            String name = StringUtils.getWorldOrServerName();
+            String name = resolveScopedWorldOrServerName();
 
             if (name != null)
             {
-                lastScopedWorldOrServerName = name;
-            }
-            else
-            {
-                name = lastScopedWorldOrServerName;
-            }
-
-            if (name != null)
-            {
-                name = name + "_server_" + serverScope;
+                String scopedName = name + "_server_" + serverScope;
 
                 if (globalData)
                 {
-                    return new File(dir, Reference.MOD_ID + "_" + name + ".json");
+                    return new File(dir, Reference.MOD_ID + "_" + scopedName + ".json");
                 }
 
-                World world = MinecraftClient.getInstance().world;
+                World world = mc.world;
                 String dimensionId = null;
 
                 if (world != null)
@@ -558,7 +797,7 @@ public class DataManager implements IDirectoryCache
 
                 if (dimensionId != null)
                 {
-                    return new File(dir, Reference.MOD_ID + "_" + name + "_dim_" + dimensionId + ".json");
+                    return new File(dir, Reference.MOD_ID + "_" + scopedName + "_dim_" + dimensionId + ".json");
                 }
             }
 
@@ -608,6 +847,7 @@ public class DataManager implements IDirectoryCache
         }
         catch (Exception ignore)
         {
+            Litematica.logger.debug("Failed to parse configured tool item NBT; falling back to stick: {}", ignore.getMessage());
         }
 
         // Fall back to a stick

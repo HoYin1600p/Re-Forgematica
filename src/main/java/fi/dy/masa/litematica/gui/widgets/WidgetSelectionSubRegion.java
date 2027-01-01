@@ -65,21 +65,8 @@ public class WidgetSelectionSubRegion extends WidgetListEntryBase<String>
         RenderUtils.color(1f, 1f, 1f, 1f);
 
         selected = this.entry.equals(this.selection.getCurrentSubRegionBoxName());
-
-        // Draw a lighter background for the hovered and the selected entry
-        if (selected || this.isMouseOver(mouseX, mouseY))
-        {
-            RenderUtils.drawRect(this.x, this.y, this.width, this.height, 0xA0707070);
-        }
-        else if (this.isOdd)
-        {
-            RenderUtils.drawRect(this.x, this.y, this.width, this.height, 0xA0101010);
-        }
-        // Draw a slightly lighter background for even entries
-        else
-        {
-            RenderUtils.drawRect(this.x, this.y, this.width, this.height, 0xA0303030);
-        }
+        boolean highlighted = selected || this.isMouseOver(mouseX, mouseY);
+        PlacementWidgetHelper.drawEntryBackground(this.x, this.y, this.width, this.height, highlighted, this.isOdd, false);
 
         if (selected)
         {
@@ -101,17 +88,8 @@ public class WidgetSelectionSubRegion extends WidgetListEntryBase<String>
             BlockPos pos1 = this.box.getPos1();
             BlockPos pos2 = this.box.getPos2();
 
-            if (pos1 != null)
-            {
-                String str = StringUtils.translate("litematica.gui.label.area_editor.pos1");
-                text.add(String.format("%s: x: %d, y: %d, z: %d", str, pos1.getX(), pos1.getY(), pos1.getZ()));
-            }
-
-            if (pos2 != null)
-            {
-                String str = StringUtils.translate("litematica.gui.label.area_editor.pos2");
-                text.add(String.format("%s: x: %d, y: %d, z: %d", str, pos2.getX(), pos2.getY(), pos2.getZ()));
-            }
+            addPosLine(text, "litematica.gui.label.area_editor.pos1", pos1);
+            addPosLine(text, "litematica.gui.label.area_editor.pos2", pos2);
 
             if (pos1 != null && pos2 != null)
             {
@@ -121,11 +99,15 @@ public class WidgetSelectionSubRegion extends WidgetListEntryBase<String>
             }
         }
 
-        int offset = 12;
+        PlacementWidgetHelper.drawRowHoverIfOver(mouseX, mouseY, this.x, this.y, this.buttonsStartX, this.height, 12, text, matrixStack);
+    }
 
-        if (GuiBase.isMouseOver(mouseX, mouseY, this.x, this.y, this.buttonsStartX - offset, this.height))
+    private static void addPosLine(List<String> text, String translationKey, @javax.annotation.Nullable BlockPos pos)
+    {
+        if (pos != null)
         {
-            RenderUtils.drawHoverText(mouseX, mouseY, text, matrixStack);
+            String str = StringUtils.translate(translationKey);
+            text.add(String.format("%s: x: %d, y: %d, z: %d", str, pos.getX(), pos.getY(), pos.getZ()));
         }
     }
 
@@ -163,7 +145,7 @@ public class WidgetSelectionSubRegion extends WidgetListEntryBase<String>
             }
         }
 
-        public enum ButtonType
+        public enum ButtonType implements PlacementWidgetHelper.WidgetButtonLabel
         {
             RENAME          ("litematica.gui.button.rename"),
             CONFIGURE       ("litematica.gui.button.configure"),
@@ -176,9 +158,10 @@ public class WidgetSelectionSubRegion extends WidgetListEntryBase<String>
                 this.labelKey = labelKey;
             }
 
-            public String getDisplayName()
+            @Override
+            public String getTranslationKey()
             {
-                return StringUtils.translate(this.labelKey);
+                return this.labelKey;
             }
         }
     }

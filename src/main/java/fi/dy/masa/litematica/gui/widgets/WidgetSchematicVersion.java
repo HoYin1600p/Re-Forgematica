@@ -30,26 +30,8 @@ public class WidgetSchematicVersion extends WidgetListEntryBase<SchematicVersion
         RenderUtils.color(1f, 1f, 1f, 1f);
 
         boolean versionSelected = this.project.getCurrentVersion() == this.entry;
-
-        // Draw a lighter background for the hovered and the selected entry
-        if (selected || versionSelected || this.isMouseOver(mouseX, mouseY))
-        {
-            RenderUtils.drawRect(this.x, this.y, this.width, this.height, 0xA0707070);
-        }
-        else if (this.isOdd)
-        {
-            RenderUtils.drawRect(this.x, this.y, this.width, this.height, 0xA0101010);
-        }
-        // Draw a slightly lighter background for even entries
-        else
-        {
-            RenderUtils.drawRect(this.x, this.y, this.width, this.height, 0xA0303030);
-        }
-
-        if (versionSelected)
-        {
-            RenderUtils.drawOutline(this.x, this.y, this.width, this.height, 0xFFE0E0E0);
-        }
+        boolean highlighted = selected || versionSelected || this.isMouseOver(mouseX, mouseY);
+        PlacementWidgetHelper.drawEntryBackground(this.x, this.y, this.width, this.height, highlighted, this.isOdd, versionSelected);
 
         String str = StringUtils.translate("litematica.gui.label.schematic_projects.version_entry", this.entry.getVersion(), this.entry.getName());
         this.drawString(this.x + 4, this.y + 4, 0xFFFFFFFF, str, matrixStack);

@@ -1,11 +1,13 @@
 package fi.dy.masa.litematica.schematic.container;
 
+import fi.dy.masa.malilib.util.Constants;
 import net.minecraft.block.BlockState;
 import net.minecraft.nbt.NbtCompound;
 import net.minecraft.nbt.NbtHelper;
 import net.minecraft.nbt.NbtList;
 
 import javax.annotation.Nullable;
+import java.util.Arrays;
 import java.util.List;
 
 public class LitematicaBlockStatePaletteLinear implements ILitematicaBlockStatePalette
@@ -60,63 +62,51 @@ public class LitematicaBlockStatePaletteLinear implements ILitematicaBlockStateP
         return this.currentSize;
     }
 
-    private void requestNewId(BlockState state)
-    {
-        final int size = this.currentSize;
-
-        if (size < this.states.length)
-        {
-            this.states[size] = state;
-            ++this.currentSize;
-        }
-        else
-        {
-            int newId = this.resizeHandler.onResize(this.bits + 1, LitematicaBlockStateContainer.AIR_BLOCK_STATE);
-
-            if (newId <= size)
-            {
-                this.states[size] = state;
-                ++this.currentSize;
-            }
-        }
-    }
-
     @Override
     public void readFromNBT(NbtList tagList)
     {
         final int size = tagList.size();
 
-        for (int i = 0; i < size; ++i)
-        {
-            NbtCompound tag = tagList.getCompound(i);
-            BlockState state = NbtHelper.toBlockState(tag);
+        // Clear any pre-registered AIR at index 0 and preserve exact serialized IDs [0..size-1].
+        LitematicaBitArray.loadSerializedPalette(
+                size,
+                this.states.length,
+                () ->
+                {
+                    Arrays.fill(this.states, null);
+                    this.currentSize = 0;
+                },
+                i ->
+                {
+                    if (tagList.get(i).getType() != Constants.NBT.TAG_COMPOUND)
+                    {
+                        throw new IllegalArgumentException("Palette entry " + i + " is not a compound tag");
+                    }
 
-            if (i > 0 || state != LitematicaBlockStateContainer.AIR_BLOCK_STATE)
-            {
-                this.requestNewId(state);
-            }
+                    NbtCompound tag = tagList.getCompound(i);
+                    BlockState state = NbtHelper.toBlockState(tag);
+                    this.states[i] = state;
+                    this.currentSize = i + 1;
+                });
+    }
+
+    static NbtList writePaletteToNBT(int size, java.util.function.IntFunction<BlockState> stateAt)
+    {
+        NbtList tagList = new NbtList();
+
+        for (int id = 0; id < size; ++id)
+        {
+            BlockState state = stateAt.apply(id);
+            tagList.add(NbtHelper.fromBlockState(state != null ? state : LitematicaBlockStateContainer.AIR_BLOCK_STATE));
         }
+
+        return tagList;
     }
 
     @Override
     public NbtList writeToNBT()
     {
-        NbtList tagList = new NbtList();
-
-        for (int id = 0; id < this.currentSize; ++id)
-        {
-            BlockState state = this.states[id];
-
-            if (state == null)
-            {
-                state = LitematicaBlockStateContainer.AIR_BLOCK_STATE;
-            }
-
-            NbtCompound tag = NbtHelper.fromBlockState(state);
-            tagList.add(tag);
-        }
-
-        return tagList;
+        return writePaletteToNBT(this.currentSize, id -> this.states[id]);
     }
 
     @Override
@@ -126,6 +116,8 @@ public class LitematicaBlockStatePaletteLinear implements ILitematicaBlockStateP
 
         if (size <= this.states.length)
         {
+            Arrays.fill(this.states, null);
+
             for (int id = 0; id < size; ++id)
             {
                 this.states[id] = list.get(id);

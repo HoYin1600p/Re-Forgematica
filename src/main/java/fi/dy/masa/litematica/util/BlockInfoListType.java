@@ -32,24 +32,7 @@ public enum BlockInfoListType implements IConfigOptionListEntry
     @Override
     public IConfigOptionListEntry cycle(boolean forward)
     {
-        int id = this.ordinal();
-
-        if (forward)
-        {
-            if (++id >= values().length)
-            {
-                id = 0;
-            }
-        }
-        else
-        {
-            if (--id < 0)
-            {
-                id = values().length - 1;
-            }
-        }
-
-        return values()[id % values().length];
+        return ConfigOptionListHelper.cycle(values(), this.ordinal(), forward);
     }
 
     @Override
@@ -60,14 +43,6 @@ public enum BlockInfoListType implements IConfigOptionListEntry
 
     public static BlockInfoListType fromStringStatic(String name)
     {
-        for (BlockInfoListType mode : BlockInfoListType.values())
-        {
-            if (mode.configString.equalsIgnoreCase(name))
-            {
-                return mode;
-            }
-        }
-
-        return BlockInfoListType.ALL;
+        return ConfigOptionListHelper.fromString(values(), name, ALL);
     }
 }

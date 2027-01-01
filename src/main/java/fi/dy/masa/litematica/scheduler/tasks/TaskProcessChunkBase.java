@@ -24,18 +24,49 @@ public abstract class TaskProcessChunkBase extends TaskBase
     protected final WorldSchematic schematicWorld;
     protected final World world;
     protected final boolean isClientWorld;
+    protected final long startWorldGeneration;
     protected PositionUtils.ChunkPosComparator comparator = new PositionUtils.ChunkPosComparator();
 
     protected TaskProcessChunkBase(String nameOnHud)
     {
-        this.clientWorld = this.mc.world;
-        this.world = WorldUtils.getBestWorld(this.mc);
+        this.clientWorld = this.mc != null ? this.mc.world : null;
+        this.world = this.mc != null ? WorldUtils.getBestWorld(this.mc) : null;
         this.schematicWorld = SchematicWorldHandler.getSchematicWorld();
-        this.isClientWorld = (this.world == this.mc.world);
+        this.startWorldGeneration = SchematicWorldHandler.getWorldGeneration();
+        this.isClientWorld = (this.world == this.clientWorld);
         this.name = StringUtils.translate(nameOnHud);
         this.comparator.setClosestFirst(true);
 
         InfoHud.getInstance().addInfoHudRenderer(this, true);
+    }
+
+    @Override
+    protected boolean isTaskWorldValid()
+    {
+        return this.mc != null &&
+               this.mc.world == this.clientWorld &&
+               this.startWorldGeneration == SchematicWorldHandler.getWorldGeneration();
+    }
+
+    @Override
+    public boolean canExecute()
+    {
+        return super.canExecute() &&
+               this.world != null &&
+               this.clientWorld != null &&
+               this.isTaskWorldValid();
+    }
+
+    @Override
+    public boolean shouldRemove()
+    {
+        if (this.isTaskWorldValid() == false)
+        {
+            this.finished = false;
+            return true;
+        }
+
+        return super.shouldRemove();
     }
 
     @Override
@@ -48,7 +79,7 @@ public abstract class TaskProcessChunkBase extends TaskBase
     public void stop()
     {
         // Multiplayer, just a client world
-        if (this.isClientWorld)
+        if (this.isClientWorld || this.mc == null)
         {
             this.onStop();
         }
@@ -61,6 +92,7 @@ public abstract class TaskProcessChunkBase extends TaskBase
 
     protected void onStop()
     {
+        InfoHud.getInstance().removeInfoHudRenderer(this, false);
         this.notifyListener();
     }
 
@@ -123,6 +155,11 @@ public abstract class TaskProcessChunkBase extends TaskBase
 
     protected void clampToWorldHeightAndAddBox(ChunkPos pos, IntBoundingBox box)
     {
+        if (this.clientWorld == null)
+        {
+            return;
+        }
+
         box = PositionUtils.clampBoxToWorldHeightRange(box, this.clientWorld);
 
         if (box != null)

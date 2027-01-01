@@ -49,22 +49,12 @@ public class SubRegionPlacement
 
     public void setCoordinateLocked(CoordinateType coord, boolean locked)
     {
-        int mask = 0x1 << coord.ordinal();
-
-        if (locked)
-        {
-            this.coordinateLockMask |= mask;
-        }
-        else
-        {
-            this.coordinateLockMask &= ~mask;
-        }
+        this.coordinateLockMask = PositionUtils.updateCoordinateLockMask(this.coordinateLockMask, coord, locked);
     }
 
     public boolean isCoordinateLocked(CoordinateType coord)
     {
-        int mask = 0x1 << coord.ordinal();
-        return (this.coordinateLockMask & mask) != 0;
+        return PositionUtils.isCoordinateLocked(this.coordinateLockMask, coord);
     }
 
     public boolean matchesRequirement(RequiredEnabled required)

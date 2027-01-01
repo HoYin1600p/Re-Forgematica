@@ -1,11 +1,12 @@
 modLoader = "javafml"
-loaderVersion = "[38,)"
+loaderVersion = "[40,)"
 license = "LGPLv3"
 
 [[mods]]
 modId = "forgematica"
 version = "${version}"
 displayName = "Re-Forgematica"
+displayTest = "IGNORE_ALL_VERSION"
 displayURL="https://github.com/HoYin1600p/Re-Forgematica" #optional
 logoFile="icon.png" #optional
 credits="masa" #optional
@@ -19,20 +20,20 @@ Adds survival-focused Forge 1.18.2 schematic workflow improvements.
 [[dependencies.forgematica]]
 modId = "forge"
 mandatory = true
-versionRange = "[38,)"
+versionRange = "[40.2,41)"
 ordering = "NONE"
 side = "BOTH"
 
 [[dependencies.forgematica]]
 modId = "minecraft"
 mandatory = true
-versionRange = "[1.18,)"
+versionRange = "[1.18.2,1.19)"
 ordering = "NONE"
 side = "BOTH"
 
 [[dependencies.forgematica]]
 modId = "mafglib"
 mandatory = true
-versionRange = "*"
+versionRange = "[0.1.13,)"
 ordering = "NONE"
 side = "CLIENT"

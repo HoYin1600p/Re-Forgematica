@@ -27,6 +27,8 @@ import net.minecraft.client.MinecraftClient;
 import net.minecraft.entity.Entity;
 import net.minecraft.util.math.BlockPos;
 
+import javax.annotation.Nullable;
+
 public class KeyCallbacks
 {
     public static void init(MinecraftClient mc)
@@ -37,65 +39,84 @@ public class KeyCallbacks
 
         Configs.Generic.PICK_BLOCKABLE_SLOTS.setValueChangeCallback(valueChangeCallback);
 
-        Hotkeys.CLONE_SELECTION.getKeybind().setCallback(callbackHotkeys);
-        Hotkeys.EASY_PLACE_ACTIVATION.getKeybind().setCallback(callbackHotkeys);
-        Hotkeys.EXECUTE_OPERATION.getKeybind().setCallback(callbackHotkeys);
-        Hotkeys.LAYER_MODE_NEXT.getKeybind().setCallback(callbackHotkeys);
-        Hotkeys.LAYER_MODE_PREVIOUS.getKeybind().setCallback(callbackHotkeys);
-        Hotkeys.LAYER_NEXT.getKeybind().setCallback(callbackHotkeys);
-        Hotkeys.LAYER_PREVIOUS.getKeybind().setCallback(callbackHotkeys);
-        Hotkeys.LAYER_SET_HERE.getKeybind().setCallback(callbackHotkeys);
-        Hotkeys.NUDGE_SELECTION_NEGATIVE.getKeybind().setCallback(callbackHotkeys);
-        Hotkeys.NUDGE_SELECTION_POSITIVE.getKeybind().setCallback(callbackHotkeys);
-        Hotkeys.OPEN_GUI_AREA_SETTINGS.getKeybind().setCallback(callbackHotkeys);
-        Hotkeys.OPEN_GUI_LOADED_SCHEMATICS.getKeybind().setCallback(callbackHotkeys);
-        Hotkeys.OPEN_GUI_MAIN_MENU.getKeybind().setCallback(callbackHotkeys);
-        Hotkeys.OPEN_GUI_MATERIAL_LIST.getKeybind().setCallback(callbackHotkeys);
-        Hotkeys.OPEN_GUI_PLACEMENT_SETTINGS.getKeybind().setCallback(callbackHotkeys);
-        Hotkeys.OPEN_GUI_SCHEMATIC_PLACEMENTS.getKeybind().setCallback(callbackHotkeys);
-        Hotkeys.OPEN_GUI_SCHEMATIC_PROJECTS.getKeybind().setCallback(callbackHotkeys);
-        Hotkeys.OPEN_GUI_SCHEMATIC_VERIFIER.getKeybind().setCallback(callbackHotkeys);
-        Hotkeys.OPEN_GUI_SELECTION_MANAGER.getKeybind().setCallback(callbackHotkeys);
-        Hotkeys.OPEN_GUI_SETTINGS.getKeybind().setCallback(callbackHotkeys);
-        Hotkeys.PICK_BLOCK_FIRST.getKeybind().setCallback(callbackHotkeys);
-        Hotkeys.PICK_BLOCK_LAST.getKeybind().setCallback(callbackHotkeys);
         Hotkeys.PICK_BLOCK_TOGGLE.getKeybind().setCallback(new KeyCallbackToggleBooleanConfigWithMessage(Configs.Generic.PICK_BLOCK_ENABLED));
         Hotkeys.PRINTER_TOGGLE.getKeybind().setCallback(new KeyCallbackToggleBooleanConfigWithMessage(Configs.Generic.PRINTER_MODE));
-        Hotkeys.RERENDER_SCHEMATIC.getKeybind().setCallback(callbackHotkeys);
-        Hotkeys.SAVE_AREA_AS_IN_MEMORY_SCHEMATIC.getKeybind().setCallback(callbackHotkeys);
-        Hotkeys.SAVE_AREA_AS_SCHEMATIC_TO_FILE.getKeybind().setCallback(callbackHotkeys);
-        Hotkeys.SCHEMATIC_VERSION_CYCLE_NEXT.getKeybind().setCallback(callbackHotkeys);
-        Hotkeys.SCHEMATIC_VERSION_CYCLE_PREVIOUS.getKeybind().setCallback(callbackHotkeys);
-        Hotkeys.SELECTION_GROW_HOTKEY.getKeybind().setCallback(callbackHotkeys);
-        Hotkeys.SELECTION_SHRINK_HOTKEY.getKeybind().setCallback(callbackHotkeys);
-        Hotkeys.TOOL_PLACE_CORNER_1.getKeybind().setCallback(callbackHotkeys);
-        Hotkeys.TOOL_PLACE_CORNER_2.getKeybind().setCallback(callbackHotkeys);
-        Hotkeys.TOOL_SELECT_ELEMENTS.getKeybind().setCallback(callbackHotkeys);
-        Hotkeys.TOOL_SELECT_MODIFIER_BLOCK_1.getKeybind().setCallback(callbackHotkeys);
-        Hotkeys.TOOL_SELECT_MODIFIER_BLOCK_2.getKeybind().setCallback(callbackHotkeys);
-        Hotkeys.UNLOAD_CURRENT_SCHEMATIC.getKeybind().setCallback(callbackHotkeys);
 
-        Hotkeys.ADD_SELECTION_BOX.getKeybind().setCallback(callbackMessage);
-        Hotkeys.DELETE_SELECTION_BOX.getKeybind().setCallback(callbackMessage);
-        Hotkeys.EASY_PLACE_TOGGLE.getKeybind().setCallback(new KeyCallbackToggleBooleanConfigWithMessage(Configs.Generic.EASY_PLACE_MODE));
-        Hotkeys.MOVE_ENTIRE_SELECTION.getKeybind().setCallback(callbackMessage);
-        Hotkeys.SELECTION_MODE_CYCLE.getKeybind().setCallback(callbackMessage);
-        Hotkeys.SET_AREA_ORIGIN.getKeybind().setCallback(callbackMessage);
-        Hotkeys.SET_SELECTION_BOX_POSITION_1.getKeybind().setCallback(callbackMessage);
-        Hotkeys.SET_SELECTION_BOX_POSITION_2.getKeybind().setCallback(callbackMessage);
-        Hotkeys.TOGGLE_ALL_RENDERING.getKeybind().setCallback(new RenderToggle(Configs.Visuals.ENABLE_RENDERING));
-        Hotkeys.TOGGLE_AREA_SELECTION_RENDERING.getKeybind().setCallback(new KeyCallbackToggleBooleanConfigWithMessage(Configs.Visuals.ENABLE_AREA_SELECTION_RENDERING));
-        Hotkeys.TOGGLE_SCHEMATIC_RENDERING.getKeybind().setCallback(new RenderToggle(Configs.Visuals.ENABLE_SCHEMATIC_RENDERING));
-        Hotkeys.TOGGLE_INFO_OVERLAY_RENDERING.getKeybind().setCallback(new KeyCallbackToggleBooleanConfigWithMessage(Configs.InfoOverlays.BLOCK_INFO_OVERLAY_ENABLED));
-        Hotkeys.TOGGLE_OVERLAY_RENDERING.getKeybind().setCallback(new RenderToggle(Configs.Visuals.ENABLE_SCHEMATIC_OVERLAY));
-        Hotkeys.TOGGLE_OVERLAY_OUTLINE_RENDERING.getKeybind().setCallback(new RenderToggle(Configs.Visuals.SCHEMATIC_OVERLAY_ENABLE_OUTLINES));
-        Hotkeys.TOGGLE_OVERLAY_SIDE_RENDERING.getKeybind().setCallback(new RenderToggle(Configs.Visuals.SCHEMATIC_OVERLAY_ENABLE_SIDES));
-        Hotkeys.TOGGLE_PLACEMENT_RESTRICTION.getKeybind().setCallback(new KeyCallbackToggleBooleanConfigWithMessage(Configs.Generic.PLACEMENT_RESTRICTION));
-        Hotkeys.TOGGLE_PLACEMENT_BOXES_RENDERING.getKeybind().setCallback(new KeyCallbackToggleBooleanConfigWithMessage(Configs.Visuals.ENABLE_PLACEMENT_BOXES_RENDERING));
-        Hotkeys.TOGGLE_SCHEMATIC_BLOCK_RENDERING.getKeybind().setCallback(new KeyCallbackToggleBooleanConfigWithMessage(Configs.Visuals.ENABLE_SCHEMATIC_BLOCKS));
-        Hotkeys.TOGGLE_TRANSLUCENT_RENDERING.getKeybind().setCallback(new RenderToggle(Configs.Visuals.RENDER_BLOCKS_AS_TRANSLUCENT));
-        Hotkeys.TOGGLE_VERIFIER_OVERLAY_RENDERING.getKeybind().setCallback(new KeyCallbackToggleBooleanConfigWithMessage(Configs.InfoOverlays.VERIFIER_OVERLAY_ENABLED));
-        Hotkeys.TOOL_ENABLED_TOGGLE.getKeybind().setCallback(new KeyCallbackToggleBooleanConfigWithMessage(Configs.Generic.TOOL_ITEM_ENABLED));
+        bindCallback(callbackHotkeys,
+                Hotkeys.CLONE_SELECTION,
+                Hotkeys.EASY_PLACE_ACTIVATION,
+                Hotkeys.EXECUTE_OPERATION,
+                Hotkeys.LAYER_MODE_NEXT,
+                Hotkeys.LAYER_MODE_PREVIOUS,
+                Hotkeys.LAYER_NEXT,
+                Hotkeys.LAYER_PREVIOUS,
+                Hotkeys.LAYER_SET_HERE,
+                Hotkeys.NUDGE_SELECTION_NEGATIVE,
+                Hotkeys.NUDGE_SELECTION_POSITIVE,
+                Hotkeys.OPEN_GUI_AREA_SETTINGS,
+                Hotkeys.OPEN_GUI_LOADED_SCHEMATICS,
+                Hotkeys.OPEN_GUI_MAIN_MENU,
+                Hotkeys.OPEN_GUI_MATERIAL_LIST,
+                Hotkeys.OPEN_GUI_PLACEMENT_SETTINGS,
+                Hotkeys.OPEN_GUI_SCHEMATIC_PLACEMENTS,
+                Hotkeys.OPEN_GUI_SCHEMATIC_PROJECTS,
+                Hotkeys.OPEN_GUI_SCHEMATIC_VERIFIER,
+                Hotkeys.OPEN_GUI_SELECTION_MANAGER,
+                Hotkeys.OPEN_GUI_SETTINGS,
+                Hotkeys.PICK_BLOCK_FIRST,
+                Hotkeys.PICK_BLOCK_LAST,
+                Hotkeys.RERENDER_SCHEMATIC,
+                Hotkeys.SAVE_AREA_AS_IN_MEMORY_SCHEMATIC,
+                Hotkeys.SAVE_AREA_AS_SCHEMATIC_TO_FILE,
+                Hotkeys.SCHEMATIC_VERSION_CYCLE_NEXT,
+                Hotkeys.SCHEMATIC_VERSION_CYCLE_PREVIOUS,
+                Hotkeys.SELECTION_GROW_HOTKEY,
+                Hotkeys.SELECTION_SHRINK_HOTKEY,
+                Hotkeys.TOOL_PLACE_CORNER_1,
+                Hotkeys.TOOL_PLACE_CORNER_2,
+                Hotkeys.TOOL_SELECT_ELEMENTS,
+                Hotkeys.TOOL_SELECT_MODIFIER_BLOCK_1,
+                Hotkeys.TOOL_SELECT_MODIFIER_BLOCK_2,
+                Hotkeys.UNLOAD_CURRENT_SCHEMATIC);
+
+        bindCallback(callbackMessage,
+                Hotkeys.ADD_SELECTION_BOX,
+                Hotkeys.DELETE_SELECTION_BOX,
+                Hotkeys.MOVE_ENTIRE_SELECTION,
+                Hotkeys.SELECTION_MODE_CYCLE,
+                Hotkeys.SET_AREA_ORIGIN,
+                Hotkeys.SET_SELECTION_BOX_POSITION_1,
+                Hotkeys.SET_SELECTION_BOX_POSITION_2);
+
+        bindToggle(Hotkeys.EASY_PLACE_TOGGLE, Configs.Generic.EASY_PLACE_MODE, false);
+        bindToggle(Hotkeys.TOGGLE_ALL_RENDERING, Configs.Visuals.ENABLE_RENDERING, true);
+        bindToggle(Hotkeys.TOGGLE_AREA_SELECTION_RENDERING, Configs.Visuals.ENABLE_AREA_SELECTION_RENDERING, false);
+        bindToggle(Hotkeys.TOGGLE_SCHEMATIC_RENDERING, Configs.Visuals.ENABLE_SCHEMATIC_RENDERING, true);
+        bindToggle(Hotkeys.TOGGLE_INFO_OVERLAY_RENDERING, Configs.InfoOverlays.BLOCK_INFO_OVERLAY_ENABLED, false);
+        bindToggle(Hotkeys.TOGGLE_OVERLAY_RENDERING, Configs.Visuals.ENABLE_SCHEMATIC_OVERLAY, true);
+        bindToggle(Hotkeys.TOGGLE_OVERLAY_OUTLINE_RENDERING, Configs.Visuals.SCHEMATIC_OVERLAY_ENABLE_OUTLINES, true);
+        bindToggle(Hotkeys.TOGGLE_OVERLAY_SIDE_RENDERING, Configs.Visuals.SCHEMATIC_OVERLAY_ENABLE_SIDES, true);
+        bindToggle(Hotkeys.TOGGLE_PLACEMENT_RESTRICTION, Configs.Generic.PLACEMENT_RESTRICTION, false);
+        bindToggle(Hotkeys.TOGGLE_PLACEMENT_BOXES_RENDERING, Configs.Visuals.ENABLE_PLACEMENT_BOXES_RENDERING, false);
+        bindToggle(Hotkeys.TOGGLE_SCHEMATIC_BLOCK_RENDERING, Configs.Visuals.ENABLE_SCHEMATIC_BLOCKS, false);
+        bindToggle(Hotkeys.TOGGLE_TRANSLUCENT_RENDERING, Configs.Visuals.RENDER_BLOCKS_AS_TRANSLUCENT, true);
+        bindToggle(Hotkeys.TOGGLE_VERIFIER_OVERLAY_RENDERING, Configs.InfoOverlays.VERIFIER_OVERLAY_ENABLED, false);
+        bindToggle(Hotkeys.TOOL_ENABLED_TOGGLE, Configs.Generic.TOOL_ITEM_ENABLED, false);
+    }
+
+    private static void bindCallback(IHotkeyCallback callback, IHotkey... hotkeys)
+    {
+        for (IHotkey hotkey : hotkeys)
+        {
+            hotkey.getKeybind().setCallback(callback);
+        }
+    }
+
+    private static void bindToggle(IHotkey hotkey, IConfigBoolean config, boolean refreshWorld)
+    {
+        hotkey.getKeybind().setCallback(refreshWorld
+                ? new RenderToggle(config)
+                : new KeyCallbackToggleBooleanConfigWithMessage(config));
     }
 
     private static class ValueChangeCallback implements IValueChangeCallback<ConfigString>
@@ -149,9 +170,42 @@ public class KeyCallbacks
             }
 
             ToolMode mode = DataManager.getToolMode();
-
             boolean toolEnabled = Configs.Visuals.ENABLE_RENDERING.getBooleanValue() && Configs.Generic.TOOL_ITEM_ENABLED.getBooleanValue();
             boolean hasTool = EntityUtils.hasToolItem(this.mc.player);
+
+            Boolean toolResult = this.handleToolActionKey(key, mode, toolEnabled, hasTool);
+            if (toolResult != null)
+            {
+                return toolResult;
+            }
+
+            if (key == Hotkeys.EASY_PLACE_ACTIVATION.getKeybind())
+            {
+                return WorldUtils.handleEasyPlace(this.mc);
+            }
+
+            if (this.handleGuiOpenKey(key))
+            {
+                return true;
+            }
+
+            if (this.handleLayerAndRenderKey(key))
+            {
+                return true;
+            }
+
+            Boolean pickResult = this.handlePickBlockKey(key);
+            if (pickResult != null)
+            {
+                return pickResult;
+            }
+
+            return this.handleSchematicActionKey(key, mode, toolEnabled, hasTool);
+        }
+
+        @Nullable
+        private Boolean handleToolActionKey(IKeybind key, ToolMode mode, boolean toolEnabled, boolean hasTool)
+        {
             boolean isToolPrimary = key == Hotkeys.TOOL_PLACE_CORNER_1.getKeybind();
             boolean isToolSecondary = key == Hotkeys.TOOL_PLACE_CORNER_2.getKeybind();
             boolean isToolSelect = key == Hotkeys.TOOL_SELECT_ELEMENTS.getKeybind();
@@ -161,93 +215,104 @@ public class KeyCallbacks
                 if (mode.getUsesBlockPrimary() && Hotkeys.TOOL_SELECT_MODIFIER_BLOCK_1.getKeybind().isKeybindHeld())
                 {
                     WorldUtils.setToolModeBlockState(mode, true, this.mc);
-                    return true;
+                    return Boolean.TRUE;
                 }
                 else if (mode.getUsesBlockSecondary() && Hotkeys.TOOL_SELECT_MODIFIER_BLOCK_2.getKeybind().isKeybindHeld())
                 {
                     WorldUtils.setToolModeBlockState(mode, false, this.mc);
-                    return true;
+                    return Boolean.TRUE;
                 }
             }
 
-            if (toolEnabled && hasTool)
+            if (toolEnabled == false || hasTool == false)
             {
-                int maxDistance = 200;
-                boolean projectMode =  DataManager.getSchematicProjectsManager().hasProjectOpen();
-
-                if (isToolPrimary || isToolSecondary)
-                {
-                    if (mode.getUsesAreaSelection() || projectMode)
-                    {
-                        SelectionManager sm = DataManager.getSelectionManager();
-                        boolean grabModifier = Hotkeys.SELECTION_GRAB_MODIFIER.getKeybind().isKeybindHeld();
-                        boolean moveEverything = grabModifier;
-
-                        if (grabModifier && mode == ToolMode.MOVE)
-                        {
-                            Entity entity = fi.dy.masa.malilib.util.EntityUtils.getCameraEntity();
-                            BlockPos pos = RayTraceUtils.getTargetedPosition(this.mc.world, entity, maxDistance, false);
-
-                            if (pos != null)
-                            {
-                                SchematicUtils.moveCurrentlySelectedWorldRegionTo(pos, this.mc);
-                            }
-                        }
-                        else if (Configs.Generic.SELECTION_CORNERS_MODE.getOptionListValue() == CornerSelectionMode.CORNERS)
-                        {
-                            Corner corner = isToolPrimary ? Corner.CORNER_1 : Corner.CORNER_2;
-                            sm.setPositionOfCurrentSelectionToRayTrace(this.mc, corner, moveEverything, maxDistance);
-                        }
-                        else if (Configs.Generic.SELECTION_CORNERS_MODE.getOptionListValue() == CornerSelectionMode.EXPAND)
-                        {
-                            sm.handleCuboidModeMouseClick(this.mc, maxDistance, isToolSecondary, moveEverything);
-                        }
-                    }
-                    else if (mode.getUsesSchematic())
-                    {
-                        DataManager.getSchematicPlacementManager().setPositionOfCurrentSelectionToRayTrace(this.mc, maxDistance);
-                    }
-
-                    return true;
-                }
-                else if (isToolSelect)
-                {
-                    if (mode.getUsesAreaSelection() || projectMode)
-                    {
-                        SelectionManager sm = DataManager.getSelectionManager();
-
-                        if (Hotkeys.SELECTION_GRAB_MODIFIER.getKeybind().isKeybindHeld())
-                        {
-                            if (sm.hasGrabbedElement())
-                            {
-                                sm.releaseGrabbedElement();
-                            }
-                            else
-                            {
-                                sm.grabElement(this.mc, maxDistance);
-                            }
-                        }
-                        else
-                        {
-                            Entity entity = fi.dy.masa.malilib.util.EntityUtils.getCameraEntity();
-                            sm.changeSelection(this.mc.world, entity, maxDistance);
-                        }
-                    }
-                    else if (mode.getUsesSchematic())
-                    {
-                        Entity entity = fi.dy.masa.malilib.util.EntityUtils.getCameraEntity();
-                        DataManager.getSchematicPlacementManager().changeSelection(this.mc.world, entity, maxDistance);
-                    }
-
-                    return true;
-                }
+                return null;
             }
 
-            if (key == Hotkeys.EASY_PLACE_ACTIVATION.getKeybind())
+            int maxDistance = 200;
+            boolean projectMode = DataManager.getSchematicProjectsManager().hasProjectOpen();
+
+            if (isToolPrimary || isToolSecondary)
             {
-                return WorldUtils.handleEasyPlace(this.mc);
+                this.handleToolCornerClick(mode, projectMode, isToolPrimary, isToolSecondary, maxDistance);
+                return Boolean.TRUE;
             }
-            else if (key == Hotkeys.OPEN_GUI_MAIN_MENU.getKeybind())
+
+            if (isToolSelect)
+            {
+                this.handleToolSelectClick(mode, projectMode, maxDistance);
+                return Boolean.TRUE;
+            }
+
+            return null;
+        }
+
+        private void handleToolCornerClick(ToolMode mode, boolean projectMode, boolean isToolPrimary, boolean isToolSecondary, int maxDistance)
+        {
+            if (mode.getUsesAreaSelection() || projectMode)
+            {
+                SelectionManager sm = DataManager.getSelectionManager();
+                boolean grabModifier = Hotkeys.SELECTION_GRAB_MODIFIER.getKeybind().isKeybindHeld();
+
+                if (grabModifier && mode == ToolMode.MOVE)
+                {
+                    Entity entity = fi.dy.masa.malilib.util.EntityUtils.getCameraEntity();
+                    BlockPos pos = RayTraceUtils.getTargetedPosition(this.mc.world, entity, maxDistance, false);
+
+                    if (pos != null)
+                    {
+                        SchematicUtils.moveCurrentlySelectedWorldRegionTo(pos, this.mc);
+                    }
+                }
+                else if (Configs.Generic.SELECTION_CORNERS_MODE.getOptionListValue() == CornerSelectionMode.CORNERS)
+                {
+                    Corner corner = isToolPrimary ? Corner.CORNER_1 : Corner.CORNER_2;
+                    sm.setPositionOfCurrentSelectionToRayTrace(this.mc, corner, grabModifier, maxDistance);
+                }
+                else if (Configs.Generic.SELECTION_CORNERS_MODE.getOptionListValue() == CornerSelectionMode.EXPAND)
+                {
+                    sm.handleCuboidModeMouseClick(this.mc, maxDistance, isToolSecondary, grabModifier);
+                }
+            }
+            else if (mode.getUsesSchematic())
+            {
+                DataManager.getSchematicPlacementManager().setPositionOfCurrentSelectionToRayTrace(this.mc, maxDistance);
+            }
+        }
+
+        private void handleToolSelectClick(ToolMode mode, boolean projectMode, int maxDistance)
+        {
+            if (mode.getUsesAreaSelection() || projectMode)
+            {
+                SelectionManager sm = DataManager.getSelectionManager();
+
+                if (Hotkeys.SELECTION_GRAB_MODIFIER.getKeybind().isKeybindHeld())
+                {
+                    if (sm.hasGrabbedElement())
+                    {
+                        sm.releaseGrabbedElement();
+                    }
+                    else
+                    {
+                        sm.grabElement(this.mc, maxDistance);
+                    }
+                }
+                else
+                {
+                    Entity entity = fi.dy.masa.malilib.util.EntityUtils.getCameraEntity();
+                    sm.changeSelection(this.mc.world, entity, maxDistance);
+                }
+            }
+            else if (mode.getUsesSchematic())
+            {
+                Entity entity = fi.dy.masa.malilib.util.EntityUtils.getCameraEntity();
+                DataManager.getSchematicPlacementManager().changeSelection(this.mc.world, entity, maxDistance);
+            }
+        }
+
+        private boolean handleGuiOpenKey(IKeybind key)
+        {
+            if (key == Hotkeys.OPEN_GUI_MAIN_MENU.getKeybind())
             {
                 GuiBase.openGui(new GuiMainMenu());
                 return true;
@@ -267,7 +332,6 @@ public class KeyCallbacks
                 {
                     InfoUtils.showGuiOrInGameMessage(MessageType.WARNING, "litematica.gui.button.hover.schematic_projects.area_browser_disabled_currently_in_projects_mode");
                 }
-
                 return true;
             }
             else if (key == Hotkeys.OPEN_GUI_SCHEMATIC_PLACEMENTS.getKeybind())
@@ -282,45 +346,19 @@ public class KeyCallbacks
             }
             else if (key == Hotkeys.OPEN_GUI_SETTINGS.getKeybind())
             {
-                if (DataManager.getConfigGuiTab() == ConfigGuiTab.RENDER_LAYERS)
-                {
-                    GuiBase.openGui(new GuiRenderLayer());
-                }
-                else
-                {
-                    GuiBase.openGui(new GuiConfigs());
-                }
-
+                GuiBase.openGui(DataManager.getConfigGuiTab() == ConfigGuiTab.RENDER_LAYERS
+                        ? new GuiRenderLayer()
+                        : new GuiConfigs());
                 return true;
             }
             else if (key == Hotkeys.OPEN_GUI_PLACEMENT_SETTINGS.getKeybind())
             {
-                SchematicPlacement schematicPlacement = DataManager.getSchematicPlacementManager().getSelectedSchematicPlacement();
-
-                if (schematicPlacement != null)
-                {
-                    SubRegionPlacement placement = schematicPlacement.getSelectedSubRegionPlacement();
-
-                    if (placement != null)
-                    {
-                        GuiBase.openGui(new GuiSubRegionConfiguration(schematicPlacement, placement));
-                    }
-                    else
-                    {
-                        GuiBase.openGui(new GuiPlacementConfiguration(schematicPlacement));
-                    }
-                }
-                else
-                {
-                    InfoUtils.showGuiOrInGameMessage(MessageType.ERROR, "litematica.message.error.no_placement_selected");
-                }
-
+                this.openPlacementSettingsGui();
                 return true;
             }
             else if (key == Hotkeys.OPEN_GUI_SCHEMATIC_VERIFIER.getKeybind())
             {
                 SchematicPlacement schematicPlacement = DataManager.getSchematicPlacementManager().getSelectedSchematicPlacement();
-
                 if (schematicPlacement != null)
                 {
                     GuiBase.openGui(new GuiSchematicVerifier(schematicPlacement));
@@ -329,40 +367,16 @@ public class KeyCallbacks
                 {
                     InfoUtils.showGuiOrInGameMessage(MessageType.ERROR, "litematica.message.error.no_placement_selected");
                 }
-
                 return true;
             }
             else if (key == Hotkeys.OPEN_GUI_MATERIAL_LIST.getKeybind())
             {
-                MaterialListBase materialList = DataManager.getMaterialList();
-
-                // No last-viewed material list currently stored, try to get one for the currently selected placement, if any
-                if (materialList == null)
-                {
-                    SchematicPlacement schematicPlacement = DataManager.getSchematicPlacementManager().getSelectedSchematicPlacement();
-
-                    if (schematicPlacement != null)
-                    {
-                        materialList = schematicPlacement.getMaterialList();
-                        materialList.reCreateMaterialList();
-                    }
-                    else
-                    {
-                        InfoUtils.showGuiOrInGameMessage(MessageType.ERROR, "litematica.message.error.no_placement_selected");
-                    }
-                }
-
-                if (materialList != null)
-                {
-                    GuiBase.openGui(new GuiMaterialList(materialList));
-                }
-
+                this.openMaterialListGui();
                 return true;
             }
             else if (key == Hotkeys.OPEN_GUI_AREA_SETTINGS.getKeybind())
             {
                 SelectionManager manager = DataManager.getSelectionManager();
-
                 if (manager.getCurrentSelection() != null)
                 {
                     manager.openEditGui(null);
@@ -371,10 +385,55 @@ public class KeyCallbacks
                 {
                     InfoUtils.showGuiOrInGameMessage(MessageType.ERROR, "litematica.message.error.no_area_selected");
                 }
-
                 return true;
             }
-            else if (key == Hotkeys.RERENDER_SCHEMATIC.getKeybind())
+
+            return false;
+        }
+
+        private void openPlacementSettingsGui()
+        {
+            SchematicPlacement schematicPlacement = DataManager.getSchematicPlacementManager().getSelectedSchematicPlacement();
+            if (schematicPlacement == null)
+            {
+                InfoUtils.showGuiOrInGameMessage(MessageType.ERROR, "litematica.message.error.no_placement_selected");
+                return;
+            }
+
+            SubRegionPlacement placement = schematicPlacement.getSelectedSubRegionPlacement();
+            GuiBase.openGui(placement != null
+                    ? new GuiSubRegionConfiguration(schematicPlacement, placement)
+                    : new GuiPlacementConfiguration(schematicPlacement));
+        }
+
+        private void openMaterialListGui()
+        {
+            MaterialListBase materialList = DataManager.getMaterialList();
+
+            if (materialList == null)
+            {
+                SchematicPlacement schematicPlacement = DataManager.getSchematicPlacementManager().getSelectedSchematicPlacement();
+
+                if (schematicPlacement != null)
+                {
+                    materialList = schematicPlacement.getMaterialList();
+                    materialList.reCreateMaterialList();
+                }
+                else
+                {
+                    InfoUtils.showGuiOrInGameMessage(MessageType.ERROR, "litematica.message.error.no_placement_selected");
+                }
+            }
+
+            if (materialList != null)
+            {
+                GuiBase.openGui(new GuiMaterialList(materialList));
+            }
+        }
+
+        private boolean handleLayerAndRenderKey(IKeybind key)
+        {
+            if (key == Hotkeys.RERENDER_SCHEMATIC.getKeybind())
             {
                 SchematicWorldRefresher.INSTANCE.updateAll();
                 InfoUtils.printActionbarMessage("litematica.message.schematic_rendering_refreshed");
@@ -405,30 +464,35 @@ public class KeyCallbacks
                 DataManager.getRenderLayerRange().setLayerMode((LayerMode) DataManager.getRenderLayerRange().getLayerMode().cycle(false));
                 return true;
             }
-            else if (key == Hotkeys.PICK_BLOCK_FIRST.getKeybind())
-            {
-                if (EntityUtils.shouldPickBlock(this.mc.player))
-                {
-                    return WorldUtils.doSchematicWorldPickBlock(true, this.mc);
-                }
 
-                return false;
+            return false;
+        }
+
+        @Nullable
+        private Boolean handlePickBlockKey(IKeybind key)
+        {
+            if (key == Hotkeys.PICK_BLOCK_FIRST.getKeybind())
+            {
+                return EntityUtils.shouldPickBlock(this.mc.player)
+                        ? WorldUtils.doSchematicWorldPickBlock(true, this.mc)
+                        : Boolean.FALSE;
             }
             else if (key == Hotkeys.PICK_BLOCK_LAST.getKeybind())
             {
-                if (EntityUtils.shouldPickBlock(this.mc.player))
+                if (EntityUtils.shouldPickBlock(this.mc.player) &&
+                    KeybindMulti.hotkeyMatchesKeybind(Hotkeys.PICK_BLOCK_LAST, this.mc.options.useKey) == false)
                 {
-                    // Only do the pick block here, if it's not bound to the use button.
-                    // If it's bound to the use button, then it will be done from the input handling.
-                    if (KeybindMulti.hotkeyMatchesKeybind(Hotkeys.PICK_BLOCK_LAST, this.mc.options.useKey) == false)
-                    {
-                        WorldUtils.doSchematicWorldPickBlock(false, this.mc);
-                    }
+                    WorldUtils.doSchematicWorldPickBlock(false, this.mc);
                 }
-
-                return false;
+                return Boolean.FALSE;
             }
-            else if (key == Hotkeys.SAVE_AREA_AS_SCHEMATIC_TO_FILE.getKeybind())
+
+            return null;
+        }
+
+        private boolean handleSchematicActionKey(IKeybind key, ToolMode mode, boolean toolEnabled, boolean hasTool)
+        {
+            if (key == Hotkeys.SAVE_AREA_AS_SCHEMATIC_TO_FILE.getKeybind())
             {
                 return SchematicUtils.saveSchematic(false);
             }
@@ -459,32 +523,7 @@ public class KeyCallbacks
             }
             else if (key == Hotkeys.EXECUTE_OPERATION.getKeybind() && ((hasTool && toolEnabled) || Configs.Generic.EXECUTE_REQUIRE_TOOL.getBooleanValue() == false))
             {
-                if (DataManager.getSchematicProjectsManager().hasProjectOpen())
-                {
-                    DataManager.getSchematicProjectsManager().pasteCurrentVersionToWorld();
-                    return true;
-                }
-                else if (mode == ToolMode.PASTE_SCHEMATIC)
-                {
-                    DataManager.getSchematicPlacementManager().pasteCurrentPlacementToWorld(this.mc);
-                    return true;
-                }
-                else if (mode == ToolMode.FILL && mode.getPrimaryBlock() != null)
-                {
-                    ToolUtils.fillSelectionVolumes(this.mc, mode.getPrimaryBlock(), null);
-                    return true;
-                }
-                else if (mode == ToolMode.REPLACE_BLOCK && mode.getPrimaryBlock() != null && mode.getSecondaryBlock() != null)
-                {
-                    ToolUtils.fillSelectionVolumes(this.mc, mode.getPrimaryBlock(), mode.getSecondaryBlock());
-                    return true;
-                }
-                else if (mode == ToolMode.DELETE)
-                {
-                    boolean removeEntities = true; // TODO
-                    ToolUtils.deleteSelectionVolumes(removeEntities, this.mc);
-                    return true;
-                }
+                return this.executeToolOperation(mode);
             }
             else if (key == Hotkeys.NUDGE_SELECTION_NEGATIVE.getKeybind() ||
                      key == Hotkeys.NUDGE_SELECTION_POSITIVE.getKeybind())
@@ -493,25 +532,50 @@ public class KeyCallbacks
                 InputHandler.nudgeSelection(amount, mode, this.mc.player);
                 return true;
             }
-            else if (key == Hotkeys.SELECTION_GROW_HOTKEY.getKeybind())
+            else if (key == Hotkeys.SELECTION_GROW_HOTKEY.getKeybind() && mode.getUsesAreaSelection())
             {
-                if (mode.getUsesAreaSelection())
-                {
-                    PositionUtils.growOrShrinkCurrentSelection(true);
-                    return true;
-                }
+                PositionUtils.growOrShrinkCurrentSelection(true);
+                return true;
             }
-            else if (key == Hotkeys.SELECTION_SHRINK_HOTKEY.getKeybind())
+            else if (key == Hotkeys.SELECTION_SHRINK_HOTKEY.getKeybind() && mode.getUsesAreaSelection())
             {
-                if (mode.getUsesAreaSelection())
-                {
-                    PositionUtils.growOrShrinkCurrentSelection(false);
-                    return true;
-                }
+                PositionUtils.growOrShrinkCurrentSelection(false);
+                return true;
             }
             else if (key == Hotkeys.UNLOAD_CURRENT_SCHEMATIC.getKeybind())
             {
                 SchematicUtils.unloadCurrentlySelectedSchematic();
+                return true;
+            }
+
+            return false;
+        }
+
+        private boolean executeToolOperation(ToolMode mode)
+        {
+            if (DataManager.getSchematicProjectsManager().hasProjectOpen())
+            {
+                DataManager.getSchematicProjectsManager().pasteCurrentVersionToWorld();
+                return true;
+            }
+            else if (mode == ToolMode.PASTE_SCHEMATIC)
+            {
+                DataManager.getSchematicPlacementManager().pasteCurrentPlacementToWorld(this.mc);
+                return true;
+            }
+            else if (mode == ToolMode.FILL && mode.getPrimaryBlock() != null)
+            {
+                ToolUtils.fillSelectionVolumes(this.mc, mode.getPrimaryBlock(), null);
+                return true;
+            }
+            else if (mode == ToolMode.REPLACE_BLOCK && mode.getPrimaryBlock() != null && mode.getSecondaryBlock() != null)
+            {
+                ToolUtils.fillSelectionVolumes(this.mc, mode.getPrimaryBlock(), mode.getSecondaryBlock());
+                return true;
+            }
+            else if (mode == ToolMode.DELETE)
+            {
+                ToolUtils.deleteSelectionVolumes(true, this.mc);
                 return true;
             }
 
@@ -528,24 +592,93 @@ public class KeyCallbacks
             this.mc = mc;
         }
 
+        private boolean handleAreaSelectionMessageKey(IKeybind key, ToolMode mode)
+        {
+            if (key == Hotkeys.ADD_SELECTION_BOX.getKeybind())
+            {
+                return mode.getUsesAreaSelection() && DataManager.getSelectionManager().createNewSubRegion(this.mc, true);
+            }
+
+            if (key == Hotkeys.MOVE_ENTIRE_SELECTION.getKeybind())
+            {
+                BlockPos pos = new BlockPos(this.mc.player.getPos());
+
+                if (mode.getUsesAreaSelection())
+                {
+                    AreaSelection selection = DataManager.getSelectionManager().getCurrentSelection();
+
+                    if (selection != null)
+                    {
+                        if (mode == ToolMode.MOVE)
+                        {
+                            SchematicUtils.moveCurrentlySelectedWorldRegionTo(pos, this.mc);
+                        }
+                        else
+                        {
+                            selection.moveEntireSelectionTo(pos, true);
+                        }
+
+                        return true;
+                    }
+                }
+                else if (mode.getUsesSchematic())
+                {
+                    DataManager.getSchematicPlacementManager().setPositionOfCurrentSelectionTo(pos, this.mc);
+                    return true;
+                }
+
+                return false;
+            }
+
+            if (mode.getUsesAreaSelection() == false)
+            {
+                return false;
+            }
+
+            AreaSelection area = DataManager.getSelectionManager().getCurrentSelection();
+
+            if (area == null)
+            {
+                return false;
+            }
+
+            if (key == Hotkeys.SET_AREA_ORIGIN.getKeybind())
+            {
+                BlockPos pos = new BlockPos(this.mc.player.getPos());
+                area.setExplicitOrigin(pos);
+                InfoUtils.printActionbarMessage("litematica.message.set_area_origin", formatBlockPos(pos));
+                return true;
+            }
+
+            if ((key == Hotkeys.SET_SELECTION_BOX_POSITION_1.getKeybind() ||
+                 key == Hotkeys.SET_SELECTION_BOX_POSITION_2.getKeybind()) &&
+                area.getSelectedSubRegionBox() != null)
+            {
+                BlockPos pos = new BlockPos(this.mc.player.getPos());
+                Corner corner = key == Hotkeys.SET_SELECTION_BOX_POSITION_1.getKeybind() ? Corner.CORNER_1 : Corner.CORNER_2;
+                area.setSelectedSubRegionCornerPos(pos, corner);
+                InfoUtils.printActionbarMessage("litematica.message.set_selection_box_point", corner.ordinal(), formatBlockPos(pos));
+                return true;
+            }
+
+            return false;
+        }
+
+        private static String formatBlockPos(BlockPos pos)
+        {
+            return String.format("x: %d, y: %d, z: %d", pos.getX(), pos.getY(), pos.getZ());
+        }
+
         @Override
         public boolean onKeyAction(KeyAction action, IKeybind key)
         {
             ToolMode mode = DataManager.getToolMode();
 
-            if (key == Hotkeys.ADD_SELECTION_BOX.getKeybind())
+            if (key == Hotkeys.DELETE_SELECTION_BOX.getKeybind())
             {
                 if (mode.getUsesAreaSelection())
                 {
-                    return DataManager.getSelectionManager().createNewSubRegion(this.mc, true);
-                }
-            }
-            else if (key == Hotkeys.DELETE_SELECTION_BOX.getKeybind())
-            {
-                if (mode.getUsesAreaSelection())
-                {
-                    SelectionManager sm = DataManager.getSelectionManager();
-                    AreaSelection selection = sm.getCurrentSelection();
+                    AreaSelection selection = DataManager.getSelectionManager().getCurrentSelection();
 
                     if (selection != null)
                     {
@@ -567,38 +700,10 @@ public class KeyCallbacks
                         }
                     }
                 }
+                return false;
             }
-            else if (key == Hotkeys.MOVE_ENTIRE_SELECTION.getKeybind())
-            {
-                if (mode.getUsesAreaSelection())
-                {
-                    SelectionManager sm = DataManager.getSelectionManager();
-                    AreaSelection selection = sm.getCurrentSelection();
 
-                    if (selection != null)
-                    {
-                        BlockPos pos = new BlockPos(this.mc.player.getPos());
-
-                        if (mode == ToolMode.MOVE)
-                        {
-                            SchematicUtils.moveCurrentlySelectedWorldRegionTo(pos, this.mc);
-                        }
-                        else
-                        {
-                            selection.moveEntireSelectionTo(pos, true);
-                        }
-
-                        return true;
-                    }
-                }
-                else if (mode.getUsesSchematic())
-                {
-                    BlockPos pos = new BlockPos(this.mc.player.getPos());
-                    DataManager.getSchematicPlacementManager().setPositionOfCurrentSelectionTo(pos, this.mc);
-                    return true;
-                }
-            }
-            else if (key == Hotkeys.SELECTION_MODE_CYCLE.getKeybind())
+            if (key == Hotkeys.SELECTION_MODE_CYCLE.getKeybind())
             {
                 if (mode == ToolMode.DELETE)
                 {
@@ -615,45 +720,13 @@ public class KeyCallbacks
 
                 return true;
             }
-            else if (key == Hotkeys.SET_AREA_ORIGIN.getKeybind())
+
+            if (this.mc.player == null || this.mc.world == null)
             {
-                if (mode.getUsesAreaSelection())
-                {
-                    SelectionManager sm = DataManager.getSelectionManager();
-                    AreaSelection area = sm.getCurrentSelection();
-
-                    if (area != null)
-                    {
-                        BlockPos pos = new BlockPos(this.mc.player.getPos());
-                        area.setExplicitOrigin(pos);
-                        String posStr = String.format("x: %d, y: %d, z: %d", pos.getX(), pos.getY(), pos.getZ());
-                        InfoUtils.printActionbarMessage("litematica.message.set_area_origin", posStr);
-                        return true;
-                    }
-                }
-            }
-            else if (key == Hotkeys.SET_SELECTION_BOX_POSITION_1.getKeybind() ||
-                     key == Hotkeys.SET_SELECTION_BOX_POSITION_2.getKeybind())
-            {
-                if (mode.getUsesAreaSelection())
-                {
-                    SelectionManager sm = DataManager.getSelectionManager();
-                    AreaSelection area = sm.getCurrentSelection();
-
-                    if (area != null && area.getSelectedSubRegionBox() != null)
-                    {
-                        BlockPos pos = new BlockPos(this.mc.player.getPos());
-                        Corner corner = key == Hotkeys.SET_SELECTION_BOX_POSITION_1.getKeybind() ? Corner.CORNER_1 : Corner.CORNER_2;
-                        area.setSelectedSubRegionCornerPos(pos, corner);
-
-                        String posStr = String.format("x: %d, y: %d, z: %d", pos.getX(), pos.getY(), pos.getZ());
-                        InfoUtils.printActionbarMessage("litematica.message.set_selection_box_point", corner.ordinal(), posStr);
-                        return true;
-                    }
-                }
+                return false;
             }
 
-            return false;
+            return this.handleAreaSelectionMessageKey(key, mode);
         }
     }
 }

@@ -107,9 +107,12 @@ public class InfoHud
                 {
                     List<String> lines = renderer.getText(phase);
 
-                    for (int i = 0; i < lines.size() && this.lineList.size() < maxLines; ++i)
+                    if (lines != null)
                     {
-                        this.lineList.add(lines.get(i));
+                        for (int i = 0; i < lines.size() && this.lineList.size() < maxLines; ++i)
+                        {
+                            this.lineList.add(lines.get(i));
+                        }
                     }
 
                     if (this.lineList.size() >= maxLines)
@@ -143,12 +146,17 @@ public class InfoHud
 
     public void removeInfoHudRenderersOfType(Class<? extends IInfoHudRenderer> clazz, boolean disableIfEmpty)
     {
-        for (int i = 0; i < this.renderers.size(); ++i)
+        if (clazz != null)
         {
-            if (this.renderers.get(i).getClass().isAssignableFrom(clazz))
+            for (int i = 0; i < this.renderers.size(); ++i)
             {
-                this.renderers.remove(i);
-                i--;
+                IInfoHudRenderer renderer = this.renderers.get(i);
+
+                if (renderer != null && InfoHudMatcher.matchesClass(renderer.getClass(), clazz))
+                {
+                    this.renderers.remove(i);
+                    i--;
+                }
             }
         }
 

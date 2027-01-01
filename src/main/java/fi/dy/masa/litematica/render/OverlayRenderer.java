@@ -120,6 +120,11 @@ public class OverlayRenderer
 
     public void renderBoxes(MatrixStack matrices)
     {
+        if (this.mc == null || this.mc.world == null || this.mc.player == null)
+        {
+            return;
+        }
+
         SelectionManager sm = DataManager.getSelectionManager();
         AreaSelection currentSelection = sm.getCurrentSelection();
         boolean renderAreas = currentSelection != null && Configs.Visuals.ENABLE_AREA_SELECTION_RENDERING.getBooleanValue();
@@ -177,6 +182,12 @@ public class OverlayRenderer
                 {
                     SchematicPlacement schematicPlacement = entry.getKey();
                     ImmutableMap<String, Box> boxMap = entry.getValue();
+
+                    if (schematicPlacement == null || boxMap == null)
+                    {
+                        continue;
+                    }
+
                     boolean origin = schematicPlacement.getSelectedSubRegionPlacement() == null;
 
                     for (Map.Entry<String, Box> entryBox : boxMap.entrySet())
@@ -227,6 +238,11 @@ public class OverlayRenderer
     public void renderSelectionBox(Box box, BoxType boxType, float expand,
             float lineWidthBlockBox, float lineWidthArea, @Nullable SchematicPlacement placement, MatrixStack matrices)
     {
+        if (this.mc == null || this.mc.world == null || box == null)
+        {
+            return;
+        }
+
         BlockPos pos1 = box.getPos1();
         BlockPos pos2 = box.getPos2();
 
@@ -259,6 +275,10 @@ public class OverlayRenderer
                 colorZ = this.colorBoxPlacementSelected;
                 break;
             case PLACEMENT_UNSELECTED:
+                if (placement == null)
+                {
+                    return;
+                }
                 Color4f color = placement.getBoxesBBColor();
                 colorX = color;
                 colorY = color;
@@ -270,16 +290,9 @@ public class OverlayRenderer
 
         Color4f sideColor;
 
-        if (boxType == BoxType.PLACEMENT_SELECTED)
+        if (boxType == BoxType.PLACEMENT_SELECTED || boxType == BoxType.PLACEMENT_UNSELECTED)
         {
-            color1 = this.colorBoxPlacementSelected;
-            color2 = color1;
-            float alpha = (float) Configs.Visuals.PLACEMENT_BOX_SIDE_ALPHA.getDoubleValue();
-            sideColor = new Color4f(color1.r, color1.g, color1.b, alpha);
-        }
-        else if (boxType == BoxType.PLACEMENT_UNSELECTED)
-        {
-            color1 = placement.getBoxesBBColor();
+            color1 = boxType == BoxType.PLACEMENT_SELECTED ? this.colorBoxPlacementSelected : placement.getBoxesBBColor();
             color2 = color1;
             float alpha = (float) Configs.Visuals.PLACEMENT_BOX_SIDE_ALPHA.getDoubleValue();
             sideColor = new Color4f(color1.r, color1.g, color1.b, alpha);
@@ -341,6 +354,11 @@ public class OverlayRenderer
 
     public void renderSchematicVerifierMismatches(MatrixStack matrices)
     {
+        if (this.mc == null || this.mc.world == null || this.mc.player == null)
+        {
+            return;
+        }
+
         SchematicPlacement placement = DataManager.getSchematicPlacementManager().getSelectedSchematicPlacement();
 
         if (placement != null && placement.hasVerifier())
@@ -352,6 +370,12 @@ public class OverlayRenderer
             if (list.isEmpty() == false)
             {
                 Entity entity = fi.dy.masa.malilib.util.EntityUtils.getCameraEntity();
+
+                if (entity == null)
+                {
+                    return;
+                }
+
                 List<BlockPos> posList = verifier.getSelectedMismatchBlockPositionsForRender();
                 BlockHitResult trace = RayTraceUtils.traceToPositions(posList, entity, 128);
                 BlockPos posLook = trace != null && trace.getType() == HitResult.Type.BLOCK ? trace.getBlockPos() : null;
@@ -438,7 +462,7 @@ public class OverlayRenderer
 
     public void renderHoverInfo(MinecraftClient mc, MatrixStack matrixStack)
     {
-        if (mc.world != null && mc.player != null)
+        if (mc != null && mc.world != null && mc.player != null)
         {
             boolean infoOverlayKeyActive = Hotkeys.RENDER_INFO_OVERLAY.getKeybind().isKeybindHeld();
             boolean verifierOverlayRendered = false;
@@ -455,8 +479,12 @@ public class OverlayRenderer
             if (renderBlockInfoLines || renderBlockInfoOverlay)
             {
                 Entity entity = fi.dy.masa.malilib.util.EntityUtils.getCameraEntity();
-                boolean targetFluids = Configs.InfoOverlays.INFO_OVERLAYS_TARGET_FLUIDS.getBooleanValue();
-                traceWrapper = RayTraceUtils.getGenericTrace(mc.world, entity, 10, true, targetFluids, false);
+
+                if (entity != null)
+                {
+                    boolean targetFluids = Configs.InfoOverlays.INFO_OVERLAYS_TARGET_FLUIDS.getBooleanValue();
+                    traceWrapper = RayTraceUtils.getGenericTrace(mc.world, entity, 10, true, targetFluids, false);
+                }
             }
 
             if (traceWrapper != null &&
@@ -501,11 +529,22 @@ public class OverlayRenderer
 
     private boolean renderVerifierOverlay(MinecraftClient mc, MatrixStack matrixStack)
     {
+        if (mc == null || mc.world == null)
+        {
+            return false;
+        }
+
         SchematicPlacement placement = DataManager.getSchematicPlacementManager().getSelectedSchematicPlacement();
 
         if (placement != null && placement.hasVerifier())
         {
             Entity entity = fi.dy.masa.malilib.util.EntityUtils.getCameraEntity();
+
+            if (entity == null)
+            {
+                return false;
+            }
+
             SchematicVerifier verifier = placement.getSchematicVerifier();
             List<BlockPos> posList = verifier.getSelectedMismatchBlockPositionsForRender();
             BlockHitResult trace = RayTraceUtils.traceToPositions(posList, entity, 128);
@@ -522,8 +561,7 @@ public class OverlayRenderer
                     int offY = Configs.InfoOverlays.BLOCK_INFO_OVERLAY_OFFSET_Y.getIntegerValue();
                     BlockPos pos = trace.getBlockPos();
                     int invHeight = RenderUtils.renderInventoryOverlays(align, offY, worldSchematic, mc.world, pos, mc);
-                    this.getOverlayPosition(align, info.getTotalWidth(), info.getTotalHeight(), offY, invHeight, mc);
-                    info.render(this.blockInfoX, this.blockInfoY, mc, matrixStack);
+                    this.renderPositionedBlockMismatch(info, align, offY, invHeight, mc, matrixStack);
                     return true;
                 }
             }
@@ -534,11 +572,16 @@ public class OverlayRenderer
 
     private void renderBlockInfoOverlay(RayTraceWrapper traceWrapper, MinecraftClient mc, MatrixStack matrixStack)
     {
+        if (mc == null || mc.world == null)
+        {
+            return;
+        }
+
         BlockState air = Blocks.AIR.getDefaultState();
         World worldSchematic = SchematicWorldHandler.getSchematicWorld();
         World worldClient = WorldUtils.getBestWorld(mc);
 
-        if (worldSchematic == null)
+        if (worldSchematic == null || worldClient == null)
         {
             return;
         }
@@ -574,21 +617,44 @@ public class OverlayRenderer
         if (stateSchematic != stateClient && stateClient != air && stateSchematic != air)
         {
             BlockMismatchInfo info = new BlockMismatchInfo(stateSchematic, stateClient);
-            this.getOverlayPosition(align, info.getTotalWidth(), info.getTotalHeight(), offY, invHeight, mc);
-            info.render(this.blockInfoX, this.blockInfoY, mc, matrixStack);
+            this.renderPositionedBlockMismatch(info, align, offY, invHeight, mc, matrixStack);
         }
         else if (traceWrapper.getHitType() == RayTraceWrapper.HitType.VANILLA_BLOCK)
         {
-            BlockInfo info = new BlockInfo(stateClient, "litematica.gui.label.block_info.state_client");
-            this.getOverlayPosition(align, info.getTotalWidth(), info.getTotalHeight(), offY, invHeight, mc);
-            info.render(this.blockInfoX, this.blockInfoY, mc, matrixStack);
+            this.renderPositionedBlockInfo(stateClient, "litematica.gui.label.block_info.state_client", align, offY, invHeight, mc, matrixStack);
         }
         else if (traceWrapper.getHitType() == RayTraceWrapper.HitType.SCHEMATIC_BLOCK)
         {
-            BlockInfo info = new BlockInfo(stateSchematic, "litematica.gui.label.block_info.state_schematic");
-            this.getOverlayPosition(align, info.getTotalWidth(), info.getTotalHeight(), offY, invHeight, mc);
-            info.render(this.blockInfoX, this.blockInfoY, mc, matrixStack);
+            this.renderPositionedBlockInfo(stateSchematic, "litematica.gui.label.block_info.state_schematic", align, offY, invHeight, mc, matrixStack);
         }
+    }
+
+    private void renderAtOverlayPosition(
+            int width,
+            int height,
+            BlockInfoAlignment align,
+            int offY,
+            int invHeight,
+            MinecraftClient mc,
+            java.util.function.BiConsumer<Integer, Integer> renderFn)
+    {
+        this.getOverlayPosition(align, width, height, offY, invHeight, mc);
+        renderFn.accept(this.blockInfoX, this.blockInfoY);
+    }
+
+    private void renderPositionedBlockMismatch(
+            BlockMismatchInfo info, BlockInfoAlignment align, int offY, int invHeight, MinecraftClient mc, MatrixStack matrixStack)
+    {
+        this.renderAtOverlayPosition(info.getTotalWidth(), info.getTotalHeight(), align, offY, invHeight, mc,
+                (x, y) -> info.render(x, y, mc, matrixStack));
+    }
+
+    private void renderPositionedBlockInfo(
+            BlockState state, String titleKey, BlockInfoAlignment align, int offY, int invHeight, MinecraftClient mc, MatrixStack matrixStack)
+    {
+        BlockInfo info = new BlockInfo(state, titleKey);
+        this.renderAtOverlayPosition(info.getTotalWidth(), info.getTotalHeight(), align, offY, invHeight, mc,
+                (x, y) -> info.render(x, y, mc, matrixStack));
     }
 
     protected void getOverlayPosition(BlockInfoAlignment align, int width, int height, int offY, int invHeight, MinecraftClient mc)
@@ -609,6 +675,11 @@ public class OverlayRenderer
     private void updateBlockInfoLines(RayTraceWrapper traceWrapper, MinecraftClient mc)
     {
         this.blockInfoLines.clear();
+
+        if (mc == null || mc.world == null)
+        {
+            return;
+        }
 
         BlockPos pos = traceWrapper.getBlockHitResult().getBlockPos();
         BlockState stateClient = mc.world.getBlockState(pos);
@@ -647,45 +718,51 @@ public class OverlayRenderer
 
     public void renderSchematicRebuildTargetingOverlay(MatrixStack matrixStack)
     {
+        if (this.mc == null || this.mc.world == null || this.mc.player == null)
+        {
+            return;
+        }
+
         RayTraceWrapper traceWrapper = null;
         Color4f color = null;
         boolean direction = false;
         Entity entity = fi.dy.masa.malilib.util.EntityUtils.getCameraEntity();
 
+        if (entity == null)
+        {
+            return;
+        }
+
         if (Hotkeys.SCHEMATIC_EDIT_BREAK_ALL.getKeybind().isKeybindHeld())
         {
-            traceWrapper = RayTraceUtils.getGenericTrace(this.mc.world, entity, 20);
             color = Configs.Colors.REBUILD_BREAK_OVERLAY_COLOR.getColor();
         }
         else if (Hotkeys.SCHEMATIC_EDIT_BREAK_ALL_EXCEPT.getKeybind().isKeybindHeld())
         {
-            traceWrapper = RayTraceUtils.getGenericTrace(this.mc.world, entity, 20);
             color = Configs.Colors.REBUILD_BREAK_EXCEPT_OVERLAY_COLOR.getColor();
         }
         else if (Hotkeys.SCHEMATIC_EDIT_BREAK_DIRECTION.getKeybind().isKeybindHeld())
         {
-            traceWrapper = RayTraceUtils.getGenericTrace(this.mc.world, entity, 20);
             color = Configs.Colors.REBUILD_BREAK_OVERLAY_COLOR.getColor();
             direction = true;
         }
-        else if (Hotkeys.SCHEMATIC_EDIT_REPLACE_ALL.getKeybind().isKeybindHeld())
+        else if (Hotkeys.SCHEMATIC_EDIT_REPLACE_ALL.getKeybind().isKeybindHeld() ||
+                 Hotkeys.SCHEMATIC_EDIT_REPLACE_BLOCK.getKeybind().isKeybindHeld())
         {
-            traceWrapper = RayTraceUtils.getGenericTrace(this.mc.world, entity, 20);
-            color = Configs.Colors.REBUILD_REPLACE_OVERLAY_COLOR.getColor();
-        }
-        else if (Hotkeys.SCHEMATIC_EDIT_REPLACE_BLOCK.getKeybind().isKeybindHeld())
-        {
-            traceWrapper = RayTraceUtils.getGenericTrace(this.mc.world, entity, 20);
             color = Configs.Colors.REBUILD_REPLACE_OVERLAY_COLOR.getColor();
         }
         else if (Hotkeys.SCHEMATIC_EDIT_REPLACE_DIRECTION.getKeybind().isKeybindHeld())
         {
-            traceWrapper = RayTraceUtils.getGenericTrace(this.mc.world, entity, 20);
             color = Configs.Colors.REBUILD_REPLACE_OVERLAY_COLOR.getColor();
             direction = true;
         }
 
-        if (traceWrapper != null && traceWrapper.getHitType() == RayTraceWrapper.HitType.SCHEMATIC_BLOCK)
+        if (color != null)
+        {
+            traceWrapper = RayTraceUtils.getGenericTrace(this.mc.world, entity, 20);
+        }
+
+        if (traceWrapper != null && color != null && traceWrapper.getHitType() == RayTraceWrapper.HitType.SCHEMATIC_BLOCK)
         {
             BlockHitResult trace = traceWrapper.getBlockHitResult();
             BlockPos pos = trace.getBlockPos();

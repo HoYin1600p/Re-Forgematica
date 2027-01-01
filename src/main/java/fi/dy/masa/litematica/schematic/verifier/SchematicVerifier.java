@@ -10,10 +10,13 @@ import fi.dy.masa.litematica.render.infohud.InfoHud;
 import fi.dy.masa.litematica.render.infohud.RenderPhase;
 import fi.dy.masa.litematica.scheduler.TaskScheduler;
 import fi.dy.masa.litematica.scheduler.tasks.TaskBase;
+import fi.dy.masa.litematica.scheduler.tasks.TaskPasteSchematicPerChunkBase;
 import fi.dy.masa.litematica.schematic.placement.SchematicPlacement;
+import fi.dy.masa.litematica.schematic.placement.SubRegionPlacement;
 import fi.dy.masa.litematica.util.BlockInfoListType;
 import fi.dy.masa.litematica.util.ItemUtils;
 import fi.dy.masa.litematica.util.PositionUtils;
+import fi.dy.masa.litematica.util.SchematicPlacementBounds;
 import fi.dy.masa.litematica.util.WorldUtils;
 import fi.dy.masa.litematica.world.WorldSchematic;
 import fi.dy.masa.malilib.gui.GuiBase;
@@ -28,6 +31,8 @@ import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 import net.minecraft.block.BlockState;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.world.ClientWorld;
+import net.minecraft.util.BlockMirror;
+import net.minecraft.util.BlockRotation;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.ChunkPos;
 import net.minecraft.util.math.Direction;
@@ -41,9 +46,11 @@ import java.util.*;
 
 public class SchematicVerifier extends TaskBase implements IInfoHudRenderer
 {
-    private static final MutablePair<BlockState, BlockState> MUTABLE_PAIR = new MutablePair<>();
-    private static final BlockPos.Mutable MUTABLE_POS = new BlockPos.Mutable();
     private static final List<SchematicVerifier> ACTIVE_VERIFIERS = new ArrayList<>();
+
+    private final MutablePair<BlockState, BlockState> mutablePair = new MutablePair<>();
+    private final BlockPos.Mutable mutablePos = new BlockPos.Mutable();
+    private final PositionUtils.BlockPosComparator blockPosComparator = new PositionUtils.BlockPosComparator();
 
     private final ArrayListMultimap<Pair<BlockState, BlockState>, BlockPos> missingBlocksPositions = ArrayListMultimap.create();
     private final ArrayListMultimap<Pair<BlockState, BlockState>, BlockPos> extraBlocksPositions = ArrayListMultimap.create();
@@ -64,6 +71,11 @@ public class SchematicVerifier extends TaskBase implements IInfoHudRenderer
     private ClientWorld worldClient;
     private WorldSchematic worldSchematic;
     private SchematicPlacement schematicPlacement;
+    @Nullable private BlockPos snapshotOrigin;
+    @Nullable private BlockRotation snapshotRotation;
+    @Nullable private BlockMirror snapshotMirror;
+    private Map<String, SchematicPlacement.SubRegionSnapshot> snapshotSubRegions = Collections.emptyMap();
+    @Nullable private SchematicPlacementBounds.LayerBoundsSnapshot snapshotLayerRange;
     private final List<MismatchRenderPos> mismatchPositionsForRender = new ArrayList<>();
     private final List<BlockPos> mismatchBlockPositionsForRender = new ArrayList<>();
     private SortCriteria sortCriteria = SortCriteria.NAME_EXPECTED;
@@ -83,7 +95,28 @@ public class SchematicVerifier extends TaskBase implements IInfoHudRenderer
 
     public static void clearActiveVerifiers()
     {
+        for (SchematicVerifier verifier : new ArrayList<>(ACTIVE_VERIFIERS))
+        {
+            verifier.reset();
+        }
+
         ACTIVE_VERIFIERS.clear();
+    }
+
+    public static void removeForPlacement(@Nullable SchematicPlacement placement)
+    {
+        if (placement == null)
+        {
+            return;
+        }
+
+        for (SchematicVerifier verifier : new ArrayList<>(ACTIVE_VERIFIERS))
+        {
+            if (verifier != null && verifier.schematicPlacement == placement)
+            {
+                verifier.reset();
+            }
+        }
     }
 
     public static void markVerifierBlockChanges(BlockPos pos)
@@ -255,7 +288,7 @@ public class SchematicVerifier extends TaskBase implements IInfoHudRenderer
     {
         this.mismatchPositionsForRender.clear();
         this.mismatchBlockPositionsForRender.clear();
-        this.infoHudLines.clear();
+        this.infoHudLines = Collections.emptyList();
     }
 
     public List<MismatchRenderPos> getSelectedMismatchPositionsForRender()
@@ -271,7 +304,67 @@ public class SchematicVerifier extends TaskBase implements IInfoHudRenderer
     @Override
     public boolean canExecute()
     {
-        return this.mc.world != null;
+        return this.mc != null &&
+               this.mc.world != null &&
+               this.worldClient != null &&
+               this.worldSchematic != null &&
+               this.isPlacementValid();
+    }
+
+    private boolean isPlacementValid()
+    {
+        if (this.schematicPlacement == null || this.schematicPlacement.isEnabled() == false)
+        {
+            return false;
+        }
+
+        if (DataManager.getSchematicPlacementManager().getAllSchematicsPlacements().contains(this.schematicPlacement) == false)
+        {
+            return false;
+        }
+
+        if (Objects.equals(this.snapshotOrigin, this.schematicPlacement.getOrigin()) == false ||
+            this.snapshotRotation != this.schematicPlacement.getRotation() ||
+            this.snapshotMirror != this.schematicPlacement.getMirror())
+        {
+            return false;
+        }
+
+        if (this.snapshotLayerRange != null)
+        {
+            if (this.schematicPlacement.getSchematicVerifierType() != BlockInfoListType.RENDER_LAYERS ||
+                Objects.equals(this.snapshotLayerRange, TaskPasteSchematicPerChunkBase.snapshotLayerRange(DataManager.getRenderLayerRange())) == false)
+            {
+                return false;
+            }
+        }
+        else if (this.schematicPlacement.getSchematicVerifierType() == BlockInfoListType.RENDER_LAYERS)
+        {
+            return false;
+        }
+
+        return this.schematicPlacement.matchesEnabledSubRegions(this.snapshotSubRegions);
+    }
+
+    private void snapshotPlacement(@Nullable SchematicPlacement placement)
+    {
+        if (placement == null)
+        {
+            this.snapshotOrigin = null;
+            this.snapshotRotation = null;
+            this.snapshotMirror = null;
+            this.snapshotSubRegions = Collections.emptyMap();
+            this.snapshotLayerRange = null;
+            return;
+        }
+
+        this.snapshotOrigin = placement.getOrigin();
+        this.snapshotRotation = placement.getRotation();
+        this.snapshotMirror = placement.getMirror();
+        this.snapshotLayerRange = placement.getSchematicVerifierType() == BlockInfoListType.RENDER_LAYERS
+                ? TaskPasteSchematicPerChunkBase.snapshotLayerRange(DataManager.getRenderLayerRange())
+                : null;
+        this.snapshotSubRegions = placement.snapshotEnabledSubRegions();
     }
 
     @Override
@@ -291,17 +384,21 @@ public class SchematicVerifier extends TaskBase implements IInfoHudRenderer
     @Override
     public void stop()
     {
-        // Don't call notifyListeners
+        // Don't call notifyListeners; unregister cleanly without recursive removeTask().
+        this.clearDataInternal();
+        this.clearReferences();
     }
 
     public void startVerification(ClientWorld worldClient, WorldSchematic worldSchematic,
             SchematicPlacement schematicPlacement, ICompletionListener completionListener)
     {
         this.reset();
+        this.clearCancelled();
 
         this.worldClient = worldClient;
         this.worldSchematic = worldSchematic;
         this.schematicPlacement = schematicPlacement;
+        this.snapshotPlacement(schematicPlacement);
 
         this.setCompletionListener(completionListener);
         this.requiredChunks.addAll(schematicPlacement.getTouchedChunks());
@@ -343,9 +440,20 @@ public class SchematicVerifier extends TaskBase implements IInfoHudRenderer
         this.worldClient = null;
         this.worldSchematic = null;
         this.schematicPlacement = null;
+        this.snapshotOrigin = null;
+        this.snapshotRotation = null;
+        this.snapshotMirror = null;
+        this.snapshotSubRegions = Collections.emptyMap();
+        this.snapshotLayerRange = null;
     }
 
     private void clearData()
+    {
+        this.clearDataInternal();
+        TaskScheduler.getInstanceClient().removeTask(this);
+    }
+
+    private void clearDataInternal()
     {
         this.verificationActive = false;
         this.verificationStarted = false;
@@ -369,15 +477,13 @@ public class SchematicVerifier extends TaskBase implements IInfoHudRenderer
         this.mismatchPositionsForRender.clear();
 
         ACTIVE_VERIFIERS.remove(this);
-        TaskScheduler.getInstanceClient().removeTask(this);
-
         InfoHud.getInstance().removeInfoHudRenderer(this, false);
         this.clearActiveMismatchRenderPositions();
     }
 
     public void markBlockChanged(BlockPos pos)
     {
-        if (this.finished)
+        if (this.finished && pos != null)
         {
             BlockMismatch mismatch = this.blockMismatches.get(pos);
 
@@ -390,6 +496,11 @@ public class SchematicVerifier extends TaskBase implements IInfoHudRenderer
 
     private void checkChangedPositions()
     {
+        if (this.worldClient == null || this.worldSchematic == null)
+        {
+            return;
+        }
+
         if (this.finished && this.recheckQueue.isEmpty() == false)
         {
             Iterator<BlockPos> iter = this.recheckQueue.iterator();
@@ -411,10 +522,16 @@ public class SchematicVerifier extends TaskBase implements IInfoHudRenderer
                         this.blockMismatches.remove(pos);
 
                         BlockState stateFound = this.worldClient.getBlockState(pos);
-                        MUTABLE_PAIR.setLeft(mismatch.stateExpected);
-                        MUTABLE_PAIR.setRight(mismatch.stateFound);
+                        this.mutablePair.setLeft(mismatch.stateExpected);
+                        this.mutablePair.setRight(mismatch.stateFound);
 
-                        this.getMapForMismatchType(mismatch.mismatchType).remove(MUTABLE_PAIR, pos);
+                        ArrayListMultimap<Pair<BlockState, BlockState>, BlockPos> map = this.getMapForMismatchType(mismatch.mismatchType);
+
+                        if (map != null)
+                        {
+                            map.remove(this.mutablePair, pos);
+                        }
+
                         this.checkBlockStates(pos.getX(), pos.getY(), pos.getZ(), mismatch.stateExpected, stateFound);
 
                         if (stateFound.isAir() == false && mismatch.stateFound.isAir())
@@ -459,6 +576,11 @@ public class SchematicVerifier extends TaskBase implements IInfoHudRenderer
 
     private boolean verifyChunks()
     {
+        if (this.worldClient == null || this.worldSchematic == null || this.schematicPlacement == null)
+        {
+            return false;
+        }
+
         if (this.verificationActive)
         {
             Iterator<ChunkPos> iter = this.requiredChunks.iterator();
@@ -472,6 +594,11 @@ public class SchematicVerifier extends TaskBase implements IInfoHudRenderer
                 }
 
                 ChunkPos pos = iter.next();
+
+                if (DataManager.getSchematicPlacementManager().hasPendingRebuildFor(pos))
+                {
+                    continue;
+                }
                 int count = 0;
 
                 for (int cx = pos.x - 1; cx <= pos.x + 1; ++cx)
@@ -666,25 +793,18 @@ public class SchematicVerifier extends TaskBase implements IInfoHudRenderer
     private boolean verifyChunk(Chunk chunkClient, Chunk chunkSchematic, IntBoundingBox box)
     {
         LayerRange range = DataManager.getRenderLayerRange();
-        Direction.Axis axis = range.getAxis();
         boolean ranged = this.schematicPlacement.getSchematicVerifierType() == BlockInfoListType.RENDER_LAYERS;
+        IntBoundingBox clamped = ranged ? PositionUtils.clampIntBoundingBoxToLayerRange(box, range) : box;
 
-        final int startX = ranged && axis == Direction.Axis.X ? Math.max(box.minX, range.getLayerMin()) : box.minX;
-        final int startY = ranged && axis == Direction.Axis.Y ? Math.max(box.minY, range.getLayerMin()) : box.minY;
-        final int startZ = ranged && axis == Direction.Axis.Z ? Math.max(box.minZ, range.getLayerMin()) : box.minZ;
-        final int endX = ranged && axis == Direction.Axis.X ? Math.min(box.maxX, range.getLayerMax()) : box.maxX;
-        final int endY = ranged && axis == Direction.Axis.Y ? Math.min(box.maxY, range.getLayerMax()) : box.maxY;
-        final int endZ = ranged && axis == Direction.Axis.Z ? Math.min(box.maxZ, range.getLayerMax()) : box.maxZ;
-
-        for (int y = startY; y <= endY; ++y)
+        for (int y = clamped.minY; y <= clamped.maxY; ++y)
         {
-            for (int z = startZ; z <= endZ; ++z)
+            for (int z = clamped.minZ; z <= clamped.maxZ; ++z)
             {
-                for (int x = startX; x <= endX; ++x)
+                for (int x = clamped.minX; x <= clamped.maxX; ++x)
                 {
-                    MUTABLE_POS.set(x, y, z);
-                    BlockState stateClient = chunkClient.getBlockState(MUTABLE_POS);
-                    BlockState stateSchematic = chunkSchematic.getBlockState(MUTABLE_POS);
+                    this.mutablePos.set(x, y, z);
+                    BlockState stateClient = chunkClient.getBlockState(this.mutablePos);
+                    BlockState stateSchematic = chunkSchematic.getBlockState(this.mutablePos);
 
                     this.checkBlockStates(x, y, z, stateSchematic, stateClient);
 
@@ -710,10 +830,10 @@ public class SchematicVerifier extends TaskBase implements IInfoHudRenderer
 
         if (stateClient != stateSchematic && (stateClient.isAir() == false || stateSchematic.isAir() == false))
         {
-            MUTABLE_PAIR.setLeft(stateSchematic);
-            MUTABLE_PAIR.setRight(stateClient);
+            this.mutablePair.setLeft(stateSchematic);
+            this.mutablePair.setRight(stateClient);
 
-            if (this.ignoredMismatches.contains(MUTABLE_PAIR) == false)
+            if (this.ignoredMismatches.contains(this.mutablePair) == false)
             {
                 BlockMismatch mismatch = null;
 
@@ -748,14 +868,25 @@ public class SchematicVerifier extends TaskBase implements IInfoHudRenderer
                 {
                     this.blockMismatches.put(pos, mismatch);
 
-                    ItemUtils.setItemForBlock(this.worldClient, pos, stateClient);
-                    ItemUtils.setItemForBlock(this.worldSchematic, pos, stateSchematic);
+                    if (this.worldClient != null)
+                    {
+                        ItemUtils.setItemForBlock(this.worldClient, pos, stateClient);
+                    }
+
+                    if (this.worldSchematic != null)
+                    {
+                        ItemUtils.setItemForBlock(this.worldSchematic, pos, stateSchematic);
+                    }
                 }
             }
         }
         else
         {
-            ItemUtils.setItemForBlock(this.worldClient, pos, stateClient);
+            if (this.worldClient != null)
+            {
+                ItemUtils.setItemForBlock(this.worldClient, pos, stateClient);
+            }
+
             this.correctStateCounts.addTo(stateClient, 1);
 
             if (stateSchematic.isAir() == false)
@@ -791,8 +922,8 @@ public class SchematicVerifier extends TaskBase implements IInfoHudRenderer
 
     private void updateClosestPositions(BlockPos centerPos, int maxEntries)
     {
-        PositionUtils.BLOCK_POS_COMPARATOR.setReferencePosition(centerPos);
-        PositionUtils.BLOCK_POS_COMPARATOR.setClosestFirst(true);
+        this.blockPosComparator.setReferencePosition(centerPos);
+        this.blockPosComparator.setClosestFirst(true);
 
         this.addAndSortPositions(MismatchType.WRONG_BLOCK,  this.wrongBlocksPositions, this.mismatchedBlocksPositionsClosest, maxEntries);
         this.addAndSortPositions(MismatchType.WRONG_STATE,  this.wrongStatesPositions, this.mismatchedStatesPositionsClosest, maxEntries);
@@ -806,11 +937,20 @@ public class SchematicVerifier extends TaskBase implements IInfoHudRenderer
     {
         listOut.clear();
 
-        //List<BlockPos> tempList = new ArrayList<>();
+        if (maxEntries <= 0)
+        {
+            return;
+        }
+
+        // Keep only the closest maxEntries positions using a bounded max-heap to avoid sorting/copying huge mismatch sets.
+        PriorityQueue<BlockPos> closest = new PriorityQueue<>(Math.min(maxEntries, 1024), this.blockPosComparator.reversed());
 
         if (this.selectedCategories.contains(type))
         {
-            listOut.addAll(sourceMap.values());
+            for (BlockPos pos : sourceMap.values())
+            {
+                this.offerBoundedClosest(closest, pos, maxEntries);
+            }
         }
         else
         {
@@ -818,22 +958,31 @@ public class SchematicVerifier extends TaskBase implements IInfoHudRenderer
 
             for (BlockMismatch mismatch : mismatches)
             {
-                MUTABLE_PAIR.setLeft(mismatch.stateExpected);
-                MUTABLE_PAIR.setRight(mismatch.stateFound);
-                listOut.addAll(sourceMap.get(MUTABLE_PAIR));
+                this.mutablePair.setLeft(mismatch.stateExpected);
+                this.mutablePair.setRight(mismatch.stateFound);
+
+                for (BlockPos pos : sourceMap.get(this.mutablePair))
+                {
+                    this.offerBoundedClosest(closest, pos, maxEntries);
+                }
             }
         }
 
-        Collections.sort(listOut, PositionUtils.BLOCK_POS_COMPARATOR);
+        listOut.addAll(closest);
+        listOut.sort(this.blockPosComparator);
+    }
 
-        /*
-        final int max = Math.min(maxEntries, tempList.size());
-
-        for (int i = 0; i < max; ++i)
+    private void offerBoundedClosest(PriorityQueue<BlockPos> closest, BlockPos pos, int maxEntries)
+    {
+        if (closest.size() < maxEntries)
         {
-            listOut.add(tempList.get(i));
+            closest.offer(pos);
         }
-        */
+        else if (this.blockPosComparator.compare(pos, closest.peek()) < 0)
+        {
+            closest.poll();
+            closest.offer(pos);
+        }
     }
 
     private void combineClosestPositions(BlockPos centerPos, int maxEntries)
@@ -889,32 +1038,36 @@ public class SchematicVerifier extends TaskBase implements IInfoHudRenderer
 
     private void updateMismatchPositionStringList(@Nullable MismatchType mismatchType, List<MismatchRenderPos> positionList)
     {
-        this.infoHudLines.clear();
-
-        if (positionList.isEmpty() == false)
+        if (positionList.isEmpty())
         {
-            String rst = GuiBase.TXT_RST;
-
-            if (mismatchType != null)
-            {
-                this.infoHudLines.add(String.format("%s%s%s", mismatchType.getFormattingCode(), mismatchType.getDisplayname(), rst));
-            }
-            else
-            {
-                String title = StringUtils.translate("litematica.gui.title.schematic_verifier_errors");
-                this.infoHudLines.add(String.format("%s%s%s", GuiBase.TXT_BOLD, title, rst));
-            }
-
-            final int count = Math.min(positionList.size(), Configs.InfoOverlays.INFO_HUD_MAX_LINES.getIntegerValue());
-
-            for (int i = 0; i < count; ++i)
-            {
-                MismatchRenderPos entry = positionList.get(i);
-                BlockPos pos = entry.pos;
-                String pre = entry.type.getColorCode();
-                this.infoHudLines.add(String.format("%sx: %5d, y: %3d, z: %5d%s", pre, pos.getX(), pos.getY(), pos.getZ(), rst));
-            }
+            this.infoHudLines = Collections.emptyList();
+            return;
         }
+
+        List<String> lines = new ArrayList<>();
+        String rst = GuiBase.TXT_RST;
+
+        if (mismatchType != null)
+        {
+            lines.add(String.format("%s%s%s", mismatchType.getFormattingCode(), mismatchType.getDisplayname(), rst));
+        }
+        else
+        {
+            String title = StringUtils.translate("litematica.gui.title.schematic_verifier_errors");
+            lines.add(String.format("%s%s%s", GuiBase.TXT_BOLD, title, rst));
+        }
+
+        final int count = Math.min(positionList.size(), Configs.InfoOverlays.INFO_HUD_MAX_LINES.getIntegerValue());
+
+        for (int i = 0; i < count; ++i)
+        {
+            MismatchRenderPos entry = positionList.get(i);
+            BlockPos pos = entry.pos;
+            String pre = entry.type.getColorCode();
+            lines.add(String.format("%sx: %5d, y: %3d, z: %5d%s", pre, pos.getX(), pos.getY(), pos.getZ(), rst));
+        }
+
+        this.infoHudLines = List.copyOf(lines);
     }
 
     public void updateRequiredChunksStringList()
@@ -957,41 +1110,24 @@ public class SchematicVerifier extends TaskBase implements IInfoHudRenderer
         @Override
         public int hashCode()
         {
-            final int prime = 31;
-            int result = 1;
-            result = prime * result + ((mismatchType == null) ? 0 : mismatchType.hashCode());
-            result = prime * result + ((stateExpected == null) ? 0 : stateExpected.hashCode());
-            result = prime * result + ((stateFound == null) ? 0 : stateFound.hashCode());
-            return result;
+            return java.util.Objects.hash(this.mismatchType, this.stateExpected, this.stateFound);
         }
 
         @Override
         public boolean equals(Object obj)
         {
             if (this == obj)
+            {
                 return true;
-            if (obj == null)
+            }
+            if (obj == null || this.getClass() != obj.getClass())
+            {
                 return false;
-            if (getClass() != obj.getClass())
-                return false;
+            }
             BlockMismatch other = (BlockMismatch) obj;
-            if (mismatchType != other.mismatchType)
-                return false;
-            if (stateExpected == null)
-            {
-                if (other.stateExpected != null)
-                    return false;
-            }
-            else if (stateExpected != other.stateExpected)
-                return false;
-            if (stateFound == null)
-            {
-                if (other.stateFound != null)
-                    return false;
-            }
-            else if (stateFound != other.stateFound)
-                return false;
-            return true;
+            return this.mismatchType == other.mismatchType &&
+                   this.stateExpected == other.stateExpected &&
+                   this.stateFound == other.stateFound;
         }
     }
 

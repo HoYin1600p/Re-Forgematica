@@ -35,9 +35,71 @@ import org.apache.commons.lang3.tuple.Pair;
 import javax.annotation.Nullable;
 import java.io.File;
 import java.util.*;
+import java.util.function.Consumer;
 
 public class SchematicPlacement
 {
+    public static final class SubRegionSnapshot
+    {
+        private final BlockPos pos;
+        private final BlockRotation rotation;
+        private final BlockMirror mirror;
+        private final boolean enabled;
+
+        public SubRegionSnapshot(SubRegionPlacement subRegion)
+        {
+            this.pos = subRegion.getPos();
+            this.rotation = subRegion.getRotation();
+            this.mirror = subRegion.getMirror();
+            this.enabled = subRegion.isEnabled();
+        }
+
+        public boolean matches(@Nullable SubRegionPlacement subRegion)
+        {
+            return subRegion != null &&
+                   java.util.Objects.equals(this.pos, subRegion.getPos()) &&
+                   this.rotation == subRegion.getRotation() &&
+                   this.mirror == subRegion.getMirror() &&
+                   this.enabled == subRegion.isEnabled();
+        }
+    }
+
+    public Map<String, SubRegionSnapshot> snapshotEnabledSubRegions()
+    {
+        Map<String, SubRegionSnapshot> snapshots = new HashMap<>();
+
+        for (SubRegionPlacement subRegion : this.getAllSubRegionsPlacements())
+        {
+            if (subRegion != null && subRegion.isEnabled())
+            {
+                snapshots.put(subRegion.getName(), new SubRegionSnapshot(subRegion));
+            }
+        }
+
+        return java.util.Collections.unmodifiableMap(snapshots);
+    }
+
+    public boolean matchesEnabledSubRegions(Map<String, SubRegionSnapshot> expected)
+    {
+        int matchedEnabled = 0;
+
+        for (SubRegionPlacement subRegion : this.getAllSubRegionsPlacements())
+        {
+            if (subRegion != null && subRegion.isEnabled())
+            {
+                SubRegionSnapshot snapshot = expected.get(subRegion.getName());
+
+                if (snapshot == null || snapshot.matches(subRegion) == false)
+                {
+                    return false;
+                }
+
+                ++matchedEnabled;
+            }
+        }
+
+        return matchedEnabled == expected.size();
+    }
     private static final Set<Integer> USED_COLORS = new HashSet<>();
     private static int nextColorIndex;
 
@@ -208,22 +270,12 @@ public class SchematicPlacement
 
     public void setCoordinateLocked(CoordinateType coord, boolean locked)
     {
-        int mask = 0x1 << coord.ordinal();
-
-        if (locked)
-        {
-            this.coordinateLockMask |= mask;
-        }
-        else
-        {
-            this.coordinateLockMask &= ~mask;
-        }
+        this.coordinateLockMask = PositionUtils.updateCoordinateLockMask(this.coordinateLockMask, coord, locked);
     }
 
     public boolean isCoordinateLocked(CoordinateType coord)
     {
-        int mask = 0x1 << coord.ordinal();
-        return (this.coordinateLockMask & mask) != 0;
+        return PositionUtils.isCoordinateLocked(this.coordinateLockMask, coord);
     }
 
     public String getName()
@@ -425,6 +477,16 @@ public class SchematicPlacement
         }
     }
 
+    private Box buildTransformedSubRegionBox(String name, SubRegionPlacement placement, BlockPos areaSize)
+    {
+        BlockPos boxOriginRelative = placement.getPos();
+        BlockPos boxOriginAbsolute = PositionUtils.getTransformedBlockPos(boxOriginRelative, this.mirror, this.rotation).add(this.origin);
+        BlockPos pos2 = PositionUtils.getRelativeEndPositionFromAreaSize(areaSize);
+        pos2 = PositionUtils.getTransformedBlockPos(pos2, this.mirror, this.rotation);
+        pos2 = PositionUtils.getTransformedBlockPos(pos2, placement.getMirror(), placement.getRotation()).add(boxOriginAbsolute);
+        return new Box(boxOriginAbsolute, pos2, name);
+    }
+
     public ImmutableMap<String, Box> getSubRegionBoxes(RequiredEnabled required)
     {
         ImmutableMap.Builder<String, Box> builder = ImmutableMap.builder();
@@ -445,13 +507,7 @@ public class SchematicPlacement
 
             if (placement.matchesRequirement(required))
             {
-                BlockPos boxOriginRelative = placement.getPos();
-                BlockPos boxOriginAbsolute = PositionUtils.getTransformedBlockPos(boxOriginRelative, this.mirror, this.rotation).add(this.origin);
-                BlockPos pos2 = PositionUtils.getRelativeEndPositionFromAreaSize(areaSize);
-                pos2 = PositionUtils.getTransformedBlockPos(pos2, this.mirror, this.rotation);
-                pos2 = PositionUtils.getTransformedBlockPos(pos2, placement.getMirror(), placement.getRotation()).add(boxOriginAbsolute);
-
-                builder.put(name, new Box(boxOriginAbsolute, pos2, name));
+                builder.put(name, this.buildTransformedSubRegionBox(name, placement, areaSize));
             }
         }
 
@@ -461,30 +517,19 @@ public class SchematicPlacement
     public ImmutableMap<String, Box> getSubRegionBoxFor(String regionName, RequiredEnabled required)
     {
         ImmutableMap.Builder<String, Box> builder = ImmutableMap.builder();
-        Map<String, BlockPos> areaSizes = this.schematic.getAreaSizes();
-
         SubRegionPlacement placement = this.relativeSubRegionPlacements.get(regionName);
 
-        if (placement != null)
+        if (placement != null && placement.matchesRequirement(required))
         {
-            if (placement.matchesRequirement(required))
+            BlockPos areaSize = this.schematic.getAreaSizes().get(regionName);
+
+            if (areaSize != null)
             {
-                BlockPos areaSize = areaSizes.get(regionName);
-
-                if (areaSize != null)
-                {
-                    BlockPos boxOriginRelative = placement.getPos();
-                    BlockPos boxOriginAbsolute = PositionUtils.getTransformedBlockPos(boxOriginRelative, this.mirror, this.rotation).add(this.origin);
-                    BlockPos pos2 = PositionUtils.getRelativeEndPositionFromAreaSize(areaSize);
-                    pos2 = PositionUtils.getTransformedBlockPos(pos2, this.mirror, this.rotation);
-                    pos2 = PositionUtils.getTransformedBlockPos(pos2, placement.getMirror(), placement.getRotation()).add(boxOriginAbsolute);
-
-                    builder.put(regionName, new Box(boxOriginAbsolute, pos2, regionName));
-                }
-                else
-                {
-                    Litematica.logger.warn("SchematicPlacement.getSubRegionBoxFor(): Size for sub-region '{}' not found in the schematic '{}'", regionName, this.schematic.getMetadata().getName());
-                }
+                builder.put(regionName, this.buildTransformedSubRegionBox(regionName, placement, areaSize));
+            }
+            else
+            {
+                Litematica.logger.warn("SchematicPlacement.getSubRegionBoxFor(): Size for sub-region '{}' not found in the schematic '{}'", regionName, this.schematic.getMetadata().getName());
             }
         }
 
@@ -494,23 +539,11 @@ public class SchematicPlacement
     public Set<String> getRegionsTouchingChunk(int chunkX, int chunkZ)
     {
         ImmutableMap<String, Box> map = this.getSubRegionBoxes(RequiredEnabled.PLACEMENT_ENABLED);
-        final int chunkXMin = chunkX << 4;
-        final int chunkZMin = chunkZ << 4;
-        final int chunkXMax = chunkXMin + 15;
-        final int chunkZMax = chunkZMin + 15;
         Set<String> set = new HashSet<>();
 
         for (Map.Entry<String, Box> entry : map.entrySet())
         {
-            Box box = entry.getValue();
-            final int boxXMin = Math.min(box.getPos1().getX(), box.getPos2().getX());
-            final int boxZMin = Math.min(box.getPos1().getZ(), box.getPos2().getZ());
-            final int boxXMax = Math.max(box.getPos1().getX(), box.getPos2().getX());
-            final int boxZMax = Math.max(box.getPos1().getZ(), box.getPos2().getZ());
-
-            boolean notOverlapping = boxXMin > chunkXMax || boxZMin > chunkZMax || boxXMax < chunkXMin || boxZMax < chunkZMin;
-
-            if (notOverlapping == false)
+            if (PositionUtils.getBoundsWithinChunkForBox(entry.getValue(), chunkX, chunkZ) != null)
             {
                 set.add(entry.getKey());
             }
@@ -595,42 +628,38 @@ public class SchematicPlacement
         }
     }
 
-    public void setSubRegionRotation(String regionName, BlockRotation rotation, IMessageConsumer feedback)
+    private void modifySubRegion(String regionName, @Nullable IMessageConsumer feedback, boolean requireUnlocked, Consumer<SubRegionPlacement> modifier)
     {
-        if (this.isLocked())
+        if (requireUnlocked && this.isLocked())
         {
-            feedback.addMessage(MessageType.ERROR, "litematica.message.placement.cant_modify_is_locked");
+            if (feedback != null)
+            {
+                feedback.addMessage(MessageType.ERROR, "litematica.message.placement.cant_modify_is_locked");
+            }
             return;
         }
 
-        if (this.relativeSubRegionPlacements.containsKey(regionName))
+        SubRegionPlacement placement = this.relativeSubRegionPlacements.get(regionName);
+
+        if (placement != null)
         {
             // Marks the currently touched chunks before doing the modification
             SchematicPlacementManager manager = DataManager.getSchematicPlacementManager();
             manager.onPrePlacementChange(this);
 
-            this.relativeSubRegionPlacements.get(regionName).setRotation(rotation);
+            modifier.accept(placement);
             this.onModified(regionName, manager);
         }
     }
 
+    public void setSubRegionRotation(String regionName, BlockRotation rotation, IMessageConsumer feedback)
+    {
+        this.modifySubRegion(regionName, feedback, true, p -> p.setRotation(rotation));
+    }
+
     public void setSubRegionMirror(String regionName, BlockMirror mirror, IMessageConsumer feedback)
     {
-        if (this.isLocked())
-        {
-            feedback.addMessage(MessageType.ERROR, "litematica.message.placement.cant_modify_is_locked");
-            return;
-        }
-
-        if (this.relativeSubRegionPlacements.containsKey(regionName))
-        {
-            // Marks the currently touched chunks before doing the modification
-            SchematicPlacementManager manager = DataManager.getSchematicPlacementManager();
-            manager.onPrePlacementChange(this);
-
-            this.relativeSubRegionPlacements.get(regionName).setMirror(mirror);
-            this.onModified(regionName, manager);
-        }
+        this.modifySubRegion(regionName, feedback, true, p -> p.setMirror(mirror));
     }
 
     public void setSubRegionsEnabledState(boolean state, Collection<SubRegionPlacement> subRegions, IMessageConsumer feedback)
@@ -656,28 +685,12 @@ public class SchematicPlacement
 
     public void toggleSubRegionEnabled(String regionName, IMessageConsumer feedback)
     {
-        if (this.relativeSubRegionPlacements.containsKey(regionName))
-        {
-            // Marks the currently touched chunks before doing the modification
-            SchematicPlacementManager manager = DataManager.getSchematicPlacementManager();
-            manager.onPrePlacementChange(this);
-
-            this.relativeSubRegionPlacements.get(regionName).toggleEnabled();
-            this.onModified(regionName, manager);
-        }
+        this.modifySubRegion(regionName, feedback, false, SubRegionPlacement::toggleEnabled);
     }
 
     public void toggleSubRegionIgnoreEntities(String regionName, IMessageConsumer feedback)
     {
-        if (this.relativeSubRegionPlacements.containsKey(regionName))
-        {
-            // Marks the currently touched chunks before doing the modification
-            SchematicPlacementManager manager = DataManager.getSchematicPlacementManager();
-            manager.onPrePlacementChange(this);
-
-            this.relativeSubRegionPlacements.get(regionName).toggleIgnoreEntities();
-            this.onModified(regionName, manager);
-        }
+        this.modifySubRegion(regionName, feedback, false, SubRegionPlacement::toggleIgnoreEntities);
     }
 
     public void resetAllSubRegionsToSchematicValues(IStringConsumer feedback)

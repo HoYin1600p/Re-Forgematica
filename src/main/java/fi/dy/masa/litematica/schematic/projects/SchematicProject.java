@@ -5,29 +5,40 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonPrimitive;
+import fi.dy.masa.litematica.config.Configs;
 import fi.dy.masa.litematica.data.DataManager;
 import fi.dy.masa.litematica.scheduler.TaskScheduler;
+import fi.dy.masa.litematica.scheduler.tasks.TaskPasteSchematicPerChunkBase;
+import fi.dy.masa.litematica.scheduler.tasks.TaskPasteSchematicPerChunkCommand;
+import fi.dy.masa.litematica.scheduler.tasks.TaskPasteSchematicPerChunkDirect;
 import fi.dy.masa.litematica.scheduler.tasks.TaskSaveSchematic;
 import fi.dy.masa.litematica.schematic.LitematicaSchematic;
 import fi.dy.masa.litematica.schematic.placement.SchematicPlacement;
+import fi.dy.masa.litematica.schematic.placement.SubRegionPlacement;
 import fi.dy.masa.litematica.selection.AreaSelection;
 import fi.dy.masa.litematica.selection.AreaSelectionSimple;
+import fi.dy.masa.litematica.selection.Box;
 import fi.dy.masa.litematica.selection.SelectionManager;
 import fi.dy.masa.litematica.selection.SelectionMode;
 import fi.dy.masa.litematica.util.EntityUtils;
+import fi.dy.masa.litematica.util.SchematicPlacementBounds;
 import fi.dy.masa.litematica.util.ToolUtils;
 import fi.dy.masa.malilib.gui.Message.MessageType;
 import fi.dy.masa.malilib.interfaces.ICompletionListener;
 import fi.dy.masa.malilib.util.GuiUtils;
 import fi.dy.masa.malilib.util.InfoUtils;
 import fi.dy.masa.malilib.util.JsonUtils;
+import fi.dy.masa.malilib.util.LayerRange;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.util.math.BlockPos;
+import net.minecraft.world.World;
 import org.apache.commons.io.FileUtils;
 
 import javax.annotation.Nullable;
 import java.io.File;
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Collections;
 import java.util.List;
 
 public class SchematicProject
@@ -42,7 +53,6 @@ public class SchematicProject
     private AreaSelectionSimple selectionSimple = new AreaSelectionSimple(true);
     private SelectionMode selectionMode = SelectionMode.SIMPLE;
     private int currentVersionId = -1;
-    private int lastCheckedOutVersion = -1;
     private boolean saveInProgress;
     private boolean dirty;
     @Nullable
@@ -192,47 +202,125 @@ public class SchematicProject
         return this.currentPlacement;
     }
 
-    private void createAndAddPlacement()
+    private boolean loadAndSwitchPlacement(int versionIndex)
     {
-        SchematicVersion version = this.getCurrentVersion();
+        SchematicVersion version = this.versions.get(versionIndex);
+        LitematicaSchematic schematic = LitematicaSchematic.createFromFile(this.directory, version.getFileName());
 
-        if (version != null)
+        if (schematic == null || schematic.hasIncompleteRegions())
         {
-            if (this.currentVersionId != this.lastCheckedOutVersion)
+            if (schematic == null)
             {
-                this.removeCurrentPlacement();
+                InfoUtils.showGuiOrInGameMessage(MessageType.ERROR, "litematica.error.schematic_projects.failed_to_load_schematic");
+            }
+            else
+            {
+                InfoUtils.showGuiOrInGameMessage(MessageType.ERROR, "Cannot load schematic '%s': one or more sub-regions are missing or incomplete.", schematic.getMetadata().getName());
+            }
 
-                LitematicaSchematic schematic = LitematicaSchematic.createFromFile(this.directory, version.getFileName());
+            return false;
+        }
 
-                if (schematic != null)
-                {
-                    BlockPos areaPosition = this.origin.add(version.getAreaOffset());
-                    this.currentPlacement = SchematicPlacement.createFor(schematic, areaPosition, version.getName(), true, true);
-                    this.currentPlacement.setShouldBeSaved(false);
-                    DataManager.getSchematicPlacementManager().addSchematicPlacement(this.currentPlacement, false);
+        this.removeCurrentPlacement();
+        this.currentVersionId = versionIndex;
+        this.dirty = true;
 
-                    long time = schematic.getMetadata().getTimeCreated();
+        BlockPos areaPosition = this.origin.add(version.getAreaOffset());
+        this.currentPlacement = SchematicPlacement.createFor(schematic, areaPosition, version.getName(), true, true);
+        this.currentPlacement.setShouldBeSaved(false);
+        DataManager.getSchematicPlacementManager().addSchematicPlacement(this.currentPlacement, false);
 
-                    if (time != version.getTimeStamp())
-                    {
-                        version = new SchematicVersion(version.getName(), version.getFileName(), version.getAreaOffset(), version.getVersion(), time);
-                        this.versions.set(this.currentVersionId, version);
-                        this.dirty = true;
-                    }
-                }
-                else
-                {
-                    InfoUtils.showGuiOrInGameMessage(MessageType.ERROR, "litematica.error.schematic_projects.failed_to_load_schematic");
-                }
+        long time = schematic.getMetadata().getTimeCreated();
 
-                this.lastCheckedOutVersion = this.currentVersionId;
+        if (time != version.getTimeStamp())
+        {
+            version = new SchematicVersion(version.getName(), version.getFileName(), version.getAreaOffset(), version.getVersion(), time);
+            this.versions.set(this.currentVersionId, version);
+            this.dirty = true;
+        }
+
+        return true;
+    }
+
+    private static boolean placementMatchesSnapshot(@Nullable SchematicPlacement live, SchematicPlacement snapshot)
+    {
+        if (live == null ||
+            DataManager.getSchematicPlacementManager().getAllSchematicsPlacements().contains(live) == false ||
+            live.getSchematic() != snapshot.getSchematic() ||
+            live.getOrigin().equals(snapshot.getOrigin()) == false ||
+            live.getRotation() != snapshot.getRotation() ||
+            live.getMirror() != snapshot.getMirror() ||
+            live.isEnabled() != snapshot.isEnabled() ||
+            live.ignoreEntities() != snapshot.ignoreEntities())
+        {
+            return false;
+        }
+
+        Collection<SubRegionPlacement> liveSubs = live.getAllSubRegionsPlacements();
+        Collection<SubRegionPlacement> snapSubs = snapshot.getAllSubRegionsPlacements();
+
+        if (liveSubs.size() != snapSubs.size())
+        {
+            return false;
+        }
+
+        for (SubRegionPlacement snapSub : snapSubs)
+        {
+            SubRegionPlacement liveSub = live.getRelativeSubRegionPlacement(snapSub.getName());
+
+            if (liveSub == null ||
+                liveSub.isEnabled() != snapSub.isEnabled() ||
+                liveSub.ignoreEntities() != snapSub.ignoreEntities() ||
+                liveSub.getPos().equals(snapSub.getPos()) == false ||
+                liveSub.getRotation() != snapSub.getRotation() ||
+                liveSub.getMirror() != snapSub.getMirror())
+            {
+                return false;
             }
         }
+
+        return true;
+    }
+
+    private static AreaSelection clampAreaSelection(AreaSelection source, LayerRange range, World world)
+    {
+        AreaSelection result = new AreaSelection();
+        result.setName(source.getName());
+        SchematicPlacementBounds.LayerBoundsSnapshot snapshot = TaskPasteSchematicPerChunkBase.snapshotLayerRange(range);
+        final int worldMinY = world.getBottomY();
+        final int worldMaxY = world.getTopY() - 1;
+
+        for (Box box : source.getAllSubRegionBoxes())
+        {
+            if (box != null && box.getPos1() != null && box.getPos2() != null)
+            {
+                SchematicPlacementBounds.ClampedBox clamped = fi.dy.masa.litematica.util.PositionUtils.clampBoxToWorldAndLayer(
+                        box, worldMinY, worldMaxY, snapshot);
+
+                if (clamped.isEmpty() == false)
+                {
+                    String boxName = box.getName();
+                    String createdName = result.createNewSubRegionBox(
+                            new BlockPos(clamped.minX, clamped.minY, clamped.minZ), boxName);
+                    Box clampedBox = result.getSubRegionBox(createdName);
+
+                    if (clampedBox != null)
+                    {
+                        clampedBox.setPos2(new BlockPos(clamped.maxX, clamped.maxY, clamped.maxZ));
+                    }
+                }
+            }
+        }
+
+        result.setSelectedSubRegionBox(null);
+        return result;
     }
 
     public void pasteToWorld()
     {
-        if (this.currentPlacement != null)
+        final SchematicPlacement placement = this.currentPlacement;
+
+        if (placement != null)
         {
             MinecraftClient mc = MinecraftClient.getInstance();
 
@@ -242,18 +330,107 @@ public class SchematicProject
                 return;
             }
 
-            this.cacheCurrentAreaFromPlacement();
-
-            ToolUtils.deleteSelectionVolumes(this.lastSeenArea, true, () ->
+            if (DataManager.getSchematicPlacementManager().getAllSchematicsPlacements().contains(placement) == false)
             {
-                DataManager.getSchematicPlacementManager().pastePlacementToWorld(this.currentPlacement, false, mc);
+                InfoUtils.showGuiOrInGameMessage(MessageType.ERROR, "Cannot paste schematic '%s': placement is no longer registered.", placement.getName());
+                return;
+            }
+
+            if (placement.isEnabled() == false)
+            {
+                InfoUtils.showGuiOrInGameMessage(MessageType.ERROR, "Cannot paste schematic '%s': placement is disabled.", placement.getName());
+                return;
+            }
+
+            LitematicaSchematic schematic = placement.getSchematic();
+
+            if (schematic == null || schematic.hasIncompleteRegions())
+            {
+                String name = schematic != null ? schematic.getMetadata().getName() : placement.getName();
+                InfoUtils.showGuiOrInGameMessage(MessageType.ERROR, "Cannot paste schematic '%s': one or more sub-regions are missing or incomplete.", name);
+                return;
+            }
+
+            final SchematicPlacementBounds.PasteOperationMode mode = SchematicPlacementBounds.resolvePasteMode(
+                    Configs.Generic.PASTE_TO_MCFUNCTION.getBooleanValue(),
+                    mc.isIntegratedServerRunning());
+            final LayerRange frozenRange = TaskPasteSchematicPerChunkBase.copyLayerRange(DataManager.getRenderLayerRange());
+            final SchematicPlacement placementSnapshot = DataManager.getSchematicPlacementManager().createDetachedSnapshot(placement);
+
+            if (SchematicPlacementBounds.shouldDeleteBeforeProjectPaste(mode) == false)
+            {
+                // Route .mcfunction export straight through pastePlacementToWorld with zero live-world deletion.
+                DataManager.getSchematicPlacementManager().pastePlacementToWorld(placementSnapshot, false, true, frozenRange, mode, mc);
+                return;
+            }
+
+            if (mc.world == null)
+            {
+                return;
+            }
+
+            final AreaSelection areaSnapshot = AreaSelection.fromPlacement(placementSnapshot);
+            final AreaSelection clampedAreaSnapshot = clampAreaSelection(areaSnapshot, frozenRange, mc.world);
+
+            if (clampedAreaSnapshot.getAllSubRegionBoxes().isEmpty() ||
+                ToolUtils.hasNonEmptyClampedBox(areaSnapshot, frozenRange, mc.world) == false)
+            {
+                InfoUtils.showGuiOrInGameMessage(MessageType.ERROR, "Selection is outside the current layer range or world height");
+                return;
+            }
+
+            ToolUtils.deleteSelectionVolumes(areaSnapshot, true, frozenRange, () ->
+            {
+                if (mc.player == null || EntityUtils.isCreativeMode(mc.player) == false)
+                {
+                    InfoUtils.showGuiOrInGameMessage(MessageType.ERROR, "litematica.error.generic.creative_mode_only");
+                    return;
+                }
+
+                if (mode == SchematicPlacementBounds.PasteOperationMode.DIRECT_PASTE)
+                {
+                    if (mc.isIntegratedServerRunning() == false)
+                    {
+                        InfoUtils.showGuiOrInGameMessage(MessageType.ERROR, "litematica.message.error.schematic_paste_failed");
+                        return;
+                    }
+
+                    TaskPasteSchematicPerChunkBase task = new TaskPasteSchematicPerChunkDirect(
+                            Collections.singletonList(placementSnapshot), frozenRange, false);
+                    TaskScheduler.getInstanceServer().scheduleTask(task, Configs.Generic.COMMAND_TASK_INTERVAL.getIntegerValue());
+                    SchematicProject.this.recordLastSeenArea(clampedAreaSnapshot);
+                    InfoUtils.showGuiOrActionBarMessage(MessageType.INFO, "litematica.message.scheduled_task_added");
+                }
+                else
+                {
+                    if (placementMatchesSnapshot(SchematicProject.this.currentPlacement, placementSnapshot) == false)
+                    {
+                        InfoUtils.showGuiOrInGameMessage(MessageType.ERROR, "Project changed during deletion; aborting command paste to prevent pasting wrong blocks.");
+                        return;
+                    }
+
+                    TaskPasteSchematicPerChunkBase task = new TaskPasteSchematicPerChunkCommand(
+                            Collections.singletonList(placementSnapshot), frozenRange, false);
+                    TaskScheduler.getInstanceClient().scheduleTask(task, Configs.Generic.COMMAND_TASK_INTERVAL.getIntegerValue());
+                    SchematicProject.this.recordLastSeenArea(clampedAreaSnapshot);
+                    InfoUtils.showGuiOrActionBarMessage(MessageType.INFO, "litematica.message.scheduled_task_added");
+                }
             }, mc);
         }
     }
 
     public void deleteLastSeenArea(MinecraftClient mc)
     {
-        ToolUtils.deleteSelectionVolumes(this.lastSeenArea, true, mc);
+        final AreaSelection target = this.lastSeenArea;
+
+        ToolUtils.deleteSelectionVolumes(target, true, () ->
+        {
+            if (this.lastSeenArea == target)
+            {
+                this.lastSeenArea = null;
+                this.dirty = true;
+            }
+        }, mc);
     }
 
     public void removeCurrentPlacement()
@@ -261,14 +438,99 @@ public class SchematicProject
         if (this.currentPlacement != null)
         {
             DataManager.getSchematicPlacementManager().removeSchematicPlacement(this.currentPlacement);
+            this.currentPlacement = null;
         }
+    }
+
+    private void recordLastSeenArea(AreaSelection clampedAreaSnapshot)
+    {
+        if (areaEncloses(this.lastSeenArea, clampedAreaSnapshot) == false)
+        {
+            this.lastSeenArea = clampedAreaSnapshot;
+        }
+
+        this.dirty = true;
+    }
+
+    private static boolean areaEncloses(@Nullable AreaSelection outer, AreaSelection inner)
+    {
+        if (outer == null || outer.getAllSubRegionBoxes().isEmpty() || inner.getAllSubRegionBoxes().isEmpty())
+        {
+            return false;
+        }
+
+        for (Box innerBox : inner.getAllSubRegionBoxes())
+        {
+            if (innerBox == null || innerBox.getPos1() == null || innerBox.getPos2() == null)
+            {
+                return false;
+            }
+
+            fi.dy.masa.malilib.util.IntBoundingBox innerBb = fi.dy.masa.litematica.util.PositionUtils.toIntBoundingBox(innerBox);
+            boolean covered = false;
+
+            for (Box outerBox : outer.getAllSubRegionBoxes())
+            {
+                if (outerBox == null || outerBox.getPos1() == null || outerBox.getPos2() == null)
+                {
+                    continue;
+                }
+
+                fi.dy.masa.malilib.util.IntBoundingBox outerBb = fi.dy.masa.litematica.util.PositionUtils.toIntBoundingBox(outerBox);
+
+                if (outerBb.minX <= innerBb.minX && outerBb.maxX >= innerBb.maxX &&
+                    outerBb.minY <= innerBb.minY && outerBb.maxY >= innerBb.maxY &&
+                    outerBb.minZ <= innerBb.minZ && outerBb.maxZ >= innerBb.maxZ)
+                {
+                    covered = true;
+                    break;
+                }
+            }
+
+            if (covered == false)
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     public boolean cycleVersion(int amount)
     {
-        if (this.currentVersionId >= 0)
+        final int count = this.versions.size();
+
+        if (amount == 0 || count <= 0)
         {
-            return this.switchVersion(this.currentVersionId + amount, true);
+            return false;
+        }
+
+        int step = amount < 0 ? -1 : 1;
+        int candidate = this.currentVersionId < 0
+                ? (amount < 0 ? count - 1 : 0)
+                : this.currentVersionId + amount;
+
+        for (int tried = 0; tried < count; ++tried)
+        {
+            if (candidate < 0 || candidate >= count)
+            {
+                break;
+            }
+
+            if (candidate == this.currentVersionId &&
+                this.currentPlacement != null &&
+                DataManager.getSchematicPlacementManager().getAllSchematicsPlacements().contains(this.currentPlacement))
+            {
+                candidate += step;
+                continue;
+            }
+
+            if (this.switchVersion(candidate, true))
+            {
+                return true;
+            }
+
+            candidate += step;
         }
 
         return false;
@@ -276,16 +538,19 @@ public class SchematicProject
 
     public boolean switchVersion(int version, boolean createPlacement)
     {
-        if (version != this.currentVersionId && version >= 0 && version < this.versions.size())
-        {
-            this.currentVersionId = version;
-            this.dirty = true;
+        boolean placementMissing = this.currentPlacement == null ||
+                DataManager.getSchematicPlacementManager().getAllSchematicsPlacements().contains(this.currentPlacement) == false;
+        boolean canRetrySame = createPlacement && placementMissing;
 
+        if ((version != this.currentVersionId || canRetrySame) && version >= 0 && version < this.versions.size())
+        {
             if (createPlacement)
             {
-                this.createAndAddPlacement();
+                return this.loadAndSwitchPlacement(version);
             }
 
+            this.currentVersionId = version;
+            this.dirty = true;
             return true;
         }
 
@@ -296,7 +561,7 @@ public class SchematicProject
     {
         int index = this.versions.indexOf(version);
 
-        if (index >= 0 && version != this.getCurrentVersion())
+        if (index >= 0)
         {
             return this.switchVersion(index, createPlacement);
         }
@@ -323,6 +588,13 @@ public class SchematicProject
 
             AreaSelection selection = this.getSelection();
             LitematicaSchematic schematic = LitematicaSchematic.createEmptySchematic(selection, author);
+
+            if (schematic == null)
+            {
+                InfoUtils.showGuiOrInGameMessage(MessageType.ERROR, "litematica.message.error.schematic_save_failed", fileName);
+                return false;
+            }
+
             schematic.getMetadata().setName(name);
             BlockPos areaOffset = selection.getEffectiveOrigin().subtract(this.origin);
             SaveCompletionListener listener = new SaveCompletionListener(name, fileName, areaOffset);
@@ -370,7 +642,6 @@ public class SchematicProject
         this.selection = new AreaSelection();
         this.selectionSimple = new AreaSelectionSimple(true);
         this.lastSeenArea = new AreaSelection();
-        this.lastCheckedOutVersion = -1;
         this.currentVersionId = -1;
         this.saveInProgress = false;
     }
@@ -395,7 +666,7 @@ public class SchematicProject
         obj.add("current_version_id", new JsonPrimitive(this.currentVersionId));
         obj.add("selection_normal", this.selection.toJson());
         obj.add("selection_simple", this.selectionSimple.toJson());
-        obj.add("last_seen_area", this.lastSeenArea.toJson());
+        obj.add("last_seen_area", (this.lastSeenArea != null ? this.lastSeenArea : new AreaSelection()).toJson());
         obj.add("selection_mode", new JsonPrimitive(this.selectionMode.name()));
 
         JsonArray arr = new JsonArray();
@@ -477,7 +748,10 @@ public class SchematicProject
                 }
             }
 
-            project.switchVersion(id, createPlacement);
+            if (id >= 0 && project.switchVersion(id, createPlacement) == false)
+            {
+                project.currentVersionId = id;
+            }
 
             project.dirty = false;
 
@@ -553,12 +827,40 @@ public class SchematicProject
             }
         }
 
+        @Override
+        public void onTaskAborted()
+        {
+            MinecraftClient mc = MinecraftClient.getInstance();
+
+            if (mc.isOnThread())
+            {
+                this.abortSave();
+            }
+            else
+            {
+                mc.execute(this::abortSave);
+            }
+        }
+
+        private void abortSave()
+        {
+            SchematicProject.this.saveInProgress = false;
+
+            if (GuiUtils.getCurrentScreen() instanceof ICompletionListener)
+            {
+                ((ICompletionListener) GuiUtils.getCurrentScreen()).onTaskAborted();
+            }
+        }
+
         private void saveVersion()
         {
             SchematicVersion version = new SchematicVersion(this.name, this.fileName, this.areaOffset, this.version, System.currentTimeMillis());
             SchematicProject.this.versions.add(version);
-            SchematicProject.this.switchVersion(SchematicProject.this.versions.size() - 1, true);
-            SchematicProject.this.cacheCurrentAreaFromPlacement();
+            SchematicProject.this.dirty = true;
+            if (SchematicProject.this.switchVersion(SchematicProject.this.versions.size() - 1, true))
+            {
+                SchematicProject.this.cacheCurrentAreaFromPlacement();
+            }
             SchematicProject.this.saveInProgress = false;
 
             if (GuiUtils.getCurrentScreen() instanceof ICompletionListener)

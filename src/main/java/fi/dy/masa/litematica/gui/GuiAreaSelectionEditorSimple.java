@@ -31,31 +31,36 @@ public class GuiAreaSelectionEditorSimple extends GuiAreaSelectionEditorNormal
         }
     }
 
-    @Override
-    protected int addSubRegionFields(int x, int y)
+    protected int addBoxNameAndCornerInputs(int x, int y, boolean enableOriginToggle)
     {
-        x = 12;
         String label = StringUtils.translate("litematica.gui.label.area_editor.box_name");
         this.addLabel(x, y, -1, 16, 0xFFFFFFFF, label);
         y += 13;
 
-        boolean currentlyOn = this.selection.getExplicitOrigin() != null;
-        this.createButtonOnOff(this.xOrigin, 24, -1, currentlyOn, ButtonListener.Type.TOGGLE_ORIGIN_ENABLED);
+        if (enableOriginToggle)
+        {
+            boolean currentlyOn = this.selection.getExplicitOrigin() != null;
+            this.createButtonOnOff(this.xOrigin, 24, -1, currentlyOn, ButtonListener.Type.TOGGLE_ORIGIN_ENABLED);
+        }
 
         int width = 202;
         this.textFieldBoxName = new GuiTextFieldGeneric(x, y + 2, width, 16, this.textRenderer);
         this.textFieldBoxName.setText(this.getBox().getName());
         this.addTextField(this.textFieldBoxName, new TextFieldListenerDummy());
         this.createButton(x + width + 4, y, -1, ButtonListener.Type.SET_BOX_NAME);
-        y += 20;
+        return y + 20;
+    }
 
+    @Override
+    protected int addSubRegionFields(int x, int y)
+    {
         x = 12;
-        width = 68;
+        y = this.addBoxNameAndCornerInputs(x, y, true);
 
-        int nextY = 0;
+        int width = 68;
         this.createCoordinateInputs(x, y, width, Corner.CORNER_1);
         x += width + 42;
-        nextY = this.createCoordinateInputs(x, y, width, Corner.CORNER_2);
+        int nextY = this.createCoordinateInputs(x, y, width, Corner.CORNER_2);
         this.createButton(x + 10, nextY, -1, ButtonListener.Type.ANALYZE_AREA);
         x += width + 42;
 
@@ -65,7 +70,7 @@ public class GuiAreaSelectionEditorSimple extends GuiAreaSelectionEditorNormal
             this.createCoordinateInputs(x, y, width, Corner.NONE);
         }
 
-        x = this.createButton(22, nextY, -1, ButtonListener.Type.CREATE_SCHEMATIC) + 26;
+        this.createButton(22, nextY, -1, ButtonListener.Type.CREATE_SCHEMATIC);
 
         this.addRenderingDisabledWarning(250, 48);
 

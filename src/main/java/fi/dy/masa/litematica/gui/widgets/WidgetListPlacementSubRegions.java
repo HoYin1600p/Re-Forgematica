@@ -2,31 +2,22 @@ package fi.dy.masa.litematica.gui.widgets;
 
 import com.google.common.collect.ImmutableList;
 import fi.dy.masa.litematica.gui.GuiPlacementConfiguration;
-import fi.dy.masa.litematica.gui.Icons;
 import fi.dy.masa.litematica.schematic.placement.SubRegionPlacement;
-import fi.dy.masa.malilib.gui.LeftRight;
-import fi.dy.masa.malilib.gui.widgets.WidgetListBase;
-import fi.dy.masa.malilib.gui.widgets.WidgetSearchBar;
 import fi.dy.masa.malilib.util.AlphaNumComparator;
 
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.List;
 
-public class WidgetListPlacementSubRegions extends WidgetListBase<SubRegionPlacement, WidgetPlacementSubRegion>
+public class WidgetListPlacementSubRegions extends WidgetListSearchBase<SubRegionPlacement, WidgetPlacementSubRegion>
 {
     private final GuiPlacementConfiguration parent;
 
     public WidgetListPlacementSubRegions(int x, int y, int width, int height, GuiPlacementConfiguration parent)
     {
-        super(x, y, width, height, parent);
+        super(x, y, width, height, parent, true);
 
         this.parent = parent;
-        this.browserEntryHeight = 22;
-        this.widgetSearchBar = new WidgetSearchBar(x + 2, y + 4, width - 14, 14, 0, Icons.FILE_ICON_SEARCH, LeftRight.LEFT);
-        //this.widgetSearchBar.setSearchOpen(true);
-        this.browserEntriesOffsetY = this.widgetSearchBar.getHeight() + 3;
-        this.shouldSortList = true;
     }
 
     public GuiPlacementConfiguration getParentGui()

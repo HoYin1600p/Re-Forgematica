@@ -1,10 +1,24 @@
 package fi.dy.masa.litematica.materials;
 
 import com.google.common.collect.ImmutableList;
+import fi.dy.masa.litematica.Litematica;
+import fi.dy.masa.litematica.util.ItemUtils;
 import fi.dy.masa.litematica.util.WorldUtils;
 import fi.dy.masa.litematica.world.SchematicWorldHandler;
 import fi.dy.masa.litematica.world.WorldSchematic;
-import net.minecraft.block.*;
+import net.minecraft.block.BedBlock;
+import net.minecraft.block.Block;
+import net.minecraft.block.BlockState;
+import net.minecraft.block.Blocks;
+import net.minecraft.block.CandleBlock;
+import net.minecraft.block.DoorBlock;
+import net.minecraft.block.FlowerPotBlock;
+import net.minecraft.block.FluidBlock;
+import net.minecraft.block.SeaPickleBlock;
+import net.minecraft.block.SlabBlock;
+import net.minecraft.block.SnowBlock;
+import net.minecraft.block.TallPlantBlock;
+import net.minecraft.block.TurtleEggBlock;
 import net.minecraft.block.enums.BedPart;
 import net.minecraft.block.enums.DoubleBlockHalf;
 import net.minecraft.block.enums.SlabType;
@@ -16,6 +30,8 @@ import net.minecraft.world.World;
 
 import javax.annotation.Nullable;
 import java.util.IdentityHashMap;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 public class MaterialCache
 {
@@ -23,15 +39,14 @@ public class MaterialCache
 
     protected final IdentityHashMap<BlockState, ItemStack> buildItemsForStates = new IdentityHashMap<>();
     protected final IdentityHashMap<BlockState, ItemStack> displayItemsForStates = new IdentityHashMap<>();
-    protected final WorldSchematic tempWorld;
+    private final Set<Block> warnedPickStackBlocks = ConcurrentHashMap.newKeySet();
+    @Nullable
+    protected WorldSchematic tempWorld;
     protected final BlockPos checkPos;
 
     private MaterialCache()
     {
-        this.tempWorld = SchematicWorldHandler.createSchematicWorld();
         this.checkPos = new BlockPos(8, 0, 8);
-
-        WorldUtils.loadChunksSchematicWorld(this.tempWorld, this.checkPos, new Vec3i(1, 1, 1));
     }
 
     public static MaterialCache getInstance()
@@ -45,13 +60,81 @@ public class MaterialCache
         this.displayItemsForStates.clear();
     }
 
-    public ItemStack getRequiredBuildItemForState(BlockState state)
+    public void clearTempWorld()
     {
-        return this.getRequiredBuildItemForState(state, this.tempWorld, this.checkPos);
+        this.buildItemsForStates.clear();
+        this.warnedPickStackBlocks.clear();
+        ItemUtils.clearPickStackWarnings();
+
+        WorldSchematic oldWorld = this.tempWorld;
+        this.tempWorld = null;
+
+        if (oldWorld != null)
+        {
+            try
+            {
+                oldWorld.getChunkManager().unloadAllChunks();
+            }
+            catch (Exception e)
+            {
+                Litematica.logger.warn("Failed to unload chunks from MaterialCache temporary world", e);
+            }
+        }
     }
 
-    public ItemStack getRequiredBuildItemForState(BlockState state, World world, BlockPos pos)
+    @Nullable
+    protected WorldSchematic getOrCreateTempWorld()
     {
+        if (this.tempWorld == null)
+        {
+            WorldSchematic created = SchematicWorldHandler.createSchematicWorld();
+
+            if (created != null)
+            {
+                WorldUtils.loadChunksSchematicWorld(created, this.clampPosToWorld(created, this.checkPos), new Vec3i(1, 1, 1));
+                this.tempWorld = created;
+            }
+        }
+
+        return this.tempWorld;
+    }
+
+    private BlockPos clampPosToWorld(World world, BlockPos pos)
+    {
+        if (pos.getY() >= world.getBottomY() && pos.getY() < world.getTopY())
+        {
+            return pos;
+        }
+
+        return new BlockPos(pos.getX(), world.getBottomY(), pos.getZ());
+    }
+
+    public ItemStack getRequiredBuildItemForState(BlockState state)
+    {
+        ItemStack stack = this.buildItemsForStates.get(state);
+
+        if (stack != null)
+        {
+            return stack.copy();
+        }
+
+        return this.getRequiredBuildItemForState(state, this.getOrCreateTempWorld(), this.checkPos);
+    }
+
+    public static boolean shouldCacheBuildItem(boolean cacheable, boolean isTempWorld, boolean stackHasNbt)
+    {
+        return cacheable && (isTempWorld || stackHasNbt == false);
+    }
+
+    public ItemStack getRequiredBuildItemForState(BlockState state, @Nullable World world, BlockPos pos)
+    {
+        boolean isTempWorld = world != null && world == this.tempWorld;
+
+        if (isTempWorld == false && world != null && pos != null && world.getBlockEntity(pos) != null)
+        {
+            return this.getItemForStateFromWorld(state, world, pos, true);
+        }
+
         ItemStack stack = this.buildItemsForStates.get(state);
 
         if (stack == null)
@@ -59,7 +142,7 @@ public class MaterialCache
             stack = this.getItemForStateFromWorld(state, world, pos, true);
         }
 
-        return stack;
+        return stack.copy();
     }
 
     public ItemStack getItemForDisplayNameForState(BlockState state)
@@ -68,20 +151,40 @@ public class MaterialCache
 
         if (stack == null)
         {
-            stack = this.getItemForStateFromWorld(state, this.tempWorld, this.checkPos, false);
+            stack = this.getItemForStateFromWorld(state, this.getOrCreateTempWorld(), this.checkPos, false);
         }
 
-        return stack;
+        return stack.copy();
     }
 
-    protected ItemStack getItemForStateFromWorld(BlockState state, World world, BlockPos pos, boolean isBuildItem)
+    protected ItemStack getItemForStateFromWorld(BlockState state, @Nullable World world, BlockPos pos, boolean isBuildItem)
     {
         ItemStack stack = isBuildItem ? this.getStateToItemOverride(state) : null;
+        boolean cacheable = true;
 
         if (stack == null)
         {
-            world.setBlockState(pos, state, 0x14);
-            stack = state.getBlock().getPickStack(world, pos, state);
+            if (world == null || pos == null)
+            {
+                return ItemStack.EMPTY;
+            }
+
+            BlockPos checkPos = this.clampPosToWorld(world, pos);
+
+            try
+            {
+                world.setBlockState(checkPos, state, 0x14);
+                stack = state.getBlock().getPickStack(world, checkPos, state);
+            }
+            catch (Exception e)
+            {
+                if (this.warnedPickStackBlocks.add(state.getBlock()))
+                {
+                    Litematica.logger.warn("Failed to resolve item stack for block state {}", state, e);
+                }
+                stack = ItemStack.EMPTY;
+                cacheable = false;
+            }
         }
 
         if (stack == null || stack.isEmpty())
@@ -90,19 +193,25 @@ public class MaterialCache
         }
         else
         {
+            stack = stack.copy();
             this.overrideStackSize(state, stack);
         }
 
-        if (isBuildItem)
+        boolean isTempWorld = world != null && world == this.tempWorld;
+
+        if (isBuildItem ? shouldCacheBuildItem(cacheable, isTempWorld, stack.hasNbt()) : cacheable)
         {
-            this.buildItemsForStates.put(state, stack);
-        }
-        else
-        {
-            this.displayItemsForStates.put(state, stack);
+            if (isBuildItem)
+            {
+                this.buildItemsForStates.put(state, stack);
+            }
+            else
+            {
+                this.displayItemsForStates.put(state, stack);
+            }
         }
 
-        return stack;
+        return stack.copy();
     }
 
     public boolean requiresMultipleItems(BlockState state)
@@ -113,16 +222,45 @@ public class MaterialCache
 
     public ImmutableList<ItemStack> getItems(BlockState state)
     {
-        return this.getItems(state, this.tempWorld, this.checkPos);
+        if (!this.requiresMultipleItems(state))
+        {
+            return ImmutableList.of(this.getRequiredBuildItemForState(state));
+        }
+
+        return this.getItems(state, this.getOrCreateTempWorld(), this.checkPos);
     }
 
-    public ImmutableList<ItemStack> getItems(BlockState state, World world, BlockPos pos)
+    public ImmutableList<ItemStack> getItems(BlockState state, @Nullable World world, BlockPos pos)
     {
         Block block = state.getBlock();
 
         if (block instanceof FlowerPotBlock && block != Blocks.FLOWER_POT)
         {
-            return ImmutableList.of(new ItemStack(Blocks.FLOWER_POT), block.getPickStack(world, pos, state));
+            if (world == null || pos == null)
+            {
+                return ImmutableList.of(new ItemStack(Blocks.FLOWER_POT));
+            }
+
+            BlockPos checkPos = this.clampPosToWorld(world, pos);
+
+            try
+            {
+                ItemStack content = block.getPickStack(world, checkPos, state);
+
+                if (content != null && !content.isEmpty())
+                {
+                    return ImmutableList.of(new ItemStack(Blocks.FLOWER_POT), content.copy());
+                }
+            }
+            catch (Exception e)
+            {
+                if (this.warnedPickStackBlocks.add(block))
+                {
+                    Litematica.logger.warn("Failed to resolve flower pot contents for block state {}", state, e);
+                }
+            }
+
+            return ImmutableList.of(new ItemStack(Blocks.FLOWER_POT));
         }
 
         return ImmutableList.of(this.getRequiredBuildItemForState(state, world, pos));

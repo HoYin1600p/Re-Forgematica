@@ -24,26 +24,14 @@ import fi.dy.masa.malilib.util.StringUtils;
 import javax.annotation.Nullable;
 import java.io.File;
 
-public class GuiSchematicProjectsBrowser extends GuiListBase<DirectoryEntry, WidgetDirectoryEntry, WidgetSchematicProjectBrowser>
+public class GuiSchematicProjectsBrowser extends GuiLitematicaListBase<DirectoryEntry, WidgetDirectoryEntry, WidgetSchematicProjectBrowser>
                                         implements ISelectionListener<DirectoryEntry>
 {
     public GuiSchematicProjectsBrowser()
     {
-        super(10, 30);
+        super(10, 30, 20, 58);
 
         this.title = StringUtils.translate("litematica.gui.title.schematic_projects_browser");
-    }
-
-    @Override
-    protected int getBrowserWidth()
-    {
-        return this.width - 20;
-    }
-
-    @Override
-    protected int getBrowserHeight()
-    {
-        return this.height - 58;
     }
 
     @Override
@@ -63,50 +51,24 @@ public class GuiSchematicProjectsBrowser extends GuiListBase<DirectoryEntry, Wid
 
         if (project != null)
         {
-            x += this.createButton(x, y, false, ButtonListener.Type.OPEN_MANAGER_GUI);
+            x += this.addHoverButton(x, y, false, ButtonListener.Type.OPEN_MANAGER_GUI, new ButtonListener(ButtonListener.Type.OPEN_MANAGER_GUI, this));
         }
 
-        x += this.createButton(x, y, false, ButtonListener.Type.CREATE_PROJECT);
+        x += this.addHoverButton(x, y, false, ButtonListener.Type.CREATE_PROJECT, new ButtonListener(ButtonListener.Type.CREATE_PROJECT, this));
 
         DirectoryEntry selected = this.getListWidget().getLastSelectedEntry();
 
         if (selected != null && FileType.fromFile(selected.getFullPath()) == FileType.JSON)
         {
-            x += this.createButton(x, y, false, ButtonListener.Type.LOAD_PROJECT);
+            x += this.addHoverButton(x, y, false, ButtonListener.Type.LOAD_PROJECT, new ButtonListener(ButtonListener.Type.LOAD_PROJECT, this));
         }
 
         if (project != null)
         {
-            x += this.createButton(x, y, false, ButtonListener.Type.CLOSE_PROJECT);
+            x += this.addHoverButton(x, y, false, ButtonListener.Type.CLOSE_PROJECT, new ButtonListener(ButtonListener.Type.CLOSE_PROJECT, this));
         }
 
-        ButtonListenerChangeMenu.ButtonType type = ButtonListenerChangeMenu.ButtonType.MAIN_MENU;
-        String label = StringUtils.translate(type.getLabelKey());
-        int buttonWidth = this.getStringWidth(label) + 20;
-        this.addButton(new ButtonGeneric(this.width - buttonWidth - 10, y, buttonWidth, 20, label), new ButtonListenerChangeMenu(type, null));
-    }
-
-    private int createButton(int x, int y, boolean rightAlign, ButtonListener.Type type)
-    {
-        ButtonGeneric button = new ButtonGeneric(x, y, -1, rightAlign, type.getTranslationKey());
-        String hover = type.getHoverText();
-
-        if (hover != null)
-        {
-            button.setHoverStrings(hover);
-        }
-
-        this.addButton(button, new ButtonListener(type, this));
-
-        return button.getWidth() + 2;
-    }
-
-    private void reCreateGuiElements()
-    {
-        this.clearButtons();
-        this.clearWidgets();
-
-        this.createElements();
+        GuiNavigationHelper.addMainMenuButton(this.width, y, 20, 10, null, this::getStringWidth, this::addButton);
     }
 
     @Override
@@ -119,7 +81,7 @@ public class GuiSchematicProjectsBrowser extends GuiListBase<DirectoryEntry, Wid
     @Override
     public void onSelectionChange(@Nullable DirectoryEntry entry)
     {
-        this.reCreateGuiElements();
+        this.reCreateGuiElements(this::createElements);
     }
 
     @Override
@@ -176,7 +138,7 @@ public class GuiSchematicProjectsBrowser extends GuiListBase<DirectoryEntry, Wid
             else if (this.type == Type.CLOSE_PROJECT)
             {
                 DataManager.getSchematicProjectsManager().closeCurrentProject();
-                this.gui.reCreateGuiElements();
+                this.gui.reCreateGuiElements(this.gui::createElements);
             }
             else if (this.type == Type.OPEN_MANAGER_GUI)
             {
@@ -190,7 +152,7 @@ public class GuiSchematicProjectsBrowser extends GuiListBase<DirectoryEntry, Wid
             }
         }
 
-        public enum Type
+        public enum Type implements GuiNavigationHelper.GuiButtonType
         {
             OPEN_MANAGER_GUI    ("litematica.gui.button.schematic_projects.open_manager_gui"),
             LOAD_PROJECT        ("litematica.gui.button.schematic_projects.load_project"),
@@ -198,29 +160,16 @@ public class GuiSchematicProjectsBrowser extends GuiListBase<DirectoryEntry, Wid
             CLOSE_PROJECT       ("litematica.gui.button.schematic_projects.close_project");
 
             private final String translationKey;
-            @Nullable
-            private final String hoverText;
 
-            private Type(String label)
-            {
-                this(label, null);
-            }
-
-            private Type(String translationKey, String hoverText)
+            private Type(String translationKey)
             {
                 this.translationKey = translationKey;
-                this.hoverText = hoverText;
             }
 
+            @Override
             public String getTranslationKey()
             {
                 return this.translationKey;
-            }
-
-            @Nullable
-            public String getHoverText()
-            {
-                return this.hoverText != null ? StringUtils.translate(this.hoverText) : null;
             }
         }
     }

@@ -8,7 +8,6 @@ import fi.dy.masa.litematica.util.QuarkRotationCompat;
 import fi.dy.masa.litematica.util.SchematicPrinter;
 import fi.dy.masa.litematica.util.SophisticatedBackpacksCompat;
 import fi.dy.masa.litematica.util.WorldUtils;
-import fi.dy.masa.litematica.util.NetworkServerStorageScope;
 import fi.dy.masa.litematica.world.SchematicWorldHandler;
 import fi.dy.masa.malilib.interfaces.IClientTickHandler;
 import fi.dy.masa.malilib.util.EntityUtils;
@@ -24,7 +23,6 @@ public class ClientTickHandler implements IClientTickHandler
             if (SchematicWorldHandler.getSchematicWorld() == null)
             {
                 SchematicWorldHandler.recreateSchematicWorld(false, mc.world);
-                NetworkServerStorageScope.onWorldLoadPost(mc.world);
                 DataManager.load();
                 SchematicConversionMaps.computeMaps();
             }
@@ -48,6 +46,13 @@ public class ClientTickHandler implements IClientTickHandler
 
             DataManager.getSchematicPlacementManager().processQueuedChunks();
             TaskScheduler.getInstanceClient().runTasks();
+        }
+        else
+        {
+            SophisticatedBackpacksCompat.resetSessionState();
+            QuarkRotationCompat.resetSessionState();
+            SchematicPrinter.resetSessionState();
+            WorldUtils.clearEasyPlacePositions();
         }
     }
 }

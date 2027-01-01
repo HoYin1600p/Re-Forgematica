@@ -28,14 +28,14 @@ import java.io.File;
 import java.util.ArrayList;
 import java.util.Collections;
 
-public class GuiMaterialList extends GuiListBase<MaterialListEntry, WidgetMaterialListEntry, WidgetListMaterialList>
+public class GuiMaterialList extends GuiLitematicaListBase<MaterialListEntry, WidgetMaterialListEntry, WidgetListMaterialList>
                              implements ICompletionListener
 {
     private final MaterialListBase materialList;
 
     public GuiMaterialList(MaterialListBase materialList)
     {
-        super(10, 44);
+        super(10, 44, 20, 80);
 
         this.materialList = materialList;
         this.materialList.setCompletionListener(this);
@@ -53,18 +53,6 @@ public class GuiMaterialList extends GuiListBase<MaterialListEntry, WidgetMateri
     }
 
     @Override
-    protected int getBrowserWidth()
-    {
-        return this.width - 20;
-    }
-
-    @Override
-    protected int getBrowserHeight()
-    {
-        return this.height - 80;
-    }
-
-    @Override
     public void initGui()
     {
         super.initGui();
@@ -73,9 +61,6 @@ public class GuiMaterialList extends GuiListBase<MaterialListEntry, WidgetMateri
 
         int x = 12;
         int y = 24;
-        int buttonWidth;
-        String label;
-        ButtonGeneric button;
 
         String str = StringUtils.translate("litematica.gui.label.material_list.multiplier");
         int w = this.getStringWidth(str);
@@ -108,15 +93,8 @@ public class GuiMaterialList extends GuiListBase<MaterialListEntry, WidgetMateri
         x += this.createButton(x, y, -1, ButtonListener.Type.CLEAR_IGNORED) + gap;
         x += this.createButton(x, y, -1, ButtonListener.Type.CLEAR_CACHE) + gap;
         x += this.createButton(x, y, -1, ButtonListener.Type.WRITE_TO_FILE) + gap;
-        y += 22;
 
-        y = this.height - 36;
-        ButtonListenerChangeMenu.ButtonType type = ButtonListenerChangeMenu.ButtonType.MAIN_MENU;
-        label = StringUtils.translate(type.getLabelKey());
-        buttonWidth = this.getStringWidth(label) + 20;
-        x = this.width - buttonWidth - 10;
-        button = new ButtonGeneric(x, y, buttonWidth, 20, label);
-        this.addButton(button, new ButtonListenerChangeMenu(type, this.getParent()));
+        GuiNavigationHelper.addMainMenuButton(this.width, this.height - 36, 20, 10, this.getParent(), this::getStringWidth, this::addButton);
 
         // Progress: Done xx % / Missing xx % / Wrong xx %
         long total = this.materialList.getCountTotal();
@@ -198,9 +176,9 @@ public class GuiMaterialList extends GuiListBase<MaterialListEntry, WidgetMateri
 
     private int createButtonOnOff(int x, int y, int width, boolean isCurrentlyOn, ButtonListener.Type type)
     {
-        ButtonOnOff button = new ButtonOnOff(x, y, width, false, type.getTranslationKey(), isCurrentlyOn);
-        this.addButton(button, new ButtonListener(type, this));
-        return button.getWidth();
+        return GuiNavigationHelper.addOnOffButton(
+                x, y, width, false, type.getTranslationKey(), isCurrentlyOn, null,
+                new ButtonListener(type, this), this::addButton);
     }
 
     public MaterialListBase getMaterialList()
@@ -330,7 +308,7 @@ public class GuiMaterialList extends GuiListBase<MaterialListEntry, WidgetMateri
             return dump;
         }
 
-        public enum Type
+        public enum Type implements GuiNavigationHelper.GuiButtonType
         {
             REFRESH_LIST        ("litematica.gui.button.material_list.refresh_list"),
             LIST_TYPE           ("litematica.gui.button.material_list.list_type"),
@@ -347,14 +325,10 @@ public class GuiMaterialList extends GuiListBase<MaterialListEntry, WidgetMateri
                 this.translationKey = translationKey;
             }
 
+            @Override
             public String getTranslationKey()
             {
                 return this.translationKey;
-            }
-
-            public String getDisplayName(Object... args)
-            {
-                return StringUtils.translate(this.translationKey, args);
             }
         }
     }

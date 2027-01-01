@@ -31,25 +31,12 @@ public class GuiAreaSelectionEditorSubRegion extends GuiAreaSelectionEditorSimpl
     protected int addSubRegionFields(int x, int y)
     {
         x = 12;
-        y = 24;
-        String label = StringUtils.translate("litematica.gui.label.area_editor.box_name");
-        this.addLabel(x, y, -1, 16, 0xFFFFFFFF, label);
-        y += 13;
+        y = this.addBoxNameAndCornerInputs(x, 24, false);
 
-        int width = 202;
-        this.textFieldBoxName = new GuiTextFieldGeneric(x, y + 2, width, 16, this.textRenderer);
-        this.textFieldBoxName.setText(this.getBox().getName());
-        this.addTextField(this.textFieldBoxName, new TextFieldListenerDummy());
-        this.createButton(x + width + 4, y, -1, ButtonListener.Type.SET_BOX_NAME);
-        y += 20;
-
-        x = 12;
-        width = 68;
-
+        int width = 68;
         this.createCoordinateInputs(x, y, width, Corner.CORNER_1);
         x += width + 42;
         this.createCoordinateInputs(x, y, width, Corner.CORNER_2);
-        x += width + 42;
 
         return y;
     }

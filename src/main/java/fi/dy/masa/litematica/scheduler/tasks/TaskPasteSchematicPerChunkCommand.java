@@ -1,13 +1,17 @@
 package fi.dy.masa.litematica.scheduler.tasks;
 
 import com.google.common.collect.Queues;
+import fi.dy.masa.litematica.Litematica;
 import fi.dy.masa.litematica.config.Configs;
 import fi.dy.masa.litematica.data.DataManager;
 import fi.dy.masa.litematica.render.infohud.InfoHud;
 import fi.dy.masa.litematica.schematic.placement.SchematicPlacement;
+import fi.dy.masa.litematica.util.AreaMovePreflight;
 import fi.dy.masa.litematica.util.EntityUtils;
+import fi.dy.masa.litematica.util.NetworkServerStorageScope;
 import fi.dy.masa.litematica.util.PasteNbtBehavior;
 import fi.dy.masa.litematica.util.ReplaceBehavior;
+import fi.dy.masa.litematica.util.SchematicPlacementBounds;
 import fi.dy.masa.litematica.world.ChunkSchematic;
 import fi.dy.masa.malilib.gui.Message.MessageType;
 import fi.dy.masa.malilib.util.InfoUtils;
@@ -26,6 +30,7 @@ import net.minecraft.entity.decoration.ItemFrameEntity;
 import net.minecraft.item.ItemStack;
 import net.minecraft.item.SkullItem;
 import net.minecraft.nbt.NbtCompound;
+import net.minecraft.util.ActionResult;
 import net.minecraft.util.Hand;
 import net.minecraft.util.Identifier;
 import net.minecraft.util.hit.BlockHitResult;
@@ -44,6 +49,9 @@ public class TaskPasteSchematicPerChunkCommand extends TaskPasteSchematicPerChun
     protected final Queue<String> queuedCommands = Queues.newArrayDeque();
     protected final Long2LongOpenHashMap placedPositionTimestamps = new Long2LongOpenHashMap();
     protected final LongArrayList fillVolumes = new LongArrayList();
+    protected final Set<Entity> emittedEntities = Collections.newSetFromMap(new IdentityHashMap<>());
+    protected final Set<BlockPos> reservedTempPositions = new HashSet<>();
+    private final Map<String, BlockPos> tempCleanupTargets = new HashMap<>();
     protected final BlockPos.Mutable mutablePos = new BlockPos.Mutable();
     protected final PasteNbtBehavior nbtBehavior;
     protected final String cloneCommand;
@@ -52,7 +60,49 @@ public class TaskPasteSchematicPerChunkCommand extends TaskPasteSchematicPerChun
     protected final String summonCommand;
     protected final int maxBoxVolume;
     protected final boolean useFillCommand;
-    protected final boolean useWorldEdit;
+    protected boolean useWorldEdit;
+    private static final int MAX_NO_SPACE_WAIT_TICKS = 200;
+    private final long startServerJoinGeneration;
+    private final List<AreaMovePreflight.IntBox> clearedSourceBoxes;
+    private boolean worldEditNeighborsDisabled;
+    private boolean permanentFailure;
+    private boolean waitingForStagingSpace;
+    private int noSpaceWaitTicks;
+    @Nullable private BlockPos pendingRetryBlockPos;
+    private long pendingRetryFillVolume;
+    private boolean hasPendingRetryFillVolume;
+    private ItemStack originalOffHandStack = ItemStack.EMPTY;
+    private ItemStack lastStagedOffHandStack = ItemStack.EMPTY;
+    private boolean savedOffHandStack;
+
+    private enum NbtStagingStatus
+    {
+        PLACED,
+        UNPICKABLE,
+        NO_SPACE,
+        FAILED
+    }
+
+    private static final class NbtStagingResult
+    {
+        static final NbtStagingResult UNPICKABLE = new NbtStagingResult(NbtStagingStatus.UNPICKABLE, null);
+        static final NbtStagingResult NO_SPACE = new NbtStagingResult(NbtStagingStatus.NO_SPACE, null);
+        static final NbtStagingResult FAILED = new NbtStagingResult(NbtStagingStatus.FAILED, null);
+
+        final NbtStagingStatus status;
+        @Nullable final BlockPos placementPos;
+
+        private NbtStagingResult(NbtStagingStatus status, @Nullable BlockPos placementPos)
+        {
+            this.status = status;
+            this.placementPos = placementPos;
+        }
+
+        static NbtStagingResult placed(BlockPos pos)
+        {
+            return new NbtStagingResult(NbtStagingStatus.PLACED, pos);
+        }
+    }
     protected int[][][] workArr;
     protected int sentFillCommands;
     protected int sentSetblockCommands;
@@ -61,16 +111,40 @@ public class TaskPasteSchematicPerChunkCommand extends TaskPasteSchematicPerChun
                                              LayerRange range,
                                              boolean changedBlocksOnly)
     {
-        super(placements, range, changedBlocksOnly);
+        this(placements, range, changedBlocksOnly,
+                (ReplaceBehavior) Configs.Generic.PASTE_REPLACE_BEHAVIOR.getOptionListValue());
+    }
 
+    public TaskPasteSchematicPerChunkCommand(Collection<SchematicPlacement> placements,
+                                             LayerRange range,
+                                             boolean changedBlocksOnly,
+                                             ReplaceBehavior replaceBehavior)
+    {
+        this(placements, range, changedBlocksOnly, replaceBehavior, Collections.emptyList());
+    }
+
+    public TaskPasteSchematicPerChunkCommand(Collection<SchematicPlacement> placements,
+                                             LayerRange range,
+                                             boolean changedBlocksOnly,
+                                             ReplaceBehavior replaceBehavior,
+                                             @Nullable List<AreaMovePreflight.IntBox> clearedSourceBoxes)
+    {
+        super(placements, range, changedBlocksOnly, replaceBehavior);
+
+        this.clearedSourceBoxes = (clearedSourceBoxes != null && clearedSourceBoxes.isEmpty() == false)
+                ? List.copyOf(clearedSourceBoxes)
+                : Collections.emptyList();
+
+        boolean sideEffectFreeExport = this.isSideEffectFreeExport();
         this.maxCommandsPerTick = Configs.Generic.COMMAND_LIMIT.getIntegerValue();
         this.maxBoxVolume = Configs.Generic.COMMAND_FILL_MAX_VOLUME.getIntegerValue();
-        this.cloneCommand = Configs.Generic.COMMAND_NAME_CLONE.getStringValue();
-        this.fillCommand = Configs.Generic.COMMAND_NAME_FILL.getStringValue();
-        this.setBlockCommand = Configs.Generic.COMMAND_NAME_SETBLOCK.getStringValue();
-        this.summonCommand = Configs.Generic.COMMAND_NAME_SUMMON.getStringValue();
+        this.cloneCommand = sideEffectFreeExport ? "clone" : Configs.Generic.COMMAND_NAME_CLONE.getStringValue();
+        this.fillCommand = sideEffectFreeExport ? "fill" : Configs.Generic.COMMAND_NAME_FILL.getStringValue();
+        this.setBlockCommand = sideEffectFreeExport ? "setblock" : Configs.Generic.COMMAND_NAME_SETBLOCK.getStringValue();
+        this.summonCommand = sideEffectFreeExport ? "summon" : Configs.Generic.COMMAND_NAME_SUMMON.getStringValue();
         this.useFillCommand = Configs.Generic.PASTE_USE_FILL_COMMAND.getBooleanValue();
-        this.useWorldEdit = Configs.Generic.COMMAND_USE_WORLDEDIT.getBooleanValue();
+        this.useWorldEdit = sideEffectFreeExport == false && Configs.Generic.COMMAND_USE_WORLDEDIT.getBooleanValue();
+        this.startServerJoinGeneration = NetworkServerStorageScope.getServerJoinGeneration();
         this.nbtBehavior = (PasteNbtBehavior) Configs.Generic.PASTE_NBT_BEHAVIOR.getOptionListValue();
 
         if (this.useFillCommand)
@@ -97,14 +171,26 @@ public class TaskPasteSchematicPerChunkCommand extends TaskPasteSchematicPerChun
         return this.executeMultiPhase();
     }
 
+    protected boolean hasExportFailed()
+    {
+        return this.permanentFailure;
+    }
+
     @Override
     public void init()
     {
         super.init();
 
+        if (this.isSideEffectFreeExport())
+        {
+            this.useWorldEdit = false;
+            return;
+        }
+
         if (this.useWorldEdit && this.mc.player != null)
         {
             this.mc.player.sendChatMessage("//perf neighbors off");
+            this.worldEditNeighborsDisabled = true;
         }
     }
 
@@ -145,15 +231,46 @@ public class TaskPasteSchematicPerChunkCommand extends TaskPasteSchematicPerChun
     protected void prepareSummoningEntities(IntBoundingBox box)
     {
         net.minecraft.util.math.Box bb = new net.minecraft.util.math.Box(box.minX, box.minY, box.minZ, box.maxX + 1, box.maxY + 1, box.maxZ + 1);
-        this.entityIterator = this.schematicWorld.getOtherEntities(null, bb, (e) -> true).iterator();
+        final SchematicPlacementBounds.LayerBoundsSnapshot snapshot = this.layerBoundsSnapshot;
+
+        this.entityIterator = this.schematicWorld.getOtherEntities(null, bb, (entity) ->
+                this.shouldEmitEntity(entity, snapshot)).iterator();
         this.phase = TaskPhase.PROCESS_BOX_ENTITIES;
+    }
+
+    protected boolean shouldEmitEntity(Entity entity,
+                                       @Nullable SchematicPlacementBounds.LayerBoundsSnapshot snapshot)
+    {
+        if (this.emittedEntities.contains(entity))
+        {
+            return false;
+        }
+
+        Vec3d pos = entity.getPos();
+        return SchematicPlacementBounds.isEntityInLayerAxis(pos.x, pos.y, pos.z, snapshot);
     }
 
     protected void sendQueuedCommands()
     {
-        while (this.sentCommandsThisTick < this.maxCommandsPerTick && this.queuedCommands.isEmpty() == false)
+        while (this.hasExportFailed() == false &&
+               this.sentCommandsThisTick < this.maxCommandsPerTick &&
+               this.queuedCommands.isEmpty() == false)
         {
-            this.sendCommand(this.queuedCommands.poll(), this.mc.player);
+            String command = this.queuedCommands.poll();
+            this.sendCommand(command, this.mc.player);
+
+            BlockPos cleanedPos = this.tempCleanupTargets.remove(command);
+
+            if (cleanedPos != null)
+            {
+                this.reservedTempPositions.remove(cleanedPos);
+            }
+
+            if (this.hasExportFailed())
+            {
+                this.queuedCommands.clear();
+                break;
+            }
         }
     }
 
@@ -169,17 +286,71 @@ public class TaskPasteSchematicPerChunkCommand extends TaskPasteSchematicPerChun
         Chunk clientChunk = this.mc.world.getChunk(chunkPos.x, chunkPos.z);
         boolean ignoreLimit = Configs.Generic.PASTE_IGNORE_CMD_LIMIT.getBooleanValue();
 
-        while (this.positionIterator.hasNext() &&
+        this.waitingForStagingSpace = false;
+
+        while (this.hasExportFailed() == false &&
+               this.waitingForStagingSpace == false &&
+               (this.pendingRetryBlockPos != null || this.positionIterator.hasNext()) &&
                this.queuedCommands.size() < this.maxCommandsPerTick &&
                (ignoreLimit == false || this.sentCommandsThisTick < this.maxCommandsPerTick))
         {
-            BlockPos pos = this.positionIterator.next();
+            BlockPos pos;
+
+            if (this.pendingRetryBlockPos != null)
+            {
+                pos = this.pendingRetryBlockPos;
+                this.pendingRetryBlockPos = null;
+            }
+            else
+            {
+                pos = this.positionIterator.next();
+            }
+
             this.pasteBlock(pos, schematicChunk, clientChunk, ignoreLimit);
+
+            if (this.waitingForStagingSpace)
+            {
+                this.pendingRetryBlockPos = pos.toImmutable();
+                break;
+            }
+        }
+
+        this.finishBoxCommandPass(schematicChunk,
+                this.pendingRetryBlockPos != null || this.positionIterator.hasNext(),
+                this.pendingRetryBlockPos);
+    }
+
+    private void finishBoxCommandPass(ChunkSchematic schematicChunk, boolean hasPendingWork, @Nullable BlockPos failedPos)
+    {
+        if (this.hasExportFailed())
+        {
+            this.queuedCommands.clear();
+            return;
         }
 
         this.sendQueuedCommands();
 
-        if (this.positionIterator.hasNext() == false && this.queuedCommands.isEmpty())
+        if (this.hasExportFailed())
+        {
+            return;
+        }
+
+        if (this.waitingForStagingSpace)
+        {
+            if (this.sentCommandsThisTick > 0)
+            {
+                this.noSpaceWaitTicks = 0;
+            }
+            else if (++this.noSpaceWaitTicks >= MAX_NO_SPACE_WAIT_TICKS && failedPos != null)
+            {
+                this.recordPermanentNbtPlacementFailure(failedPos, schematicChunk.getBlockState(failedPos));
+            }
+            return;
+        }
+
+        this.noSpaceWaitTicks = 0;
+
+        if (hasPendingWork == false && this.queuedCommands.isEmpty())
         {
             if (this.ignoreEntities)
             {
@@ -200,37 +371,67 @@ public class TaskPasteSchematicPerChunkCommand extends TaskPasteSchematicPerChun
         ChunkSchematic schematicChunk = this.schematicWorld.getChunkProvider().getChunk(chunkPos.x, chunkPos.z);
         Chunk clientChunk = this.mc.world.getChunk(chunkPos.x, chunkPos.z);
 
-        while (this.fillVolumes.isEmpty() == false && this.queuedCommands.size() < this.maxCommandsPerTick)
-        {
-            int index = this.fillVolumes.size() - 1;
-            long encodedValue = this.fillVolumes.removeLong(index);
-            //System.out.printf("filling encoded: 0x%016X\n", encodedValue);
-            this.fillVolume(encodedValue, baseX, baseZ, schematicChunk, clientChunk);
-        }
+        this.waitingForStagingSpace = false;
 
-        this.sendQueuedCommands();
-
-        if (this.fillVolumes.isEmpty() && this.queuedCommands.isEmpty())
+        while (this.hasExportFailed() == false &&
+               this.waitingForStagingSpace == false &&
+               (this.hasPendingRetryFillVolume || this.fillVolumes.isEmpty() == false) &&
+               this.queuedCommands.size() < this.maxCommandsPerTick)
         {
-            if (this.ignoreEntities)
+            long encodedValue;
+
+            if (this.hasPendingRetryFillVolume)
             {
-                this.onFinishedProcessingBox(this.currentChunkPos, this.currentBox);
+                encodedValue = this.pendingRetryFillVolume;
+                this.hasPendingRetryFillVolume = false;
             }
             else
             {
-                this.prepareSummoningEntities(this.currentBox);
+                int index = this.fillVolumes.size() - 1;
+                encodedValue = this.fillVolumes.removeLong(index);
+            }
+
+            //System.out.printf("filling encoded: 0x%016X\n", encodedValue);
+            this.fillVolume(encodedValue, baseX, baseZ, schematicChunk, clientChunk);
+
+            if (this.waitingForStagingSpace)
+            {
+                this.pendingRetryFillVolume = encodedValue;
+                this.hasPendingRetryFillVolume = true;
+                break;
             }
         }
+
+        BlockPos failedPos = (this.waitingForStagingSpace && this.sentCommandsThisTick == 0 &&
+                              this.noSpaceWaitTicks + 1 >= MAX_NO_SPACE_WAIT_TICKS)
+                ? this.mutablePos.toImmutable()
+                : null;
+        this.finishBoxCommandPass(schematicChunk,
+                this.hasPendingRetryFillVolume || this.fillVolumes.isEmpty() == false,
+                failedPos);
     }
 
     protected void processEntitiesInCurrentBox()
     {
-        while (this.entityIterator.hasNext() && this.queuedCommands.size() < this.maxCommandsPerTick)
+        while (this.hasExportFailed() == false &&
+               this.entityIterator.hasNext() &&
+               this.queuedCommands.size() < this.maxCommandsPerTick)
         {
             this.summonEntity(this.entityIterator.next());
         }
 
+        if (this.hasExportFailed())
+        {
+            this.queuedCommands.clear();
+            return;
+        }
+
         this.sendQueuedCommands();
+
+        if (this.hasExportFailed())
+        {
+            return;
+        }
 
         if (this.entityIterator.hasNext() == false && this.queuedCommands.isEmpty())
         {
@@ -242,24 +443,25 @@ public class TaskPasteSchematicPerChunkCommand extends TaskPasteSchematicPerChun
     {
         BlockState stateSchematic = schematicChunk.getBlockState(pos);
         BlockState stateClient = clientChunk.getBlockState(pos);
+        boolean hasBeNbt = this.hasRestorableBlockEntityNbt(pos, stateSchematic, schematicChunk);
 
-        if (this.shouldSetBlock(stateSchematic, stateClient))
+        if (this.shouldSetBlockAt(pos, stateSchematic, stateClient, hasBeNbt))
         {
             PasteNbtBehavior nbtBehavior = this.nbtBehavior;
             BlockEntity be = schematicChunk.getBlockEntity(pos);
 
-            if (be != null && nbtBehavior != PasteNbtBehavior.NONE)
+            if (be != null && nbtBehavior != PasteNbtBehavior.NONE && this.isSideEffectFreeExport() == false)
             {
                 Consumer<String> commandHandler = ignoreLimit ? this::sendCommand : this.queuedCommands::offer;
                 World schematicWorld = schematicChunk.getWorld();
 
                 if (nbtBehavior == PasteNbtBehavior.PLACE_MODIFY)
                 {
-                    this.setDataViaDataModify(pos, stateSchematic, be, schematicWorld, this.mc.world, commandHandler);
+                    this.setDataViaDataModify(pos, stateSchematic, be, schematicWorld, this.mc.world, commandHandler, ignoreLimit);
                 }
                 else if (nbtBehavior == PasteNbtBehavior.PLACE_CLONE)
                 {
-                    this.placeBlockViaClone(pos, stateSchematic, be, schematicWorld, this.mc.world, commandHandler);
+                    this.placeBlockViaClone(pos, stateSchematic, be, schematicWorld, this.mc.world, commandHandler, ignoreLimit);
                 }
             }
             else
@@ -269,25 +471,70 @@ public class TaskPasteSchematicPerChunkCommand extends TaskPasteSchematicPerChun
         }
     }
 
+    protected boolean hasRestorableBlockEntityNbt(BlockPos pos, BlockState stateSchematic, @Nullable Chunk schematicChunk)
+    {
+        return this.nbtBehavior != PasteNbtBehavior.NONE &&
+               stateSchematic.hasBlockEntity() &&
+               schematicChunk != null &&
+               schematicChunk.getBlockEntity(pos) != null;
+    }
+
     protected boolean shouldSetBlock(BlockState stateSchematic, BlockState stateClient)
     {
-        if (stateSchematic.hasBlockEntity() && Configs.Generic.PASTE_IGNORE_BE_ENTIRELY.getBooleanValue())
+        return this.shouldSetBlock(stateSchematic, stateClient, false);
+    }
+
+    protected boolean shouldSetBlock(BlockState stateSchematic, BlockState stateClient, boolean hasBlockEntityNbt)
+    {
+        return FillStripMath.isStripBlockEligible(
+                stateSchematic.isAir(),
+                stateClient.isAir(),
+                stateClient == stateSchematic,
+                stateSchematic.hasBlockEntity(),
+                Configs.Generic.PASTE_IGNORE_BE_ENTIRELY.getBooleanValue(),
+                this.changedBlockOnly,
+                this.replace == ReplaceBehavior.NONE,
+                this.replace == ReplaceBehavior.WITH_NON_AIR,
+                hasBlockEntityNbt);
+    }
+
+    /**
+     * Variant that treats coordinates inside {@code clearedSourceBoxes} as already cleared
+     * (air) during area MOVE pastes, preventing client-side block-update lag after source
+     * deletion from silently skipping overlapping blocks under {@code ReplaceBehavior.NONE}.
+     */
+    protected boolean shouldSetBlockAt(BlockPos pos,
+                                       BlockState stateSchematic,
+                                       BlockState stateClient,
+                                       boolean hasBlockEntityNbt)
+    {
+        boolean cleared = this.clearedSourceBoxes.isEmpty() == false &&
+                          AreaMovePreflight.isInsideAnyBox(pos.getX(), pos.getY(), pos.getZ(), this.clearedSourceBoxes);
+
+        if (cleared == false)
         {
-            return false;
+            return this.shouldSetBlock(stateSchematic, stateClient, hasBlockEntityNbt);
         }
 
-        if ((stateSchematic.isAir() && stateClient.isAir()) ||
-            (this.changedBlockOnly && stateClient == stateSchematic))
-        {
-            return false;
-        }
-
-        return (this.replace != ReplaceBehavior.NONE || stateClient.isAir()) &&
-                (this.replace != ReplaceBehavior.WITH_NON_AIR || stateSchematic.isAir() == false);
+        return FillStripMath.isStripBlockEligible(
+                stateSchematic.isAir(),
+                true,
+                false,
+                stateSchematic.hasBlockEntity(),
+                Configs.Generic.PASTE_IGNORE_BE_ENTIRELY.getBooleanValue(),
+                this.changedBlockOnly,
+                this.replace == ReplaceBehavior.NONE,
+                this.replace == ReplaceBehavior.WITH_NON_AIR,
+                hasBlockEntityNbt);
     }
 
     protected void summonEntity(Entity entity)
     {
+        if (this.emittedEntities.add(entity) == false)
+        {
+            return;
+        }
+
         String id = EntityUtils.getEntityId(entity);
 
         if (id != null)
@@ -317,11 +564,16 @@ public class TaskPasteSchematicPerChunkCommand extends TaskPasteSchematicPerChun
 
             if (tag != null)
             {
+                tag = this.prepareEntityItemTagForCommand(itemFrame, tag);
+            }
+
+            if (tag != null)
+            {
                 String itemNbt = tag.toString();
                 String tmp = String.format(" {Facing:%db,Item:{id:\"%s\",Count:1b,tag:%s}}",
                                            facingId, itemId, itemNbt);
 
-                if (originalCommand.length() + tmp.length() < 255)
+                if (this.isSideEffectFreeExport() || originalCommand.length() + tmp.length() < 255)
                 {
                     nbtStr = tmp;
                 }
@@ -331,6 +583,12 @@ public class TaskPasteSchematicPerChunkCommand extends TaskPasteSchematicPerChun
         }
 
         return originalCommand;
+    }
+
+    @Nullable
+    protected NbtCompound prepareEntityItemTagForCommand(ItemFrameEntity itemFrame, NbtCompound tag)
+    {
+        return tag;
     }
 
     protected void queueSetBlockCommand(int x, int y, int z, BlockState state)
@@ -422,56 +680,181 @@ public class TaskPasteSchematicPerChunkCommand extends TaskPasteSchematicPerChun
                                         World schematicWorld, ClientWorld clientWorld,
                                         Consumer<String> commandHandler)
     {
-        BlockPos placementPos = this.placeNbtPickedBlock(pos, state, be, schematicWorld, clientWorld);
+        this.setDataViaDataModify(pos, state, be, schematicWorld, clientWorld, commandHandler, false);
+    }
 
-        if (placementPos != null)
+    @Nullable
+    private BlockPos stageNbtPlacement(BlockPos pos, BlockState state, BlockEntity be,
+                                       World schematicWorld, ClientWorld clientWorld,
+                                       Consumer<String> commandHandler)
+    {
+        if (this.isSideEffectFreeExport())
         {
-            this.queueSetBlockCommand(pos.getX(), pos.getY(), pos.getZ(), state, commandHandler);
-
-            try
-            {
-                Set<String> keys = new HashSet<>(be.createNbt().getKeys());
-                keys.remove("id");
-                keys.remove("x");
-                keys.remove("y");
-                keys.remove("z");
-
-                for (String key : keys)
-                {
-                    String command = String.format("data modify block %d %d %d %s set from block %d %d %d %s",
-                                                   pos.getX(), pos.getY(), pos.getZ(), key,
-                                                   placementPos.getX(), placementPos.getY(), placementPos.getZ(), key);
-                    commandHandler.accept(command);
-                }
-            }
-            catch (Exception ignore) {}
-
-            String cmdName = this.setBlockCommand;
-            String command = String.format("%s %d %d %d air",
-                                           cmdName, placementPos.getX(), placementPos.getY(), placementPos.getZ());
-            commandHandler.accept(command);
+            return null;
         }
+
+        NbtStagingResult staging = this.stageNbtPickedBlock(pos, state, be, schematicWorld, clientWorld);
+
+        if (staging.status == NbtStagingStatus.FAILED)
+        {
+            return null;
+        }
+
+        if (staging.status == NbtStagingStatus.NO_SPACE)
+        {
+            this.waitingForStagingSpace = true;
+            return null;
+        }
+
+        if (staging.status == NbtStagingStatus.UNPICKABLE)
+        {
+            Litematica.logger.warn("Block {} at ({}, {}, {}) cannot be NBT-picked for staging; placing plain block state without NBT",
+                                   BlockArgumentParser.stringifyBlockState(state),
+                                   pos.getX(), pos.getY(), pos.getZ());
+            this.queueSetBlockCommand(pos.getX(), pos.getY(), pos.getZ(), state, commandHandler);
+            return null;
+        }
+
+        this.noSpaceWaitTicks = 0;
+        return staging.placementPos;
+    }
+
+    protected void setDataViaDataModify(BlockPos pos, BlockState state, BlockEntity be,
+                                        World schematicWorld, ClientWorld clientWorld,
+                                        Consumer<String> commandHandler, boolean immediateSend)
+    {
+        BlockPos placementPos = this.stageNbtPlacement(pos, state, be, schematicWorld, clientWorld, commandHandler);
+
+        if (placementPos == null)
+        {
+            return;
+        }
+
+        this.queueSetBlockCommand(pos.getX(), pos.getY(), pos.getZ(), state, commandHandler);
+
+        try
+        {
+            Set<String> keys = new HashSet<>(be.createNbt().getKeys());
+            keys.remove("id");
+            keys.remove("x");
+            keys.remove("y");
+            keys.remove("z");
+
+            for (String key : keys)
+            {
+                String command = String.format("data modify block %d %d %d %s set from block %d %d %d %s",
+                                               pos.getX(), pos.getY(), pos.getZ(), key,
+                                               placementPos.getX(), placementPos.getY(), placementPos.getZ(), key);
+                commandHandler.accept(command);
+            }
+        }
+        catch (Exception ignore)
+        {
+            Litematica.logger.debug("Failed to emit data modify commands for {} @ {}: {}", state, pos, ignore.getMessage());
+        }
+
+        this.emitTempBlockCleanupCommand(placementPos, commandHandler, immediateSend);
     }
 
     protected void placeBlockViaClone(BlockPos pos, BlockState state, BlockEntity be,
                                       World schematicWorld, ClientWorld clientWorld,
                                       Consumer<String> commandHandler)
     {
-        BlockPos placementPos = this.placeNbtPickedBlock(pos, state, be, schematicWorld, clientWorld);
+        this.placeBlockViaClone(pos, state, be, schematicWorld, clientWorld, commandHandler, false);
+    }
 
-        if (placementPos != null)
+    protected void placeBlockViaClone(BlockPos pos, BlockState state, BlockEntity be,
+                                      World schematicWorld, ClientWorld clientWorld,
+                                      Consumer<String> commandHandler, boolean immediateSend)
+    {
+        BlockPos placementPos = this.stageNbtPlacement(pos, state, be, schematicWorld, clientWorld, commandHandler);
+
+        if (placementPos == null)
         {
-            String command = String.format("%s %d %d %d %d %d %d %d %d %d",
-                                           this.cloneCommand,
-                                           placementPos.getX(), placementPos.getY(), placementPos.getZ(),
-                                           placementPos.getX(), placementPos.getY(), placementPos.getZ(),
-                                           pos.getX(), pos.getY(), pos.getZ());
-            commandHandler.accept(command);
+            return;
+        }
 
-            String cmdName = this.setBlockCommand;
-            command = String.format("%s %d %d %d air",
-                                    cmdName, placementPos.getX(), placementPos.getY(), placementPos.getZ());
-            commandHandler.accept(command);
+        String command = String.format("%s %d %d %d %d %d %d %d %d %d",
+                                       this.cloneCommand,
+                                       placementPos.getX(), placementPos.getY(), placementPos.getZ(),
+                                       placementPos.getX(), placementPos.getY(), placementPos.getZ(),
+                                       pos.getX(), pos.getY(), pos.getZ());
+        commandHandler.accept(command);
+
+        this.emitTempBlockCleanupCommand(placementPos, commandHandler, immediateSend);
+    }
+
+    private void emitTempBlockCleanupCommand(BlockPos placementPos, Consumer<String> commandHandler, boolean immediateSend)
+    {
+        String cleanupCommand = String.format("%s %d %d %d air",
+                                              this.setBlockCommand,
+                                              placementPos.getX(), placementPos.getY(), placementPos.getZ());
+
+        if (immediateSend)
+        {
+            commandHandler.accept(cleanupCommand);
+            this.reservedTempPositions.remove(placementPos);
+        }
+        else
+        {
+            this.tempCleanupTargets.put(cleanupCommand, placementPos);
+            commandHandler.accept(cleanupCommand);
+        }
+    }
+
+    protected void flushTempBlockCleanups()
+    {
+        if (this.reservedTempPositions.isEmpty() == false &&
+            this.isSideEffectFreeExport() == false &&
+            this.mc.player != null &&
+            NetworkServerStorageScope.getServerJoinGeneration() == this.startServerJoinGeneration)
+        {
+            if (this.mc.world == this.clientWorld)
+            {
+                for (BlockPos tempPos : this.reservedTempPositions)
+                {
+                    String cleanupCommand = String.format("%s %d %d %d air",
+                                                          this.setBlockCommand,
+                                                          tempPos.getX(), tempPos.getY(), tempPos.getZ());
+                    this.sendCommandToServer(cleanupCommand, this.mc.player);
+                }
+            }
+            else
+            {
+                Litematica.logger.warn("Skipped cleaning up {} temporary NBT staging block(s) because the client world/dimension changed",
+                                       this.reservedTempPositions.size());
+            }
+        }
+
+        this.reservedTempPositions.clear();
+        this.tempCleanupTargets.clear();
+    }
+
+    protected void recordPermanentNbtPlacementFailure(BlockPos pos, BlockState state)
+    {
+        this.recordPermanentNbtPlacementFailure(
+                pos, state,
+                "no empty staging position available near player after " + MAX_NO_SPACE_WAIT_TICKS + " ticks");
+    }
+
+    protected void recordPermanentNbtPlacementFailure(BlockPos pos, BlockState state, String reason)
+    {
+        if (this.permanentFailure == false)
+        {
+            this.permanentFailure = true;
+            this.finished = false;
+            this.phase = TaskPhase.FINISHED;
+            this.queuedCommands.clear();
+            this.pendingRetryBlockPos = null;
+            this.hasPendingRetryFillVolume = false;
+            this.waitingForStagingSpace = false;
+            this.flushTempBlockCleanups();
+            String msg = String.format(Locale.ROOT,
+                                       "Failed to restore BlockEntity NBT for %s at (%d, %d, %d): %s",
+                                       BlockArgumentParser.stringifyBlockState(state),
+                                       pos.getX(), pos.getY(), pos.getZ(), reason);
+            Litematica.logger.error(msg);
+            InfoUtils.showGuiOrInGameMessage(MessageType.ERROR, "%s", msg);
         }
     }
 
@@ -479,21 +862,88 @@ public class TaskPasteSchematicPerChunkCommand extends TaskPasteSchematicPerChun
     protected BlockPos placeNbtPickedBlock(BlockPos pos, BlockState state, BlockEntity be,
                                            World schematicWorld, ClientWorld clientWorld)
     {
-        double reach = this.mc.interactionManager.getReachDistance();
-        BlockPos placementPos = this.findEmptyNearbyPosition(clientWorld, this.mc.player.getPos(), 4, reach);
+        return this.stageNbtPickedBlock(pos, state, be, schematicWorld, clientWorld).placementPos;
+    }
 
-        if (placementPos != null && preparePickedStack(pos, state, be, schematicWorld, this.mc))
+    private NbtStagingResult stageNbtPickedBlock(BlockPos pos, BlockState state, BlockEntity be,
+                                                 World schematicWorld, ClientWorld clientWorld)
+    {
+        if (this.isSideEffectFreeExport())
         {
-            Vec3d posVec = new Vec3d(placementPos.getX() + 0.5, placementPos.getY() + 0.5, placementPos.getZ() + 0.5);
-            BlockHitResult hitResult = new BlockHitResult(posVec, Direction.UP, placementPos, true);
-
-            this.mc.interactionManager.interactBlock(this.mc.player, clientWorld, Hand.OFF_HAND, hitResult);
-            this.placedPositionTimestamps.put(placementPos.asLong(), System.nanoTime());
-
-            return placementPos;
+            return NbtStagingResult.NO_SPACE;
         }
 
-        return null;
+        if (this.mc.player == null || this.mc.interactionManager == null || EntityUtils.isCreativeMode(this.mc.player) == false)
+        {
+            this.recordPermanentNbtPlacementFailure(pos, state, "player is not in Creative mode or interaction manager is unavailable");
+            return NbtStagingResult.FAILED;
+        }
+
+        if (state.getBlock().getPickStack(schematicWorld, pos, state).isEmpty())
+        {
+            return NbtStagingResult.UNPICKABLE;
+        }
+
+        double reach = this.mc.interactionManager.getReachDistance();
+        BlockPos placementPos = this.findEmptyNearbyPosition(clientWorld, this.mc.player.getPos(), 4, reach, pos);
+
+        if (placementPos == null)
+        {
+            return NbtStagingResult.NO_SPACE;
+        }
+
+        ItemStack currentOffHand = this.mc.player.getOffHandStack();
+        ItemStack pendingOriginal = null;
+
+        if (this.savedOffHandStack == false)
+        {
+            pendingOriginal = currentOffHand.copy();
+        }
+        else if (ItemStack.areEqual(currentOffHand, this.lastStagedOffHandStack) == false)
+        {
+            Litematica.logger.warn("Aborting NBT staging because the offhand slot changed unexpectedly during paste.");
+            this.originalOffHandStack = ItemStack.EMPTY;
+            this.lastStagedOffHandStack = ItemStack.EMPTY;
+            this.savedOffHandStack = false;
+            this.recordPermanentNbtPlacementFailure(pos, state, "offhand slot changed during paste");
+            return NbtStagingResult.FAILED;
+        }
+
+        ItemStack staged = preparePickedStack(pos, state, be, schematicWorld, this.mc);
+
+        if (staged == null)
+        {
+            return NbtStagingResult.UNPICKABLE;
+        }
+
+        if (pendingOriginal != null)
+        {
+            this.originalOffHandStack = pendingOriginal;
+            this.savedOffHandStack = true;
+        }
+
+        this.lastStagedOffHandStack = staged.copy();
+
+        Vec3d posVec = new Vec3d(placementPos.getX() + 0.5, placementPos.getY() + 0.5, placementPos.getZ() + 0.5);
+        BlockHitResult hitResult = new BlockHitResult(posVec, Direction.UP, placementPos, true);
+
+        ActionResult result = this.mc.interactionManager.interactBlock(this.mc.player, clientWorld, Hand.OFF_HAND, hitResult);
+
+        if (result.isAccepted() == false)
+        {
+            Litematica.logger.warn("Staging interactBlock for {} at ({}, {}, {}) -> temp ({}, {}, {}) was rejected ({})",
+                                   BlockArgumentParser.stringifyBlockState(state),
+                                   pos.getX(), pos.getY(), pos.getZ(),
+                                   placementPos.getX(), placementPos.getY(), placementPos.getZ(),
+                                   result);
+            this.recordPermanentNbtPlacementFailure(pos, state, "staging interactBlock was rejected (" + result + ")");
+            return NbtStagingResult.FAILED;
+        }
+
+        this.placedPositionTimestamps.put(placementPos.asLong(), System.nanoTime());
+        this.reservedTempPositions.add(placementPos);
+
+        return NbtStagingResult.placed(placementPos);
     }
 
     protected void fillVolume(long encodedValue, int baseX, int baseZ,
@@ -509,41 +959,48 @@ public class TaskPasteSchematicPerChunkCommand extends TaskPasteSchematicPerChun
         int endOffsetZ = unpackZ(packedOffset);
 
         this.mutablePos.set(startX, startY, startZ);
+        BlockState stateAtStart = schematicChunk.getBlockState(this.mutablePos);
+        boolean exportBeIndividually = this.nbtBehavior != PasteNbtBehavior.NONE &&
+                                       (this.isSideEffectFreeExport()
+                                               ? stateAtStart.hasBlockEntity()
+                                               : this.hasRestorableBlockEntityNbt(this.mutablePos, stateAtStart, schematicChunk));
 
-        if ((endOffsetX > 0 || endOffsetY > 0 || endOffsetZ > 0) ||
-            Configs.Generic.PASTE_ALWAYS_USE_FILL.getBooleanValue())
+        if (exportBeIndividually == false &&
+            ((endOffsetX > 0 || endOffsetY > 0 || endOffsetZ > 0) ||
+             Configs.Generic.PASTE_ALWAYS_USE_FILL.getBooleanValue()))
         {
             int endX = startX + endOffsetX;
             int endY = startY + endOffsetY;
             int endZ = startZ + endOffsetZ;
-            BlockState state = schematicChunk.getBlockState(this.mutablePos);
 
-            //System.out.printf("fill @ [%d %d %d] -> [%d %d %d] (%d x %d x %d) %s\n", startX, startY, startZ, endX, endY, endZ, endOffsetX + 1, endOffsetY + 1, endOffsetZ + 1, state);
-            this.pasteVolume(startX, startY, startZ, endX, endY, endZ, state);
+            //System.out.printf("fill @ [%d %d %d] -> [%d %d %d] (%d x %d x %d) %s\n", startX, startY, startZ, endX, endY, endZ, endOffsetX + 1, endOffsetY + 1, endOffsetZ + 1, stateAtStart);
+            this.pasteVolume(startX, startY, startZ, endX, endY, endZ, stateAtStart);
         }
         else
         {
-            //System.out.printf("fill -> setblock @ [%d %d %d] %s\n", startX, startY, startZ, schematicChunk.getBlockState(this.mutablePos));
+            //System.out.printf("fill -> setblock @ [%d %d %d] %s\n", startX, startY, startZ, stateAtStart);
             this.pasteBlock(this.mutablePos, schematicChunk, clientChunk, false);
         }
     }
 
     protected void generateFillVolumes(IntBoundingBox box)
     {
-        ChunkSchematic chunk = this.schematicWorld.getChunkProvider().getChunk(box.minX >> 4, box.minZ >> 4);
-        boolean ignoreBeFromFill = Configs.Generic.PASTE_IGNORE_BE_IN_FILL.getBooleanValue() &&
-                                   Configs.Generic.PASTE_NBT_BEHAVIOR.getOptionListValue() != PasteNbtBehavior.NONE;
-        
+        int chunkX = box.minX >> 4;
+        int chunkZ = box.minZ >> 4;
+        ChunkSchematic chunk = this.schematicWorld.getChunkProvider().getChunk(chunkX, chunkZ);
+        Chunk clientChunk = this.mc.world != null ? this.mc.world.getChunk(chunkX, chunkZ) : null;
+        boolean ignoreBeFromFill = this.nbtBehavior != PasteNbtBehavior.NONE;
 
         this.fillVolumes.clear();
 
-        if (this.workArr == null)
+        int requiredHeight = FillStripMath.requiredArrayHeight(box.minY, box.maxY);
+
+        if (this.workArr == null || this.workArr[0].length < requiredHeight)
         {
-            int height = this.world.getHeight();
-            this.workArr = new int[16][height][16];
+            this.workArr = new int[16][requiredHeight][16];
         }
 
-        this.generateStrips(this.workArr, Direction.EAST, box, chunk, ignoreBeFromFill);
+        this.generateStrips(this.workArr, Direction.EAST, box, chunk, clientChunk, ignoreBeFromFill);
         this.combineStripsToLayers(this.workArr, Direction.EAST, Direction.SOUTH, Direction.UP,
                                    box, chunk, this.fillVolumes, ignoreBeFromFill);
         Collections.reverse(this.fillVolumes);
@@ -555,6 +1012,16 @@ public class TaskPasteSchematicPerChunkCommand extends TaskPasteSchematicPerChun
                                       BlockState firstState,
                                       Chunk chunk)
     {
+        return this.getBlockStripLength(pos, direction, maxLength, firstState, chunk, null);
+    }
+
+    protected int getBlockStripLength(BlockPos.Mutable pos,
+                                      Direction direction,
+                                      int maxLength,
+                                      BlockState firstState,
+                                      Chunk chunk,
+                                      @Nullable Chunk clientChunk)
+    {
         int length = 1;
 
         while (length < maxLength)
@@ -565,6 +1032,19 @@ public class TaskPasteSchematicPerChunkCommand extends TaskPasteSchematicPerChun
             if (state != firstState)
             {
                 break;
+            }
+
+            if (this.hasRestorableBlockEntityNbt(pos, state, chunk))
+            {
+                break;
+            }
+
+            if (clientChunk != null)
+            {
+                if (this.shouldSetBlockAt(pos, state, clientChunk.getBlockState(pos), false) == false)
+                {
+                    break;
+                }
             }
 
             ++length;
@@ -579,31 +1059,57 @@ public class TaskPasteSchematicPerChunkCommand extends TaskPasteSchematicPerChun
                                   ChunkSchematic chunk,
                                   boolean ignoreBeFromFill)
     {
+        Chunk clientChunk = this.mc.world != null ? this.mc.world.getChunk(box.minX >> 4, box.minZ >> 4) : null;
+        this.generateStrips(workArr, stripDirection, box, chunk, clientChunk, ignoreBeFromFill);
+    }
+
+    protected void generateStrips(int[][][] workArr,
+                                  Direction stripDirection,
+                                  IntBoundingBox box,
+                                  ChunkSchematic chunk,
+                                  @Nullable Chunk clientChunk,
+                                  boolean ignoreBeFromFill)
+    {
         boolean ignoreBeEntirely = Configs.Generic.PASTE_IGNORE_BE_ENTIRELY.getBooleanValue();
         BlockPos.Mutable mutablePos = this.mutablePos;
         ReplaceBehavior replace = this.replace;
+        final int baseX = (box.minX >> 4) << 4;
+        final int baseZ = (box.minZ >> 4) << 4;
         final int startX = box.minX & 0xF;
         final int startZ = box.minZ & 0xF;
         final int endX = box.maxX & 0xF;
         final int endZ = box.maxZ & 0xF;
-        final int worldMinY = chunk.getBottomY();
+        final int boxMinY = box.minY;
 
         for (int y = box.minY; y <= box.maxY; ++y)
         {
+            int yIndex = FillStripMath.computeBoxArrayIndex(y, boxMinY);
+
             for (int z = startZ; z <= endZ; ++z)
             {
                 for (int x = startX; x <= endX; ++x)
                 {
-                    mutablePos.set(x, y, z);
+                    mutablePos.set(baseX + x, y, baseZ + z);
                     BlockState state = chunk.getBlockState(mutablePos);
 
-                    if (state.isAir() == false || replace == ReplaceBehavior.ALL)
+                    boolean hasBeNbt = this.hasRestorableBlockEntityNbt(mutablePos, state, chunk);
+                    boolean eligible = clientChunk != null
+                            ? this.shouldSetBlockAt(mutablePos, state, clientChunk.getBlockState(mutablePos), hasBeNbt)
+                            : (state.isAir() == false || replace == ReplaceBehavior.ALL);
+
+                    if (eligible)
                     {
+                        if (hasBeNbt)
+                        {
+                            workArr[x][yIndex][z] = 1;
+                            continue;
+                        }
+
                         if (state.hasBlockEntity())
                         {
                             if (ignoreBeFromFill)
                             {
-                                workArr[x][y - worldMinY][z] = 1;
+                                workArr[x][yIndex][z] = 1;
                                 continue;
                             }
                             else if (ignoreBeEntirely)
@@ -612,14 +1118,48 @@ public class TaskPasteSchematicPerChunkCommand extends TaskPasteSchematicPerChun
                             }
                         }
 
-                        int length = this.getBlockStripLength(mutablePos, stripDirection, endX - x + 1, state, chunk);
-                        workArr[x][y - worldMinY][z] = length;
+                        int length = this.getBlockStripLength(mutablePos, stripDirection, endX - x + 1, state, chunk, clientChunk);
+                        workArr[x][yIndex][z] = length;
                         //System.out.printf("strip @ [%d %d %d] %d x %s\n", x, y, z, length, state);
                         x += length - 1;
                     }
                 }
             }
         }
+    }
+
+    private int consumeMatchingAdjacent(
+            int[][][] workArr,
+            ChunkSchematic chunk,
+            IntBoundingBox box,
+            Direction dir,
+            int startX,
+            int startY,
+            int startZ,
+            int expectedValue,
+            BlockState state)
+    {
+        int offX = dir.getOffsetX();
+        int offY = dir.getOffsetY();
+        int offZ = dir.getOffsetZ();
+        int boxMinY = box.minY;
+        int nextX = startX + offX;
+        int nextY = startY + offY;
+        int nextZ = startZ + offZ;
+        int count = 1;
+
+        while (nextX <= 15 && nextY <= box.maxY && nextZ <= 15 &&
+               workArr[nextX][FillStripMath.computeBoxArrayIndex(nextY, boxMinY)][nextZ] == expectedValue &&
+               chunk.getBlockState(this.mutablePos.set(nextX, nextY, nextZ)) == state)
+        {
+            ++count;
+            workArr[nextX][FillStripMath.computeBoxArrayIndex(nextY, boxMinY)][nextZ] = 0;
+            nextX += offX;
+            nextY += offY;
+            nextZ += offZ;
+        }
+
+        return count;
     }
 
     // TODO this method should be cleaned up and split up to smaller methods,
@@ -648,7 +1188,7 @@ public class TaskPasteSchematicPerChunkCommand extends TaskPasteSchematicPerChun
         final int startZ = box.minZ & 0xF;
         final int endX = box.maxX & 0xF;
         final int endZ = box.maxZ & 0xF;
-        final int worldMinY = chunk.getBottomY();
+        final int boxMinY = box.minY;
 
         for (int y = box.minY; y <= box.maxY; ++y)
         {
@@ -656,13 +1196,11 @@ public class TaskPasteSchematicPerChunkCommand extends TaskPasteSchematicPerChun
             {
                 for (int z = startZ; z <= endZ; ++z)
                 {
-                    int length = workArr[x][y - worldMinY][z];
+                    int yIndex = FillStripMath.computeBoxArrayIndex(y, boxMinY);
+                    int length = workArr[x][yIndex][z];
 
                     if (length > 0)
                     {
-                        int nextX = x + scOffX;
-                        int nextY = y + scOffY;
-                        int nextZ = z + scOffZ;
                         int stripCount = 1;
 
                         mutablePos.set(x, y, z);
@@ -672,16 +1210,7 @@ public class TaskPasteSchematicPerChunkCommand extends TaskPasteSchematicPerChun
                         {
                             // Find identical adjacent strips, and set their data in the array to zero,
                             // since they are being combined into one layer starting from the first position.
-                            while (nextX <= 15 && nextY <= box.maxY && nextZ <= 15 &&
-                                   workArr[nextX][nextY - worldMinY][nextZ] == length &&
-                                   chunk.getBlockState(mutablePos.set(nextX, nextY, nextZ)) == state)
-                            {
-                                ++stripCount;
-                                workArr[nextX][nextY - worldMinY][nextZ] = 0;
-                                nextX += scOffX;
-                                nextY += scOffY;
-                                nextZ += scOffZ;
-                            }
+                            stripCount = this.consumeMatchingAdjacent(workArr, chunk, box, stripCombineDirection, x, y, z, length, state);
                         }
 
                         // Encode the first two dimensions of the volume (at this point a layer).
@@ -692,7 +1221,7 @@ public class TaskPasteSchematicPerChunkCommand extends TaskPasteSchematicPerChun
                         int packedSize = packCoordinate5bit(packedX, packedY, packedZ);
 
                         //System.out.printf("layer @ [%d %d %d] len: %d x count: %d %s\n", x, y, z, length, stripCount, state);
-                        workArr[x][y - worldMinY][z] = packedSize;
+                        workArr[x][yIndex][z] = packedSize;
 
                         // Skip the already handled/combined strips
                         if (stripCount > 1)
@@ -713,13 +1242,11 @@ public class TaskPasteSchematicPerChunkCommand extends TaskPasteSchematicPerChun
             {
                 for (int y = box.minY; y <= box.maxY; ++y)
                 {
-                    int packedSize = workArr[x][y - worldMinY][z];
+                    int yIndex = FillStripMath.computeBoxArrayIndex(y, boxMinY);
+                    int packedSize = workArr[x][yIndex][z];
 
                     if (packedSize != 0)
                     {
-                        int nextX = x + lcOffX;
-                        int nextY = y + lcOffY;
-                        int nextZ = z + lcOffZ;
                         int layerCount = 1;
 
                         mutablePos.set(x, y, z);
@@ -728,16 +1255,7 @@ public class TaskPasteSchematicPerChunkCommand extends TaskPasteSchematicPerChun
                         if (ignoreBe == false || state.hasBlockEntity() == false)
                         {
                             // Find identical adjacent layers
-                            while (nextX <= 15 && nextY <= box.maxY && nextZ <= 15 &&
-                                   workArr[nextX][nextY - worldMinY][nextZ] == packedSize &&
-                                   chunk.getBlockState(mutablePos.set(nextX, nextY, nextZ)) == state)
-                            {
-                                ++layerCount;
-                                workArr[nextX][nextY - worldMinY][nextZ] = 0;
-                                nextX += lcOffX;
-                                nextY += lcOffY;
-                                nextZ += lcOffZ;
-                            }
+                            layerCount = this.consumeMatchingAdjacent(workArr, chunk, box, layerCombineDirection, x, y, z, packedSize, state);
                         }
 
                         // Add the layer thickness, and change the encoding from 1...16 to 0...15
@@ -752,7 +1270,7 @@ public class TaskPasteSchematicPerChunkCommand extends TaskPasteSchematicPerChun
                         volumesOut.add(encodedValue);
 
                         // Always also clear the array for the next use
-                        workArr[x][y - worldMinY][z] = 0;
+                        workArr[x][yIndex][z] = 0;
 
                         // Skip the already handled/combined strips
                         if (layerCount > 1)
@@ -768,6 +1286,22 @@ public class TaskPasteSchematicPerChunkCommand extends TaskPasteSchematicPerChun
         }
     }
 
+    protected void sendCompletionMessage()
+    {
+        if (this.useWorldEdit)
+        {
+            InfoUtils.showGuiOrActionBarMessage(MessageType.INFO, "litematica.message.schematic_pasted_using_world_edit", this.sentSetblockCommands + this.sentFillCommands);
+        }
+        else if (this.useFillCommand)
+        {
+            InfoUtils.showGuiOrActionBarMessage(MessageType.INFO, "litematica.message.schematic_pasted_using_fill_and_setblock", this.sentFillCommands, this.sentSetblockCommands);
+        }
+        else
+        {
+            InfoUtils.showGuiOrActionBarMessage(MessageType.INFO, "litematica.message.schematic_pasted_using_setblock", this.sentSetblockCommands);
+        }
+    }
+
     @Override
     protected void onStop()
     {
@@ -775,18 +1309,7 @@ public class TaskPasteSchematicPerChunkCommand extends TaskPasteSchematicPerChun
         {
             if (this.printCompletionMessage)
             {
-                if (this.useWorldEdit)
-                {
-                    InfoUtils.showGuiOrActionBarMessage(MessageType.INFO, "litematica.message.schematic_pasted_using_world_edit", this.sentSetblockCommands + this.sentFillCommands);
-                }
-                else if (this.useFillCommand)
-                {
-                    InfoUtils.showGuiOrActionBarMessage(MessageType.INFO, "litematica.message.schematic_pasted_using_fill_and_setblock", this.sentFillCommands, this.sentSetblockCommands);
-                }
-                else
-                {
-                    InfoUtils.showGuiOrActionBarMessage(MessageType.INFO, "litematica.message.schematic_pasted_using_setblock", this.sentSetblockCommands);
-                }
+                this.sendCompletionMessage();
             }
         }
         else
@@ -794,15 +1317,40 @@ public class TaskPasteSchematicPerChunkCommand extends TaskPasteSchematicPerChun
             InfoUtils.showGuiOrActionBarMessage(MessageType.ERROR, "litematica.message.error.schematic_paste_failed");
         }
 
-        if (this.useWorldEdit)
+        if (this.mc.player != null &&
+            NetworkServerStorageScope.getServerJoinGeneration() == this.startServerJoinGeneration)
         {
-            this.mc.player.sendChatMessage("//perf neighbors on");
+            if (this.savedOffHandStack &&
+                this.mc.interactionManager != null &&
+                EntityUtils.isCreativeMode(this.mc.player))
+            {
+                if (ItemStack.areEqual(this.mc.player.getOffHandStack(), this.lastStagedOffHandStack))
+                {
+                    ItemStack restore = this.originalOffHandStack.copy();
+                    this.mc.player.getInventory().offHand.set(0, restore);
+                    this.mc.interactionManager.clickCreativeStack(restore, 45);
+                }
+                else
+                {
+                    Litematica.logger.warn("Skipped restoring offhand slot after paste because the player equipped a different item.");
+                }
+
+                this.originalOffHandStack = ItemStack.EMPTY;
+                this.lastStagedOffHandStack = ItemStack.EMPTY;
+                this.savedOffHandStack = false;
+            }
+
+            this.worldEditNeighborsDisabled = TaskFillArea.restoreCommandTaskState(
+                    this.mc.player, this.startServerJoinGeneration,
+                    this.worldEditNeighborsDisabled, this.shouldEnableFeedback);
         }
 
-        if (this.mc.player != null && this.shouldEnableFeedback)
-        {
-            this.mc.player.sendChatMessage("/gamerule sendCommandFeedback true");
-        }
+        this.flushTempBlockCleanups();
+        this.originalOffHandStack = ItemStack.EMPTY;
+        this.savedOffHandStack = false;
+        this.pendingRetryBlockPos = null;
+        this.hasPendingRetryFillVolume = false;
+        this.waitingForStagingSpace = false;
 
         DataManager.removeChatListener(this.gameRuleListener);
         InfoHud.getInstance().removeInfoHudRenderer(this, false);
@@ -812,22 +1360,22 @@ public class TaskPasteSchematicPerChunkCommand extends TaskPasteSchematicPerChun
 
     protected static int unpackX(int value)
     {
-        return value & 0xF;
+        return FillStripMath.unpackX(value);
     }
 
     protected static int unpackY(int value)
     {
-        return (value >> 8);
+        return FillStripMath.unpackY(value);
     }
 
     protected static int unpackZ(int value)
     {
-        return (value >> 4) & 0xF;
+        return FillStripMath.unpackZ(value);
     }
 
     protected static int packCoordinate(int x, int y, int z)
     {
-        return (y << 8) | ((z & 0xF) << 4) | (x & 0xF);
+        return FillStripMath.packCoordinate(x, y, z);
     }
 
     protected static int unpackX5bit(int value)
@@ -859,6 +1407,13 @@ public class TaskPasteSchematicPerChunkCommand extends TaskPasteSchematicPerChun
     @Nullable
     public BlockPos findEmptyNearbyPosition(World world, Vec3d centerPos, int radius, double reachDistance)
     {
+        return this.findEmptyNearbyPosition(world, centerPos, radius, reachDistance, null);
+    }
+
+    @Nullable
+    public BlockPos findEmptyNearbyPosition(World world, Vec3d centerPos, int radius, double reachDistance,
+                                            @Nullable BlockPos excludePos)
+    {
         BlockPos.Mutable pos = new BlockPos.Mutable();
         BlockPos.Mutable sidePos = new BlockPos.Mutable();
         long currentTime = System.nanoTime();
@@ -887,6 +1442,17 @@ public class TaskPasteSchematicPerChunkCommand extends TaskPasteSchematicPerChun
                     }
 
                     pos.set(x, y, z);
+
+                    if (excludePos != null && pos.equals(excludePos))
+                    {
+                        continue;
+                    }
+
+                    if (this.reservedTempPositions.contains(pos))
+                    {
+                        continue;
+                    }
+
                     long posLong = pos.asLong();
 
                     if (this.placedPositionTimestamps.containsKey(posLong) &&
@@ -924,8 +1490,9 @@ public class TaskPasteSchematicPerChunkCommand extends TaskPasteSchematicPerChun
         return true;
     }
 
-    protected static boolean preparePickedStack(BlockPos pos, BlockState state, BlockEntity be,
-                                                World world, MinecraftClient mc)
+    @Nullable
+    protected static ItemStack preparePickedStack(BlockPos pos, BlockState state, BlockEntity be,
+                                                  World world, MinecraftClient mc)
     {
         ItemStack stack = state.getBlock().getPickStack(world, pos, state);
 
@@ -934,10 +1501,10 @@ public class TaskPasteSchematicPerChunkCommand extends TaskPasteSchematicPerChun
             addBlockEntityNbt(stack, be);
             mc.player.getInventory().offHand.set(0, stack);
             mc.interactionManager.clickCreativeStack(stack, 45);
-            return true;
+            return stack;
         }
 
-        return false;
+        return null;
     }
 
     public static void addBlockEntityNbt(ItemStack stack, BlockEntity be)

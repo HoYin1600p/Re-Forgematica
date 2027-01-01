@@ -51,6 +51,11 @@ public class RayTraceUtils
     @Nullable
     public static BlockPos getTargetedPosition(World world, Entity player, double maxDistance, boolean sneakToOffset)
     {
+        if (world == null || player == null)
+        {
+            return null;
+        }
+
         HitResult trace = getRayTraceFromEntity(world, player, false, maxDistance);
 
         if (trace.getType() != HitResult.Type.BLOCK)
@@ -73,6 +78,11 @@ public class RayTraceUtils
     @Nonnull
     public static RayTraceWrapper getWrappedRayTraceFromEntity(World world, Entity entity, double range)
     {
+        if (world == null || entity == null)
+        {
+            return new RayTraceWrapper();
+        }
+
         Vec3d eyesPos = entity.getCameraPosVec(1f);
         Vec3d rangedLookRot = entity.getRotationVec(1f).multiply(range);
         Vec3d lookEndPos = eyesPos.add(rangedLookRot);
@@ -85,78 +95,83 @@ public class RayTraceUtils
 
         clearTraceVars();
 
-        if (DataManager.getToolMode().getUsesSchematic() == false && area != null)
+        try
         {
-            for (Box box : area.getAllSubRegionBoxes())
+            if (DataManager.getToolMode().getUsesSchematic() == false && area != null)
             {
-                boolean hitCorner = false;
-                hitCorner |= traceToSelectionBoxCorner(box, Corner.CORNER_1, eyesPos, lookEndPos);
-                hitCorner |= traceToSelectionBoxCorner(box, Corner.CORNER_2, eyesPos, lookEndPos);
-
-                if (hitCorner == false)
+                for (Box box : area.getAllSubRegionBoxes())
                 {
-                    traceToSelectionBoxBody(box, eyesPos, lookEndPos);
+                    boolean hitCorner = false;
+                    hitCorner |= traceToSelectionBoxCorner(box, Corner.CORNER_1, eyesPos, lookEndPos);
+                    hitCorner |= traceToSelectionBoxCorner(box, Corner.CORNER_2, eyesPos, lookEndPos);
+
+                    if (hitCorner == false)
+                    {
+                        traceToSelectionBoxBody(box, eyesPos, lookEndPos);
+                    }
+                }
+
+                BlockPos origin = area.getExplicitOrigin();
+
+                if (origin != null)
+                {
+                    traceToOrigin(origin, eyesPos, lookEndPos, HitType.SELECTION_ORIGIN, null);
                 }
             }
 
-            BlockPos origin = area.getExplicitOrigin();
-
-            if (origin != null)
+            if (DataManager.getToolMode().getUsesSchematic())
             {
-                traceToOrigin(origin, eyesPos, lookEndPos, HitType.SELECTION_ORIGIN, null);
-            }
-        }
-
-        if (DataManager.getToolMode().getUsesSchematic())
-        {
-            for (SchematicPlacement placement : DataManager.getSchematicPlacementManager().getAllSchematicsPlacements())
-            {
-                if (placement.isEnabled())
+                for (SchematicPlacement placement : DataManager.getSchematicPlacementManager().getAllSchematicsPlacements())
                 {
-                    traceToPlacementBox(placement, eyesPos, lookEndPos);
-                    traceToOrigin(placement.getOrigin(), eyesPos, lookEndPos, HitType.PLACEMENT_ORIGIN, placement);
+                    if (placement.isEnabled())
+                    {
+                        traceToPlacementBox(placement, eyesPos, lookEndPos);
+                        traceToOrigin(placement.getOrigin(), eyesPos, lookEndPos, HitType.PLACEMENT_ORIGIN, placement);
+                    }
                 }
             }
-        }
 
-        double closestDistance = closestVanilla;
+            double closestDistance = closestVanilla;
 
-        if (closestBoxDistance >= 0 && (closestVanilla < 0 || closestBoxDistance <= closestVanilla))
-        {
-            closestDistance = closestBoxDistance;
-            wrapper = closestBox;
-        }
-
-        // Corners are preferred over box body hits, thus this being after the box check
-        if (closestCornerDistance >= 0 && (closestVanilla < 0 || closestCornerDistance <= closestVanilla))
-        {
-            closestDistance = closestCornerDistance;
-            wrapper = closestCorner;
-        }
-
-        // Origins are preferred over everything else
-        if (closestOriginDistance >= 0 && (closestVanilla < 0 || closestOriginDistance <= closestVanilla))
-        {
-            closestDistance = closestOriginDistance;
-
-            if (originType == HitType.PLACEMENT_ORIGIN)
+            if (closestBoxDistance >= 0 && (closestVanilla < 0 || closestBoxDistance <= closestVanilla))
             {
-                wrapper = closestOrigin;
+                closestDistance = closestBoxDistance;
+                wrapper = closestBox;
             }
-            else
+
+            // Corners are preferred over box body hits, thus this being after the box check
+            if (closestCornerDistance >= 0 && (closestVanilla < 0 || closestCornerDistance <= closestVanilla))
             {
-                wrapper = new RayTraceWrapper(RayTraceWrapper.HitType.SELECTION_ORIGIN);
+                closestDistance = closestCornerDistance;
+                wrapper = closestCorner;
             }
+
+            // Origins are preferred over everything else
+            if (closestOriginDistance >= 0 && (closestVanilla < 0 || closestOriginDistance <= closestVanilla))
+            {
+                closestDistance = closestOriginDistance;
+
+                if (originType == HitType.PLACEMENT_ORIGIN)
+                {
+                    wrapper = closestOrigin;
+                }
+                else
+                {
+                    wrapper = new RayTraceWrapper(RayTraceWrapper.HitType.SELECTION_ORIGIN);
+                }
+            }
+
+            if (wrapper == null || closestDistance < 0)
+            {
+                wrapper = new RayTraceWrapper();
+            }
+
+            return wrapper;
         }
-
-        clearTraceVars();
-
-        if (wrapper == null || closestDistance < 0)
+        finally
         {
-            wrapper = new RayTraceWrapper();
+            clearTraceVars();
         }
-
-        return wrapper;
     }
 
     private static void clearTraceVars()
@@ -167,29 +182,50 @@ public class RayTraceUtils
         closestBoxDistance = -1D;
         closestCornerDistance = -1D;
         closestOriginDistance = -1D;
+        originType = null;
+    }
+
+    private static Vec3d getLookEndPos(Entity entity, Vec3d eyesPos, double range)
+    {
+        return eyesPos.add(entity.getRotationVec(1f).multiply(range));
+    }
+
+    @Nullable
+    private static Vec3d raycastClosest(net.minecraft.util.math.Box bb, Vec3d start, Vec3d end, double currentBest, double[] outDist)
+    {
+        Optional<Vec3d> optional = bb.raycast(start, end);
+
+        if (optional.isPresent())
+        {
+            double dist = optional.get().distanceTo(start);
+
+            if (currentBest < 0 || dist < currentBest)
+            {
+                outDist[0] = dist;
+                return optional.get();
+            }
+        }
+
+        return null;
     }
 
     private static boolean traceToSelectionBoxCorner(Box box, Corner corner, Vec3d start, Vec3d end)
     {
         BlockPos pos = (corner == Corner.CORNER_1) ? box.getPos1() : (corner == Corner.CORNER_2) ? box.getPos2() : null;
 
-        if (pos != null)
+        if (pos == null)
         {
-            net.minecraft.util.math.Box bb = PositionUtils.createAABBForPosition(pos);
-            Optional<Vec3d> optional = bb.raycast(start, end);
+            return false;
+        }
 
-            if (optional.isPresent())
-            {
-                double dist = optional.get().distanceTo(start);
+        double[] dist = new double[1];
+        Vec3d hit = raycastClosest(PositionUtils.createAABBForPosition(pos), start, end, closestCornerDistance, dist);
 
-                if (closestCornerDistance < 0 || dist < closestCornerDistance)
-                {
-                    closestCornerDistance = dist;
-                    closestCorner = new RayTraceWrapper(box, corner, optional.get());
-                }
-
-                return true;
-            }
+        if (hit != null)
+        {
+            closestCornerDistance = dist[0];
+            closestCorner = new RayTraceWrapper(box, corner, hit);
+            return true;
         }
 
         return false;
@@ -197,23 +233,19 @@ public class RayTraceUtils
 
     private static boolean traceToSelectionBoxBody(Box box, Vec3d start, Vec3d end)
     {
-        if (box.getPos1() != null && box.getPos2() != null)
+        if (box.getPos1() == null || box.getPos2() == null)
         {
-            net.minecraft.util.math.Box bb = PositionUtils.createEnclosingAABB(box.getPos1(), box.getPos2());
-            Optional<Vec3d> optional = bb.raycast(start, end);
+            return false;
+        }
 
-            if (optional.isPresent())
-            {
-                double dist = optional.get().distanceTo(start);
+        double[] dist = new double[1];
+        Vec3d hit = raycastClosest(PositionUtils.createEnclosingAABB(box.getPos1(), box.getPos2()), start, end, closestBoxDistance, dist);
 
-                if (closestBoxDistance < 0 || dist < closestBoxDistance)
-                {
-                    closestBoxDistance = dist;
-                    closestBox = new RayTraceWrapper(box, Corner.NONE, optional.get());
-                }
-
-                return true;
-            }
+        if (hit != null)
+        {
+            closestBoxDistance = dist[0];
+            closestBox = new RayTraceWrapper(box, Corner.NONE, hit);
+            return true;
         }
 
         return false;
@@ -223,27 +255,21 @@ public class RayTraceUtils
     {
         ImmutableMap<String, Box> boxes = placement.getSubRegionBoxes(RequiredEnabled.PLACEMENT_ENABLED);
         boolean hitSomething = false;
+        double[] dist = new double[1];
 
         for (Map.Entry<String, Box> entry : boxes.entrySet())
         {
-            String boxName = entry.getKey();
             Box box = entry.getValue();
 
             if (box.getPos1() != null && box.getPos2() != null)
             {
-                net.minecraft.util.math.Box bb = PositionUtils.createEnclosingAABB(box.getPos1(), box.getPos2());
-                Optional<Vec3d> optional = bb.raycast(start, end);
+                Vec3d hit = raycastClosest(PositionUtils.createEnclosingAABB(box.getPos1(), box.getPos2()), start, end, closestBoxDistance, dist);
 
-                if (optional.isPresent())
+                if (hit != null)
                 {
-                    double dist = optional.get().distanceTo(start);
-
-                    if (closestBoxDistance < 0 || dist < closestBoxDistance)
-                    {
-                        closestBoxDistance = dist;
-                        closestBox = new RayTraceWrapper(placement, optional.get(), boxName);
-                        hitSomething = true;
-                    }
+                    closestBoxDistance = dist[0];
+                    closestBox = new RayTraceWrapper(placement, hit, entry.getKey());
+                    hitSomething = true;
                 }
             }
         }
@@ -253,28 +279,25 @@ public class RayTraceUtils
 
     private static boolean traceToOrigin(BlockPos pos, Vec3d start, Vec3d end, HitType type, @Nullable SchematicPlacement placement)
     {
-        if (pos != null)
+        if (pos == null)
         {
-            net.minecraft.util.math.Box bb = PositionUtils.createAABBForPosition(pos);
-            Optional<Vec3d> optional = bb.raycast(start, end);
+            return false;
+        }
 
-            if (optional.isPresent())
+        double[] dist = new double[1];
+        Vec3d hit = raycastClosest(PositionUtils.createAABBForPosition(pos), start, end, closestOriginDistance, dist);
+
+        if (hit != null)
+        {
+            closestOriginDistance = dist[0];
+            originType = type;
+
+            if (type == HitType.PLACEMENT_ORIGIN)
             {
-                double dist = optional.get().distanceTo(start);
-
-                if (closestOriginDistance < 0 || dist < closestOriginDistance)
-                {
-                    closestOriginDistance = dist;
-                    originType = type;
-
-                    if (type == HitType.PLACEMENT_ORIGIN)
-                    {
-                        closestOrigin = new RayTraceWrapper(placement, optional.get(), null);
-                    }
-
-                    return true;
-                }
+                closestOrigin = new RayTraceWrapper(placement, hit, null);
             }
+
+            return true;
         }
 
         return false;
@@ -290,7 +313,7 @@ public class RayTraceUtils
     @Nullable
     public static BlockHitResult traceToPositions(List<BlockPos> posList, Entity entity, double range)
     {
-        if (posList.isEmpty())
+        if (posList == null || posList.isEmpty() || entity == null)
         {
             return null;
         }
@@ -328,6 +351,11 @@ public class RayTraceUtils
     public static BlockHitResult traceToSchematicWorld(Entity entity, double range,
                                                        boolean respectRenderRange, boolean targetFluids)
     {
+        if (entity == null)
+        {
+            return null;
+        }
+
         boolean invert = Hotkeys.INVERT_GHOST_BLOCK_RENDER_STATE.getKeybind().isKeybindHeld();
 
         if (respectRenderRange &&
@@ -363,7 +391,35 @@ public class RayTraceUtils
                                                   double range, boolean respectRenderRange,
                                                   boolean targetFluids, boolean includeVerifier)
     {
-        HitResult traceClient = getRayTraceFromEntity(worldClient, entity, targetFluids, range);
+        return getGenericTrace(worldClient, entity, range, respectRenderRange, targetFluids, includeVerifier, true);
+    }
+
+    @Nullable
+    public static RayTraceWrapper getHudBlockTrace(World worldClient, Entity entity, double range)
+    {
+        return getHudBlockTrace(worldClient, entity, range, true, true, false);
+    }
+
+    @Nullable
+    public static RayTraceWrapper getHudBlockTrace(World worldClient, Entity entity,
+                                                   double range, boolean respectRenderRange,
+                                                   boolean targetFluids, boolean includeVerifier)
+    {
+        return getGenericTrace(worldClient, entity, range, respectRenderRange, targetFluids, includeVerifier, false);
+    }
+
+    @Nullable
+    private static RayTraceWrapper getGenericTrace(World worldClient, Entity entity,
+                                                   double range, boolean respectRenderRange,
+                                                   boolean targetFluids, boolean includeVerifier,
+                                                   boolean includeEntities)
+    {
+        if (worldClient == null || entity == null)
+        {
+            return null;
+        }
+
+        HitResult traceClient = getRayTraceFromEntity(worldClient, entity, targetFluids, includeEntities, range);
         HitResult traceSchematic = traceToSchematicWorld(entity, range, respectRenderRange, targetFluids);
         double distClosest = -1D;
         HitType type = HitType.MISS;
@@ -438,17 +494,24 @@ public class RayTraceUtils
     }
 
     @Nullable
-    public static BlockPos getFurthestSchematicWorldBlockBeforeVanilla(World worldClient,
-                                                                       Entity entity,
-                                                                       double maxRange,
-                                                                       boolean requireVanillaBlockBehind)
+    private static BlockHitResult findFurthestSchematicHitBeforeVanilla(
+            World worldClient,
+            Entity entity,
+            double maxRange,
+            boolean requireVanillaBlockBehind,
+            @Nullable BlockPos[] outVanillaPos,
+            @Nullable Direction[] outVanillaSide)
     {
-        Vec3d eyesPos = entity.getCameraPosVec(1f);
-        Vec3d rangedLookRot = entity.getRotationVec(1f).multiply(maxRange);
-        Vec3d lookEndPos = eyesPos.add(rangedLookRot);
+        if (worldClient == null || entity == null)
+        {
+            return null;
+        }
 
-        @Nullable BlockPos closestVanillaPos = null;
-        @Nullable Direction side = null;
+        Vec3d eyesPos = entity.getCameraPosVec(1f);
+        Vec3d lookEndPos = eyesPos.add(entity.getRotationVec(1f).multiply(maxRange));
+
+        BlockPos closestVanillaPos = null;
+        Direction side = null;
         double closestVanilla = -1.0;
 
         HitResult traceVanilla = getRayTraceFromEntity(worldClient, entity, false, maxRange);
@@ -465,8 +528,10 @@ public class RayTraceUtils
             return null;
         }
 
-        World worldSchematic = SchematicWorldHandler.getSchematicWorld();
+        if (outVanillaPos != null) { outVanillaPos[0] = closestVanillaPos; }
+        if (outVanillaSide != null) { outVanillaSide[0] = side; }
 
+        World worldSchematic = SchematicWorldHandler.getSchematicWorld();
         if (worldSchematic == null)
         {
             return null;
@@ -476,40 +541,46 @@ public class RayTraceUtils
         BlockHitResult furthestTrace = null;
         double furthestDist = -1.0;
 
-        if (list.isEmpty() == false)
+        for (BlockHitResult trace : list)
         {
-            for (BlockHitResult trace : list)
+            double dist = trace.getPos().squaredDistanceTo(eyesPos);
+
+            if ((furthestDist < 0 || dist > furthestDist) &&
+                (dist < closestVanilla || closestVanilla < 0) &&
+                trace.getBlockPos().equals(closestVanillaPos) == false)
             {
-                double dist = trace.getPos().squaredDistanceTo(eyesPos);
+                furthestDist = dist;
+                furthestTrace = trace;
+            }
 
-                if ((furthestDist < 0 || dist > furthestDist) &&
-                    (dist < closestVanilla || closestVanilla < 0) &&
-                    trace.getBlockPos().equals(closestVanillaPos) == false)
-                {
-                    furthestDist = dist;
-                    furthestTrace = trace;
-                }
-
-                if (closestVanilla >= 0 && dist > closestVanilla)
-                {
-                    break;
-                }
+            if (closestVanilla >= 0 && dist > closestVanilla)
+            {
+                break;
             }
         }
 
-        // Didn't trace to any schematic blocks, but hit a vanilla block.
-        // Check if there is a schematic block adjacent to the vanilla block
-        // (which means that it has a non-full-cube collision box, since
-        // it wasn't hit by the trace), and no block in the client world.
-        // Note that this method is only used for the "pickBlockLast" type
-        // of pick blocking, not for the "first" variant, where this would
-        // probably be annoying if you want to pick block the client world block.
-        if (furthestTrace == null && side != null && closestVanillaPos != null)
+        return furthestTrace;
+    }
+
+    @Nullable
+    public static BlockPos getFurthestSchematicWorldBlockBeforeVanilla(World worldClient,
+                                                                       Entity entity,
+                                                                       double maxRange,
+                                                                       boolean requireVanillaBlockBehind)
+    {
+        BlockPos[] vanillaPos = new BlockPos[1];
+        Direction[] vanillaSide = new Direction[1];
+        BlockHitResult furthestTrace = findFurthestSchematicHitBeforeVanilla(
+                worldClient, entity, maxRange, requireVanillaBlockBehind, vanillaPos, vanillaSide);
+
+        if (furthestTrace == null && vanillaSide[0] != null && vanillaPos[0] != null)
         {
-            BlockPos pos = closestVanillaPos.offset(side);
+            World worldSchematic = SchematicWorldHandler.getSchematicWorld();
+            BlockPos pos = vanillaPos[0].offset(vanillaSide[0]);
             LayerRange layerRange = DataManager.getRenderLayerRange();
 
-            if (layerRange.isPositionWithinRange(pos) &&
+            if (worldSchematic != null &&
+                layerRange.isPositionWithinRange(pos) &&
                 worldSchematic.getBlockState(pos).isAir() == false &&
                 worldClient.getBlockState(pos).isAir())
             {
@@ -525,60 +596,25 @@ public class RayTraceUtils
                                                                               Entity entity,
                                                                               double maxRange)
     {
-        Vec3d eyesPos = entity.getCameraPosVec(1f);
-        Vec3d rangedLookRot = entity.getRotationVec(1f).multiply(maxRange);
-        Vec3d lookEndPos = eyesPos.add(rangedLookRot);
-
-        @Nullable BlockPos closestVanillaPos = null;
-        double closestVanilla = -1.0;
-
-        HitResult traceVanilla = getRayTraceFromEntity(worldClient, entity, false, maxRange);
-
-        if (traceVanilla.getType() == HitResult.Type.BLOCK)
-        {
-            closestVanilla = traceVanilla.getPos().squaredDistanceTo(eyesPos);
-            BlockHitResult vanillaHitResult = (BlockHitResult) traceVanilla;
-            closestVanillaPos = vanillaHitResult.getBlockPos();
-        }
-
-        World worldSchematic = SchematicWorldHandler.getSchematicWorld();
-
-        if (worldSchematic == null)
-        {
-            return null;
-        }
-
-        List<BlockHitResult> list = rayTraceBlocksToList(worldSchematic, eyesPos, lookEndPos, RaycastContext.FluidHandling.NONE, false, false, true, 200);
-        BlockHitResult furthestTrace = null;
-        double furthestDist = -1.0;
-
-        if (list.isEmpty() == false)
-        {
-            for (BlockHitResult trace : list)
-            {
-                double dist = trace.getPos().squaredDistanceTo(eyesPos);
-
-                if ((furthestDist < 0 || dist > furthestDist) &&
-                    (dist < closestVanilla || closestVanilla < 0) &&
-                    trace.getBlockPos().equals(closestVanillaPos) == false)
-                {
-                    furthestDist = dist;
-                    furthestTrace = trace;
-                }
-
-                if (closestVanilla >= 0 && dist > closestVanilla)
-                {
-                    break;
-                }
-            }
-        }
-
+        BlockHitResult furthestTrace = findFurthestSchematicHitBeforeVanilla(
+                worldClient, entity, maxRange, false, null, null);
         return furthestTrace != null ? new RayTraceWrapper(HitType.SCHEMATIC_BLOCK, furthestTrace) : null;
     }
 
     @Nonnull
     public static HitResult getRayTraceFromEntity(World world, Entity entity, boolean useLiquids, double range)
     {
+        return getRayTraceFromEntity(world, entity, useLiquids, true, range);
+    }
+
+    @Nonnull
+    public static HitResult getRayTraceFromEntity(World world, Entity entity, boolean useLiquids, boolean includeEntities, double range)
+    {
+        if (world == null || entity == null)
+        {
+            return BlockHitResult.createMissed(Vec3d.ZERO, Direction.UP, BlockPos.ORIGIN);
+        }
+
         Vec3d eyesPos = entity.getCameraPosVec(1f);
         Vec3d rangedLookRot = entity.getRotationVec(1f).multiply(range);
         Vec3d lookEndPos = eyesPos.add(rangedLookRot);
@@ -586,34 +622,37 @@ public class RayTraceUtils
 
         HitResult result = rayTraceBlocks(world, eyesPos, lookEndPos, fluidMode, false, false, false, 1000);
 
-        net.minecraft.util.math.Box bb = entity.getBoundingBox().expand(rangedLookRot.x, rangedLookRot.y, rangedLookRot.z).expand(1d, 1d, 1d);
-        List<Entity> list = world.getOtherEntities(entity, bb);
-
-        double closest = result != null && result.getType() == HitResult.Type.BLOCK ? eyesPos.distanceTo(result.getPos()) : Double.MAX_VALUE;
-        Entity targetEntity = null;
-        Optional<Vec3d> optional = Optional.empty();
-
-        for (int i = 0; i < list.size(); i++)
+        if (includeEntities)
         {
-            Entity entityTmp = list.get(i);
-            Optional<Vec3d> optionalTmp = entityTmp.getBoundingBox().raycast(eyesPos, lookEndPos);
+            net.minecraft.util.math.Box bb = entity.getBoundingBox().expand(rangedLookRot.x, rangedLookRot.y, rangedLookRot.z).expand(1d, 1d, 1d);
+            List<Entity> list = world.getOtherEntities(entity, bb);
 
-            if (optionalTmp.isPresent())
+            double closest = result != null && result.getType() == HitResult.Type.BLOCK ? eyesPos.distanceTo(result.getPos()) : Double.MAX_VALUE;
+            Entity targetEntity = null;
+            Optional<Vec3d> optional = Optional.empty();
+
+            for (int i = 0; i < list.size(); i++)
             {
-                double distance = eyesPos.distanceTo(optionalTmp.get());
+                Entity entityTmp = list.get(i);
+                Optional<Vec3d> optionalTmp = entityTmp.getBoundingBox().raycast(eyesPos, lookEndPos);
 
-                if (distance <= closest)
+                if (optionalTmp.isPresent())
                 {
-                    targetEntity = entityTmp;
-                    optional = optionalTmp;
-                    closest = distance;
+                    double distance = eyesPos.distanceTo(optionalTmp.get());
+
+                    if (distance <= closest)
+                    {
+                        targetEntity = entityTmp;
+                        optional = optionalTmp;
+                        closest = distance;
+                    }
                 }
             }
-        }
 
-        if (targetEntity != null)
-        {
-            result = new EntityHitResult(targetEntity, optional.get());
+            if (targetEntity != null)
+            {
+                result = new EntityHitResult(targetEntity, optional.get());
+            }
         }
 
         if (result == null || eyesPos.distanceTo(result.getPos()) > range)
@@ -624,13 +663,12 @@ public class RayTraceUtils
         return result;
     }
 
-    /**
-     * Mostly copy pasted from World#rayTraceBlocks() except for the added maxSteps argument and the layer range check
-     */
     @Nullable
-    public static BlockHitResult rayTraceBlocks(World world, Vec3d start, Vec3d end,
+    private static BlockHitResult rayTraceBlocksInternal(
+            World world, Vec3d start, Vec3d end,
             RaycastContext.FluidHandling fluidMode, boolean ignoreBlockWithoutBoundingBox,
-            boolean returnLastUncollidableBlock, boolean respectLayerRange, int maxSteps)
+            boolean returnLastUncollidableBlock, boolean respectLayerRange, int maxSteps,
+            @Nullable List<BlockHitResult> hitsOut)
     {
         if (Double.isNaN(start.x) || Double.isNaN(start.y) || Double.isNaN(start.z) ||
             Double.isNaN(end.x) || Double.isNaN(end.y) || Double.isNaN(end.z))
@@ -643,31 +681,87 @@ public class RayTraceUtils
 
         BlockState blockState = world.getBlockState(data.blockPos);
         FluidState fluidState = world.getFluidState(data.blockPos);
-
-        BlockHitResult trace = traceFirstStep(data, world, blockState, fluidState, ignoreBlockWithoutBoundingBox, returnLastUncollidableBlock, respectLayerRange);
+        BlockHitResult trace = traceFirstStep(data, world, blockState, fluidState,
+                ignoreBlockWithoutBoundingBox, returnLastUncollidableBlock, respectLayerRange);
 
         if (trace != null)
         {
-            return trace;
+            if (hitsOut == null)
+            {
+                return trace;
+            }
+            hitsOut.add(trace);
         }
 
         while (--maxSteps >= 0)
         {
             if (rayTraceCalcs(data, returnLastUncollidableBlock, respectLayerRange))
             {
+                if (hitsOut != null && data.trace != null)
+                {
+                    hitsOut.add(data.trace);
+                }
                 return data.trace;
             }
 
             blockState = world.getBlockState(data.blockPos);
             fluidState = world.getFluidState(data.blockPos);
 
-            if (traceLoopSteps(data, world, blockState, fluidState, ignoreBlockWithoutBoundingBox, returnLastUncollidableBlock, respectLayerRange))
+            if (traceLoopSteps(data, world, blockState, fluidState,
+                    ignoreBlockWithoutBoundingBox, returnLastUncollidableBlock, respectLayerRange))
             {
-                return data.trace;
+                if (hitsOut == null)
+                {
+                    return data.trace;
+                }
+                hitsOut.add(data.trace);
             }
         }
 
         return returnLastUncollidableBlock ? data.trace : null;
+    }
+
+    /**
+     * Mostly copy pasted from World#rayTraceBlocks() except for the added maxSteps argument and the layer range check
+     */
+    @Nullable
+    public static BlockHitResult rayTraceBlocks(World world, Vec3d start, Vec3d end,
+            RaycastContext.FluidHandling fluidMode, boolean ignoreBlockWithoutBoundingBox,
+            boolean returnLastUncollidableBlock, boolean respectLayerRange, int maxSteps)
+    {
+        return rayTraceBlocksInternal(world, start, end, fluidMode,
+                ignoreBlockWithoutBoundingBox, returnLastUncollidableBlock, respectLayerRange, maxSteps, null);
+    }
+
+    @Nullable
+    private static BlockHitResult raycastBlockOrFluid(RayTraceCalcsData data, World world, BlockState blockState,
+                                                      FluidState fluidState, boolean blockCollidable, boolean fluidCollidable)
+    {
+        BlockHitResult trace = null;
+
+        if (blockCollidable)
+        {
+            trace = blockState.getOutlineShape(world, data.blockPos).raycast(data.start, data.end, data.blockPos);
+        }
+
+        if (trace == null && fluidCollidable)
+        {
+            trace = fluidState.getShape(world, data.blockPos).raycast(data.start, data.end, data.blockPos);
+        }
+
+        return trace;
+    }
+
+    private static boolean canTraceBlock(RayTraceCalcsData data, World world, BlockState blockState,
+                                         boolean ignoreBlockWithoutBoundingBox, boolean allowPortal, boolean respectLayerRange)
+    {
+        if (respectLayerRange && data.range.isPositionWithinRange(data.x, data.y, data.z) == false)
+        {
+            return false;
+        }
+        return ignoreBlockWithoutBoundingBox == false ||
+               (allowPortal && blockState.getMaterial() == Material.PORTAL) ||
+               blockState.getCollisionShape(world, data.blockPos).isEmpty() == false;
     }
 
     @Nullable
@@ -676,69 +770,37 @@ public class RayTraceUtils
             boolean ignoreBlockWithoutBoundingBox,
             boolean returnLastUncollidableBlock, boolean respectLayerRange)
     {
-        if ((respectLayerRange == false || data.range.isPositionWithinRange(data.x, data.y, data.z)) &&
-            (ignoreBlockWithoutBoundingBox == false || blockState.getCollisionShape(world, data.blockPos).isEmpty() == false))
+        if (canTraceBlock(data, world, blockState, ignoreBlockWithoutBoundingBox, false, respectLayerRange))
         {
-            VoxelShape blockShape = blockState.getOutlineShape(world, data.blockPos);
-            boolean blockCollidable = ! blockShape.isEmpty();
+            boolean blockCollidable = blockState.getOutlineShape(world, data.blockPos).isEmpty() == false;
             boolean fluidCollidable = data.fluidMode.handled(fluidState);
 
             if (blockCollidable || fluidCollidable)
             {
-                BlockHitResult trace = null;
-
-                if (blockCollidable)
-                {
-                    trace = blockShape.raycast(data.start, data.end, data.blockPos);
-                }
-
-                if (trace == null && fluidCollidable)
-                {
-                    trace = fluidState.getShape(world, data.blockPos).raycast(data.start, data.end, data.blockPos);
-                }
-
-                if (trace != null)
-                {
-                    return trace;
-                }
+                return raycastBlockOrFluid(data, world, blockState, fluidState, blockCollidable, fluidCollidable);
             }
         }
 
         return null;
     }
 
-    @Nullable
     private static boolean traceLoopSteps(RayTraceCalcsData data,
             World world, BlockState blockState, FluidState fluidState,
             boolean ignoreBlockWithoutBoundingBox,
             boolean returnLastUncollidableBlock, boolean respectLayerRange)
     {
-        if ((respectLayerRange == false || data.range.isPositionWithinRange(data.x, data.y, data.z)) &&
-            (ignoreBlockWithoutBoundingBox == false || blockState.getMaterial() == Material.PORTAL ||
-             blockState.getCollisionShape(world, data.blockPos).isEmpty() == false))
+        if (canTraceBlock(data, world, blockState, ignoreBlockWithoutBoundingBox, true, respectLayerRange))
         {
-            VoxelShape blockShape = blockState.getOutlineShape(world, data.blockPos);
-            boolean blockCollidable = ! blockShape.isEmpty();
+            boolean blockCollidable = blockState.getOutlineShape(world, data.blockPos).isEmpty() == false;
             boolean fluidCollidable = data.fluidMode.handled(fluidState);
 
             if (blockCollidable == false && fluidCollidable == false)
             {
-                Vec3d pos = new Vec3d(data.currentX, data.currentY, data.currentZ);
-                data.trace = BlockHitResult.createMissed(pos, data.facing, data.blockPos);
+                data.trace = BlockHitResult.createMissed(new Vec3d(data.currentX, data.currentY, data.currentZ), data.facing, data.blockPos);
             }
             else
             {
-                BlockHitResult traceTmp = null;
-
-                if (blockCollidable)
-                {
-                    traceTmp = blockShape.raycast(data.start, data.end, data.blockPos);
-                }
-
-                if (traceTmp == null && fluidCollidable)
-                {
-                    traceTmp = fluidState.getShape(world, data.blockPos).raycast(data.start, data.end, data.blockPos);
-                }
+                BlockHitResult traceTmp = raycastBlockOrFluid(data, world, blockState, fluidState, blockCollidable, fluidCollidable);
 
                 if (traceTmp != null)
                 {
@@ -751,63 +813,20 @@ public class RayTraceUtils
         return false;
     }
 
-    public static List<BlockHitResult> rayTraceBlocksToList(World world, Vec3d start, Vec3d end,
-            RaycastContext.FluidHandling fluidMode, boolean ignoreBlockWithoutBoundingBox,
-            boolean returnLastUncollidableBlock, boolean respectLayerRange, int maxSteps)
+    private static double computeAxisStep(int current, int target, double currentCoord, double distToEnd)
     {
-        if (Double.isNaN(start.x) || Double.isNaN(start.y) || Double.isNaN(start.z) ||
-            Double.isNaN(end.x) || Double.isNaN(end.y) || Double.isNaN(end.z))
+        if (target == current)
         {
-            return ImmutableList.of();
+            return 999.0D;
         }
 
-        LayerRange range = DataManager.getRenderLayerRange();
-        RayTraceCalcsData data = new RayTraceCalcsData(start, end, range, fluidMode);
-
-        BlockState blockState = world.getBlockState(data.blockPos);
-        FluidState fluidState = world.getFluidState(data.blockPos);
-
-        BlockHitResult trace = traceFirstStep(data, world, blockState, fluidState, ignoreBlockWithoutBoundingBox, returnLastUncollidableBlock, respectLayerRange);
-        List<BlockHitResult> hits = new ArrayList<>();
-
-        if (trace != null)
-        {
-            hits.add(trace);
-        }
-
-        while (--maxSteps >= 0)
-        {
-            if (rayTraceCalcs(data, returnLastUncollidableBlock, respectLayerRange))
-            {
-                if (data.trace != null)
-                {
-                    hits.add(data.trace);
-                }
-
-                return hits;
-            }
-
-            blockState = world.getBlockState(data.blockPos);
-            fluidState = world.getFluidState(data.blockPos);
-
-            if (traceLoopSteps(data, world, blockState, fluidState, ignoreBlockWithoutBoundingBox, returnLastUncollidableBlock, respectLayerRange))
-            {
-                hits.add(data.trace);
-            }
-        }
-
-        return hits;
+        double nextCoord = target > current ? (double) current + 1.0D : (double) current;
+        double relStep = (nextCoord - currentCoord) / distToEnd;
+        return relStep == -0.0D ? -1.0E-4D : relStep;
     }
 
     private static boolean rayTraceCalcs(RayTraceCalcsData data, boolean returnLastNonCollidableBlock, boolean respectLayerRange)
     {
-        boolean xDiffers = true;
-        boolean yDiffers = true;
-        boolean zDiffers = true;
-        double nextX = 999.0D;
-        double nextY = 999.0D;
-        double nextZ = 999.0D;
-
         if (Double.isNaN(data.currentX) || Double.isNaN(data.currentY) || Double.isNaN(data.currentZ))
         {
             data.trace = null;
@@ -820,90 +839,20 @@ public class RayTraceUtils
             {
                 data.trace = null;
             }
-
             return true;
         }
 
-        if (data.xEnd > data.x)
-        {
-            nextX = (double) data.x + 1.0D;
-        }
-        else if (data.xEnd < data.x)
-        {
-            nextX = (double) data.x + 0.0D;
-        }
-        else
-        {
-            xDiffers = false;
-        }
-
-        if (data.yEnd > data.y)
-        {
-            nextY = (double) data.y + 1.0D;
-        }
-        else if (data.yEnd < data.y)
-        {
-            nextY = (double) data.y + 0.0D;
-        }
-        else
-        {
-            yDiffers = false;
-        }
-
-        if (data.zEnd > data.z)
-        {
-            nextZ = (double) data.z + 1.0D;
-        }
-        else if (data.zEnd < data.z)
-        {
-            nextZ = (double) data.z + 0.0D;
-        }
-        else
-        {
-            zDiffers = false;
-        }
-
-        double relStepX = 999.0D;
-        double relStepY = 999.0D;
-        double relStepZ = 999.0D;
         double distToEndX = data.end.x - data.currentX;
         double distToEndY = data.end.y - data.currentY;
         double distToEndZ = data.end.z - data.currentZ;
-
-        if (xDiffers)
-        {
-            relStepX = (nextX - data.currentX) / distToEndX;
-        }
-
-        if (yDiffers)
-        {
-            relStepY = (nextY - data.currentY) / distToEndY;
-        }
-
-        if (zDiffers)
-        {
-            relStepZ = (nextZ - data.currentZ) / distToEndZ;
-        }
-
-        if (relStepX == -0.0D)
-        {
-            relStepX = -1.0E-4D;
-        }
-
-        if (relStepY == -0.0D)
-        {
-            relStepY = -1.0E-4D;
-        }
-
-        if (relStepZ == -0.0D)
-        {
-            relStepZ = -1.0E-4D;
-        }
+        double relStepX = computeAxisStep(data.x, data.xEnd, data.currentX, distToEndX);
+        double relStepY = computeAxisStep(data.y, data.yEnd, data.currentY, distToEndY);
+        double relStepZ = computeAxisStep(data.z, data.zEnd, data.currentZ, distToEndZ);
 
         if (relStepX < relStepY && relStepX < relStepZ)
         {
             data.facing = data.xEnd > data.x ? Direction.WEST : Direction.EAST;
-            data.currentX = nextX;
+            data.currentX = data.xEnd > data.x ? (double) data.x + 1.0D : (double) data.x;
             data.currentY += distToEndY * relStepX;
             data.currentZ += distToEndZ * relStepX;
         }
@@ -911,7 +860,7 @@ public class RayTraceUtils
         {
             data.facing = data.yEnd > data.y ? Direction.DOWN : Direction.UP;
             data.currentX += distToEndX * relStepY;
-            data.currentY = nextY;
+            data.currentY = data.yEnd > data.y ? (double) data.y + 1.0D : (double) data.y;
             data.currentZ += distToEndZ * relStepY;
         }
         else
@@ -919,15 +868,24 @@ public class RayTraceUtils
             data.facing = data.zEnd > data.z ? Direction.NORTH : Direction.SOUTH;
             data.currentX += distToEndX * relStepZ;
             data.currentY += distToEndY * relStepZ;
-            data.currentZ = nextZ;
+            data.currentZ = data.zEnd > data.z ? (double) data.z + 1.0D : (double) data.z;
         }
 
         data.x = MathHelper.floor(data.currentX) - (data.facing == Direction.EAST ?  1 : 0);
         data.y = MathHelper.floor(data.currentY) - (data.facing == Direction.UP ?    1 : 0);
         data.z = MathHelper.floor(data.currentZ) - (data.facing == Direction.SOUTH ? 1 : 0);
         data.blockPos = new BlockPos(data.x, data.y, data.z);
-
         return false;
+    }
+
+    public static List<BlockHitResult> rayTraceBlocksToList(World world, Vec3d start, Vec3d end,
+            RaycastContext.FluidHandling fluidMode, boolean ignoreBlockWithoutBoundingBox,
+            boolean returnLastUncollidableBlock, boolean respectLayerRange, int maxSteps)
+    {
+        List<BlockHitResult> hits = new ArrayList<>();
+        rayTraceBlocksInternal(world, start, end, fluidMode,
+                ignoreBlockWithoutBoundingBox, returnLastUncollidableBlock, respectLayerRange, maxSteps, hits);
+        return hits;
     }
 
     public static class RayTraceCalcsData

@@ -1,0 +1,427 @@
+package fi.dy.masa.litematica.util;
+
+import fi.dy.masa.litematica.util.BackpackTransferState.CloseAction;
+import fi.dy.masa.litematica.util.BackpackTransferState.HotbarSlotInfo;
+import fi.dy.masa.litematica.util.BackpackTransferState.Phase;
+import org.junit.jupiter.api.Test;
+
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class BackpackTransferStateTest
+{
+    @Test
+    void happyPathTransitionsThroughOwnedCloseToCompleted()
+    {
+        BackpackTransferState state = new BackpackTransferState();
+
+        assertEquals(Phase.IDLE, state.getPhase());
+        assertFalse(state.isActive());
+
+        assertTrue(state.beginOpenRequest("minecraft:stone", 2, 7L, 1_000L));
+        assertEquals(Phase.OPEN_REQUESTED, state.getPhase());
+        assertTrue(state.isActive());
+        assertEquals("minecraft:stone", state.getActiveItemKey());
+        assertEquals(2, state.getTargetHotbarSlot());
+        assertEquals(7L, state.getStartedJoinGeneration());
+
+        assertTrue(state.bindHandler(42));
+        assertEquals(Phase.HANDLER_BOUND, state.getPhase());
+        assertTrue(state.isOwnedHandler(42));
+        assertFalse(state.isOwnedHandler(99));
+
+        assertTrue(state.markMoveSent(42));
+        assertEquals(Phase.MOVE_SENT, state.getPhase());
+
+        assertEquals(
+                CloseAction.CLOSE_OWNED_HANDLER,
+                state.evaluateCloseAndFinish(true, 42, true, true, Phase.COMPLETED));
+        assertEquals(Phase.COMPLETED, state.getPhase());
+        assertFalse(state.isActive());
+        assertFalse(state.hasOwnedHandler());
+        assertEquals(BackpackTransferState.NO_SYNC_ID, state.getOwnedSyncId());
+    }
+
+    @Test
+    void waitingForNextRemainsActiveExhaustsCleanlyAndChecksJoinGenerationAndBudget()
+    {
+        BackpackTransferState state = new BackpackTransferState();
+
+        assertTrue(state.beginOpenRequest("minecraft:stone", 1, 5L, 1_000L));
+        assertTrue(state.bindHandler(14));
+
+        assertEquals(CloseAction.CLOSE_OWNED_HANDLER, state.prepareNextCandidate(true, 14, true, true));
+        assertEquals(Phase.WAITING_FOR_NEXT, state.getPhase());
+        assertTrue(state.isActive());
+        assertFalse(state.hasOwnedHandler());
+        assertTrue(state.isJoinGenerationMismatch(6L));
+        assertFalse(state.isJoinGenerationMismatch(5L));
+
+        assertFinishOutcome(state, CloseAction.NO_CLOSE_NEEDED, false, BackpackTransferState.NO_SYNC_ID, true, true, Phase.ABORTED_SAFE, Phase.ABORTED_SAFE);
+        assertFalse(state.isActive());
+
+        assertBeginAndBind(state, "minecraft:stone", 1, 5L, 1_250L, 15);
+        assertEquals(CloseAction.CLOSE_OWNED_HANDLER, state.prepareNextCandidate(true, 15, true, true));
+        assertEquals(Phase.WAITING_FOR_NEXT, state.getPhase());
+        assertFalse(state.beginOpenRequest("minecraft:stone", 1, 5L, 1_499L));
+        assertEquals(Phase.WAITING_FOR_NEXT, state.getPhase());
+
+        assertBeginAndBind(state, "minecraft:stone", 1, 5L, 1_500L, 16);
+
+        assertEquals(CloseAction.REFUSE_MANUAL_RECOVERY, state.prepareNextCandidate(true, 99, true, true));
+        assertEquals(Phase.FAILED_MANUAL_RECOVERY, state.getPhase());
+        assertFalse(state.isActive());
+    }
+
+    @Test
+    void identityMismatchRefusesAutoCloseEvenWhenSyncIdMatches()
+    {
+        BackpackTransferState state = new BackpackTransferState();
+
+        assertBeginAndBind(state, "minecraft:stone", 1, 2L, 1_000L, 18);
+        assertFinishOutcome(state, CloseAction.REFUSE_MANUAL_RECOVERY, true, 18, true, false, Phase.COMPLETED, Phase.FAILED_MANUAL_RECOVERY);
+        assertTrue(state.isManualRecoveryRequired());
+
+        state.reset();
+        assertBeginAndBind(state, "minecraft:stone", 1, 2L, 1_500L, 19);
+        assertEquals(
+                CloseAction.REFUSE_MANUAL_RECOVERY,
+                state.prepareNextCandidate(true, 19, true, false));
+        assertEquals(Phase.FAILED_MANUAL_RECOVERY, state.getPhase());
+    }
+
+    @Test
+    void strictBackpackContextAcceptsOnlyItemBackpackWithMainHandlerAndMatchingSlot()
+    {
+        assertTrue(BackpackTransferState.isVerifiedBackpackContext(9, 9, "ITEM_BACKPACK", "main", "main"));
+        assertFalse(BackpackTransferState.isVerifiedBackpackContext(9, 10, "ITEM_BACKPACK", "main", "main"));
+        assertFalse(BackpackTransferState.isVerifiedBackpackContext(9, 9, "ITEM", "main", "main"));
+        assertFalse(BackpackTransferState.isVerifiedBackpackContext(9, 9, "ITEM_SUB_BACKPACK", "main", "main"));
+        assertFalse(BackpackTransferState.isVerifiedBackpackContext(9, 9, null, "main", "main"));
+        assertFalse(BackpackTransferState.isVerifiedBackpackContext(9, 9, "ITEM_BACKPACK", null, "main"));
+        assertFalse(BackpackTransferState.isVerifiedBackpackContext(9, 9, "ITEM_BACKPACK", "", "main"));
+        assertFalse(BackpackTransferState.isVerifiedBackpackContext(9, 9, "ITEM_BACKPACK", "curios", "main"));
+    }
+
+    @Test
+    void cosmeticNbtAllowlistAcceptsOnlyBannerPatternsAndSkullOwner()
+    {
+        // Clean / empty NBT
+        assertTrue(BackpackTransferState.isCosmeticOnlyNbt(false, false, false, false, true, Set.of(), false, Set.of(), false));
+        assertTrue(BackpackTransferState.isCosmeticOnlyNbt(false, false, false, true, true, Set.of(), false, Set.of(), false));
+
+        // Empty BlockEntityTag / empty Items list (clean empty shulker boxes, incl. vanilla-written "id")
+        assertTrue(BackpackTransferState.isCosmeticOnlyNbt(false, false, false, true, false, Set.of("BlockEntityTag"), true, Set.of(), false));
+        assertTrue(BackpackTransferState.isCosmeticOnlyNbt(false, false, false, true, false, Set.of("BlockEntityTag"), true, Set.of("Items"), true));
+        assertTrue(BackpackTransferState.isCosmeticOnlyNbt(false, false, false, true, false, Set.of("BlockEntityTag"), true, Set.of("Items", "id"), true));
+
+        // Patterned banner (incl. loom-written "id") & textured skull
+        assertTrue(BackpackTransferState.isCosmeticOnlyNbt(false, false, false, true, false, Set.of("BlockEntityTag"), true, Set.of("Patterns"), false));
+        assertTrue(BackpackTransferState.isCosmeticOnlyNbt(false, false, false, true, false, Set.of("BlockEntityTag"), true, Set.of("Patterns", "id"), false));
+        assertTrue(BackpackTransferState.isCosmeticOnlyNbt(false, false, false, true, false, Set.of("BlockEntityTag"), true, Set.of("Patterns", "Base", "id"), false));
+        assertTrue(BackpackTransferState.isCosmeticOnlyNbt(false, false, false, true, false, Set.of("SkullOwner"), false, Set.of(), false));
+
+        // Reject backpacks, custom names, enchantments
+        assertFalse(BackpackTransferState.isCosmeticOnlyNbt(true, false, false, false, true, Set.of(), false, Set.of(), false));
+        assertFalse(BackpackTransferState.isCosmeticOnlyNbt(false, true, false, true, false, Set.of("SkullOwner"), false, Set.of(), false));
+        assertFalse(BackpackTransferState.isCosmeticOnlyNbt(false, false, true, true, false, Set.of("SkullOwner"), false, Set.of(), false));
+
+        // Reject bee nests (with or without "id"), BlockStateTag, non-empty container Items (with or without "id"), LootTable, unknown modded keys
+        assertFalse(isCosmeticBlockEntity(Set.of("Bees")));
+        assertFalse(isCosmeticBlockEntity(Set.of("Bees", "id")));
+        assertFalse(isCosmeticBlockEntity(Set.of("Items")));
+        assertFalse(isCosmeticBlockEntity(Set.of("Items", "id")));
+        assertFalse(isCosmeticBlockEntity(Set.of("Patterns", "Items")));
+        assertFalse(isCosmeticBlockEntity(Set.of("LootTable")));
+        assertFalse(BackpackTransferState.isCosmeticOnlyNbt(false, false, false, true, false, Set.of("BlockStateTag"), false, Set.of(), false));
+        assertFalse(BackpackTransferState.isCosmeticOnlyNbt(false, false, false, true, false, Set.of("ModdedContents"), false, Set.of(), false));
+    }
+
+    private static boolean isCosmeticBlockEntity(Set<String> beKeys)
+    {
+        return BackpackTransferState.isCosmeticOnlyNbt(false, false, false, true, false, Set.of("BlockEntityTag"), true, beKeys, false);
+    }
+
+    @Test
+    void printerStackMatchAllowsCleanShulkersAndCosmeticNbtWhileProtectingValuables()
+    {
+        // Plain target matches clean empty shulker boxes and cosmetic NBT (patterned banners / textured heads)
+        assertTrue(BackpackTransferState.isPrinterStackMatch(true, false, false, false));
+        assertFalse(BackpackTransferState.isPrinterStackMatch(false, false, false, false));
+        // Plain target rejects protected data (filled containers, backpacks, custom names, enchantments)
+        assertFalse(BackpackTransferState.isPrinterStackMatch(true, false, false, true));
+
+        // NBT target requires exact NBT equality
+        assertTrue(BackpackTransferState.isPrinterStackMatch(true, true, true, true));
+        assertFalse(BackpackTransferState.isPrinterStackMatch(true, true, false, true));
+    }
+
+    @Test
+    void creativePickBlockNeverOverwritesOccupiedShulkerOrContainerSlot()
+    {
+        assertFalse(BackpackTransferState.canOverwriteContainerSlot(true, true, true, true));
+        assertFalse(BackpackTransferState.canOverwriteContainerSlot(true, true, false, false));
+        assertFalse(BackpackTransferState.canOverwriteContainerSlot(false, true, true, false));
+        assertFalse(BackpackTransferState.canOverwriteContainerSlot(false, true, false, true));
+        assertFalse(BackpackTransferState.canOverwriteContainerSlot(false, false, true, true));
+        assertTrue(BackpackTransferState.canOverwriteContainerSlot(false, true, true, true));
+    }
+
+    @Test
+    void overStackedSwapRequiresVerifiedFreeDisplacementSlot()
+    {
+        assertFalse(BackpackTransferState.needsDisplacedSlotForSwap(64, 64, true));
+        assertFalse(BackpackTransferState.needsDisplacedSlotForSwap(256, 64, false));
+        assertTrue(BackpackTransferState.needsDisplacedSlotForSwap(256, 64, true));
+
+        assertTrue(BackpackTransferState.canPerformBackpackSwap(true, 64, 64, true, -1));
+        assertTrue(BackpackTransferState.canPerformBackpackSwap(true, 256, 64, false, -1));
+        assertFalse(BackpackTransferState.canPerformBackpackSwap(true, 256, 64, true, -1));
+        assertTrue(BackpackTransferState.canPerformBackpackSwap(true, 256, 64, true, 12));
+        assertFalse(BackpackTransferState.canPerformBackpackSwap(false, 64, 64, false, 12));
+    }
+
+    @Test
+    void abortPathTransitionsSafelyFromEveryActivePhase()
+    {
+        BackpackTransferState state = new BackpackTransferState();
+
+        assertTrue(state.beginOpenRequest("minecraft:oak_planks", 0, 1L, 0L));
+        assertFinishOutcome(state, CloseAction.NO_CLOSE_NEEDED, false, BackpackTransferState.NO_SYNC_ID, true, true, Phase.ABORTED_SAFE, Phase.ABORTED_SAFE);
+
+        assertBeginAndBind(state, "minecraft:oak_planks", 0, 1L, 250L, 10);
+        assertFinishOutcome(state, CloseAction.CLOSE_OWNED_HANDLER, true, 10, true, true, Phase.ABORTED_SAFE, Phase.ABORTED_SAFE);
+
+        assertBeginAndBind(state, "minecraft:oak_planks", 0, 1L, 500L, 11);
+        assertTrue(state.markMoveSent(11));
+        assertFinishOutcome(state, CloseAction.CLOSE_OWNED_HANDLER, true, 11, true, true, Phase.ABORTED_SAFE, Phase.ABORTED_SAFE);
+    }
+
+    @Test
+    void rejectsInvalidStateTransitionsAndTerminalPhaseArguments()
+    {
+        BackpackTransferState state = new BackpackTransferState();
+
+        assertFalse(state.bindHandler(1));
+        assertFalse(state.markMoveSent(1));
+        assertFalse(state.beginOpenRequest("", 0, 1L, 0L));
+        assertFalse(state.beginOpenRequest("minecraft:stone", -1, 1L, 0L));
+
+        assertTrue(state.beginOpenRequest("minecraft:stone", 1, 1L, 100L));
+        assertFalse(state.beginOpenRequest("minecraft:dirt", 1, 1L, 1_000L));
+        assertFalse(state.markMoveSent(1));
+
+        assertTrue(state.bindHandler(5));
+        assertFalse(state.bindHandler(6));
+        assertFalse(state.markMoveSent(6));
+
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> state.evaluateCloseAndFinish(true, 5, true, true, Phase.IDLE));
+    }
+
+    @Test
+    void refusesToCloseUnownedHandlerAndEntersManualRecovery()
+    {
+        BackpackTransferState state = new BackpackTransferState();
+
+        assertTrue(state.beginOpenRequest("minecraft:cobblestone", 0, 1L, 1_000L));
+        assertFinishOutcome(state, CloseAction.REFUSE_MANUAL_RECOVERY, true, 7, true, true, Phase.ABORTED_SAFE, Phase.FAILED_MANUAL_RECOVERY);
+        assertTrue(state.isManualRecoveryRequired());
+        assertFalse(state.beginOpenRequest("minecraft:dirt", 0, 1L, 5_000L));
+
+        assertTrue(state.acknowledgeManualRecovery());
+        assertEquals(Phase.IDLE, state.getPhase());
+
+        assertBeginAndBind(state, "minecraft:dirt", 0, 1L, 5_000L, 12);
+        assertFinishOutcome(state, CloseAction.REFUSE_MANUAL_RECOVERY, true, 99, true, true, Phase.COMPLETED, Phase.FAILED_MANUAL_RECOVERY);
+    }
+
+    @Test
+    void refusesToCloseOwnedHandlerWhenCursorIsNotEmpty()
+    {
+        BackpackTransferState state = new BackpackTransferState();
+
+        assertBeginAndBind(state, "minecraft:glass", 3, 2L, 1_000L, 21);
+        assertTrue(state.markMoveSent(21));
+        assertFalse(state.canCloseHandler(21, false));
+
+        assertFinishOutcome(state, CloseAction.REFUSE_MANUAL_RECOVERY, true, 21, false, true, Phase.COMPLETED, Phase.FAILED_MANUAL_RECOVERY);
+        assertTrue(state.isManualRecoveryRequired());
+        assertFalse(state.beginOpenRequest("minecraft:sand", 3, 2L, 10_000L));
+    }
+
+    @Test
+    void refusesFinishWithNonEmptyCursorEvenIfHandlerReportedClosed()
+    {
+        BackpackTransferState state = new BackpackTransferState();
+
+        assertTrue(state.beginOpenRequest("minecraft:glass", 3, 2L, 1_000L));
+        assertFinishOutcome(state, CloseAction.REFUSE_MANUAL_RECOVERY, false, BackpackTransferState.NO_SYNC_ID, false, true, Phase.ABORTED_SAFE, Phase.FAILED_MANUAL_RECOVERY);
+    }
+
+    private static void assertBeginAndBind(BackpackTransferState state, String item, int slot, long gen, long nowMs, int syncId)
+    {
+        assertTrue(state.beginOpenRequest(item, slot, gen, nowMs));
+        assertTrue(state.bindHandler(syncId));
+    }
+
+    private static void assertFinishOutcome(
+            BackpackTransferState state,
+            CloseAction expectedAction,
+            boolean hasHandler,
+            int syncId,
+            boolean cursorEmpty,
+            boolean identityMatch,
+            Phase requestedPhase,
+            Phase expectedPhase)
+    {
+        assertEquals(expectedAction, state.evaluateCloseAndFinish(hasHandler, syncId, cursorEmpty, identityMatch, requestedPhase));
+        assertEquals(expectedPhase, state.getPhase());
+    }
+
+    private static HotbarSlotInfo emptySlot(int idx)
+    {
+        return new HotbarSlotInfo(idx, true, false, false, false, false, false, false);
+    }
+
+    private static HotbarSlotInfo blockSlot(int idx)
+    {
+        return new HotbarSlotInfo(idx, false, true, false, false, false, false, false);
+    }
+
+    @Test
+    void selectSafeHotbarSlotProtectsShulkersContainersToolsCustomNamedEnchantedAndBackpacks()
+    {
+        HotbarSlotInfo[] slots = new HotbarSlotInfo[] {
+                new HotbarSlotInfo(0, false, false, false, false, true, false, false),  // pickaxe/tool
+                new HotbarSlotInfo(1, false, false, false, false, false, true, false),  // custom named
+                new HotbarSlotInfo(2, false, false, false, false, false, false, true),  // enchanted
+                new HotbarSlotInfo(3, false, false, true, false, false, false, false),  // backpack
+                new HotbarSlotInfo(4, false, true, false, true, false, false, false),   // shulker / filled container
+                new HotbarSlotInfo(5, false, false, false, false, false, false, false), // plain non-block
+                blockSlot(6),                                                           // plain block
+                emptySlot(7)                                                            // empty
+        };
+
+        assertEquals(7, BackpackTransferState.selectSafeHotbarSlot(0, slots, List.of(0, 1, 2, 3, 4, 5, 6, 7)));
+        assertEquals(6, BackpackTransferState.selectSafeHotbarSlot(0, slots, List.of(0, 1, 2, 3, 4, 5, 6)));
+        assertEquals(5, BackpackTransferState.selectSafeHotbarSlot(0, slots, List.of(0, 1, 2, 3, 4, 5)));
+        assertEquals(-1, BackpackTransferState.selectSafeHotbarSlot(0, slots, List.of(0, 1, 2, 3, 4)));
+        for (int protectedSlot : new int[] { 4, 3, 1, 2 })
+        {
+            assertEquals(-1, BackpackTransferState.selectSafeHotbarSlot(protectedSlot, slots, List.of(protectedSlot), false));
+        }
+        assertEquals(-1, BackpackTransferState.selectSafeHotbarSlot(0, slots, List.of(0), true));
+        assertEquals(0, BackpackTransferState.selectSafeHotbarSlot(0, slots, List.of(0), false));
+        assertEquals(-1, BackpackTransferState.selectSafeHotbarSlot(6, slots, List.of()));
+        assertEquals(-1, BackpackTransferState.selectSafeHotbarSlot(6, slots, null));
+    }
+
+    @Test
+    void selectSafeHotbarSlotPrefersSelectedWhenSafeAndEmptyOrBlock()
+    {
+        HotbarSlotInfo[] slots = new HotbarSlotInfo[] { blockSlot(0), blockSlot(1), emptySlot(2), emptySlot(3) };
+
+        assertEquals(3, BackpackTransferState.selectSafeHotbarSlot(3, slots, List.of(0, 1, 2, 3)));
+        assertEquals(2, BackpackTransferState.selectSafeHotbarSlot(1, slots, List.of(0, 1, 2)));
+        assertEquals(1, BackpackTransferState.selectSafeHotbarSlot(1, slots, List.of(0, 1)));
+    }
+
+    @Test
+    void sharedRequestBudgetEnforces250MsCooldownAcrossRequests()
+    {
+        BackpackTransferState state = new BackpackTransferState();
+
+        assertTrue(state.tryConsumeRequestBudget(0L));
+        assertFalse(state.canSendRequest(249L));
+        assertFalse(state.beginOpenRequest("minecraft:stone", 0, 1L, 249L));
+        assertEquals(Phase.IDLE, state.getPhase());
+
+        assertTrue(state.canSendRequest(250L));
+        assertTrue(state.beginOpenRequest("minecraft:stone", 0, 1L, 250L));
+        assertEquals(Phase.OPEN_REQUESTED, state.getPhase());
+
+        assertFalse(state.tryConsumeRequestBudget(499L));
+        assertTrue(state.tryConsumeRequestBudget(500L));
+    }
+
+    @Test
+    void missingItemCachePreservesOnDecrementClearsOnGainOrNewBackpackAndFreeSlotUnblocksNoSpace()
+    {
+        BackpackTransferState state = new BackpackTransferState(3);
+        UUID bp1 = UUID.fromString("00000000-0000-0000-0000-000000000001");
+        UUID bp2 = UUID.fromString("00000000-0000-0000-0000-000000000002");
+
+        state.updateInventorySnapshot(Map.of(1, 64, 2, 1), Set.of(bp1), 5);
+        state.markItemMissing("minecraft:diamond_block", 1_000L);
+        assertTrue(state.isItemMissing("minecraft:diamond_block", 10_999L));
+        assertFalse(state.isItemMissing("minecraft:diamond_block", 11_000L));
+
+        // Count decrements (including draining last block -> freeing a slot) must NOT wipe normal negative cache
+        state.markItemMissing("minecraft:emerald_block", 12_000L);
+        state.markItemMissingNoSpace("minecraft:gold_block", 12_000L);
+        state.updateInventorySnapshot(Map.of(1, 63, 2, 1), Set.of(bp1), 5);
+        assertTrue(state.isItemMissing("minecraft:emerald_block", 12_500L));
+        assertTrue(state.isItemMissing("minecraft:gold_block", 12_500L));
+
+        // Gaining a free slot clears over-stacked no-space cooldown without wiping normal missing cache
+        state.updateInventorySnapshot(Map.of(1, 63), Set.of(bp1), 6);
+        assertTrue(state.isItemMissing("minecraft:emerald_block", 12_600L));
+        assertFalse(state.isItemMissing("minecraft:gold_block", 12_600L));
+
+        // Increasing an item count clears missing cache
+        state.updateInventorySnapshot(Map.of(1, 64), Set.of(bp1), 6);
+        assertFalse(state.isItemMissing("minecraft:emerald_block", 12_700L));
+
+        // New backpack UUID clears missing cache
+        state.markItemMissing("minecraft:netherite_block", 13_000L);
+        state.updateInventorySnapshot(Map.of(1, 64), Set.of(bp1, bp2), 5);
+        assertFalse(state.isItemMissing("minecraft:netherite_block", 13_500L));
+
+        // Bounded eviction
+        state.markItemMissing("item:1", 20_000L);
+        state.markItemMissing("item:2", 20_100L);
+        state.markItemMissing("item:3", 20_200L);
+        state.markItemMissing("item:4", 20_300L);
+        assertEquals(3, state.getMissingCacheSize());
+        assertFalse(state.isItemMissing("item:1", 20_300L));
+        assertTrue(state.isItemMissing("item:2", 20_300L));
+        assertTrue(state.isItemMissing("item:3", 20_300L));
+        assertTrue(state.isItemMissing("item:4", 20_300L));
+    }
+
+    @Test
+    void resetClearsPhaseOwnedHandlerBudgetsAndCaches()
+    {
+        BackpackTransferState state = new BackpackTransferState();
+
+        state.updateInventorySnapshot(Map.of(1, 64), Set.of(UUID.randomUUID()), 2);
+        state.markItemMissing("minecraft:gold_block", 1_000L);
+        assertTrue(state.beginOpenRequest("minecraft:stone", 4, 5L, 1_000L));
+        assertTrue(state.bindHandler(33));
+        assertTrue(state.isJoinGenerationMismatch(6L));
+        assertFalse(state.canSendRequest(1_050L));
+
+        state.reset();
+
+        assertEquals(Phase.IDLE, state.getPhase());
+        assertFalse(state.isActive());
+        assertFalse(state.hasOwnedHandler());
+        assertEquals(BackpackTransferState.NO_SYNC_ID, state.getOwnedSyncId());
+        assertNull(state.getActiveItemKey());
+        assertEquals(-1, state.getTargetHotbarSlot());
+        assertEquals(0, state.getMissingCacheSize());
+        assertFalse(state.isItemMissing("minecraft:gold_block", 1_050L));
+        assertTrue(state.canSendRequest(1_050L));
+        assertFalse(state.isJoinGenerationMismatch(6L));
+    }
+}

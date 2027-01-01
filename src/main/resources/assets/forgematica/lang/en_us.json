@@ -19,12 +19,14 @@
     "litematica.error.area_editor.rename_sub_region.exists": "Failed to rename the sub-region:\nA sub-region already exists by the name '%s'",
     "litematica.error.area_editor.switch_mode.no_selection": "Can't switch to Selection Mode: Normal, because there is currently no area selected.\nSelect an area or create a new selection in the Area Selection browser",
 
+    "litematica.error.schematic_conversion.litematica_to_schematic.failed_to_read_schematic": "Failed to read the Litematica schematic",
     "litematica.error.schematic_conversion.schematic_to_litematica.failed_to_create_schematic": "Failed to create the Litematica schematic",
     "litematica.error.schematic_conversion.schematic_to_litematica.failed_to_read_schematic": "Failed to load the Schematic",
     "litematica.error.schematic_conversion.structure_to_litematica_failed": "Failed to convert the Structure to a Litematica Schematic",
 
     "litematica.error.schematic.create.no_selections": "No valid selection regions!",
 
+    "litematica.error.schematic_export.unsupported_type": "Export format or source file '%s' is not supported",
     "litematica.error.schematic_load.cant_read_file": "Can't read the schematic file '%s' (doesn't exist or permission issue)",
     "litematica.error.schematic_load.no_schematic_selected": "No Schematic file selected!",
     "litematica.error.schematic_load.no_schematic_version_information": "The schematic doesn't have version information, and can't be safely loaded!",
@@ -45,6 +47,7 @@
     "litematica.error.schematic_read_from_file_failed.cant_read": "Failed to read schematic from file '%s'",
     "litematica.error.schematic_read_from_file_failed.exception": "Exception while trying to read schematic from file '%s'",
     "litematica.error.schematic_read_from_file_failed.no_file": "Failed to read schematic from file: no file available (in-memory schematic?)",
+    "litematica.error.schematic_rename.read_failed": "Failed to read the schematic file",
 
     "litematica.error.schematic_projects.empty_selection": "Empty Area Selection (0 sub-regions)",
     "litematica.error.schematic_projects.failed_to_load_project": "Failed to load project",
@@ -113,10 +116,10 @@
     "litematica.gui.button.hover.plus_minus_tip_ctrl_alt_shift": "Left click to increase\nRight click to decrease\nShift/Alt/Ctrl to increase the step size (multiplicative)",
     "litematica.gui.button.hover.schematic_list.reload_schematic": "Reloads the schematic from file.\nThis can be useful if you make a mistake\nin the Schematic Edit mode.",
     "litematica.gui.button.hover.schematic_projects.area_browser_disabled_currently_in_projects_mode": "There is currently a Schematic VCS project open.\nThe Schematic VCS mode overrides the normal area selection functionality",
-    "litematica.gui.button.hover.schematic_projects.delete_area": "§6Delete the last placed or saved area§r",
+    "litematica.gui.button.hover.schematic_projects.delete_area": "§6Delete the last placed or saved area (all blocks and entities; not limited by the active render layer range)§r",
     "litematica.gui.button.hover.schematic_projects.menu_warning": "(This was called Schematic Projects before.)\nIn general you §6should not§r be using this feature,\nunless you really know how it works and what it does.\nIt somewhat changes how the area selections, placements and pasting works,\nin particular that there is also an area delete operation when pasting.\n\nBasically this feature is intended for §6iterative, in-place§r design work,\nand it allows you to easier create multiple versions/snapshots\nof the same build, and also to switch between the versions by deleting what is\nin the world first, and then pasting the next version in its place.",
     "litematica.gui.button.hover.schematic_projects.move_origin_to_player": "Move the project origin to the player's current position\nThis will also move the area selection and placement",
-    "litematica.gui.button.hover.schematic_projects.place_to_world_warning": "§6Warning: This will delete/overwrite the current blocks\n§6in the world within the area that was previously\n§6placed from a version, or saved as a version\n§6(basically the last seen \"effective area selection\")",
+    "litematica.gui.button.hover.schematic_projects.place_to_world_warning": "§6Warning: This will delete/overwrite the current blocks\n§6and entities in the world within this placement's area\n§6(clamped to the active render layer range, if restricted)\n§6before placing the selected version.",
     "litematica.gui.button.hover.schematic_projects.save_new_version": "Saves a new schematic/version to the current project",
 
     "litematica.gui.button.material_list": "Material List",
@@ -326,8 +329,8 @@
     "litematica.gui.label.task_name.verifier": "Verifier",
 
     "litematica.gui.message.confirm_file_deletion": "Do you want to delete the file '%s'?",
-    "litematica.gui.message.schematic_projects.confirm_delete_area": "Do you want to delete the \"last affected\" area?\nThis will delete whatever blocks and entities are within the area that the project manager last placed to the world, or last saved as a version. (Basically the \"last seen affected area\", such that if you were to cycle versions, it would not leave blocks behind from the previous version.)",
-    "litematica.gui.message.schematic_projects.confirm_place_to_world": "Do you want to place this version to the world?\nIt will delete whatever blocks are within the area that the project manager last placed to the world, or last saved as a version. (Basically the \"last seen affected area\", such that if you were to cycle versions, it would not leave blocks behind from the previous version.)",
+    "litematica.gui.message.schematic_projects.confirm_delete_area": "Do you want to delete the \"last affected\" area?\nThis will delete all blocks and entities within the retained area that the project manager last placed to the world or last saved as a version. It can extend beyond the latest placement and is NOT limited by the active render layer range. (Basically the \"last seen affected area\", such that if you were to cycle versions, it would not leave blocks behind from the previous version.)",
+    "litematica.gui.message.schematic_projects.confirm_place_to_world": "Do you want to place this version to the world?\nIt will delete existing blocks and entities within this placement's area (clamped to the active render layer range, if restricted) before placing the selected version.",
 
     "litematica.gui.title.area_editor_normal": "Area Editor (Normal/Multi-box mode)",
     "litematica.gui.title.area_editor_normal_schematic_projects": "Area Editor (§6§lSchematic VCS area§r)",
@@ -428,6 +431,8 @@
     "litematica.message.error.area_deletion_aborted": "Area Deletion interrupted or aborted",
     "litematica.message.error.empty_area_selection": "Empty Area Selection (no boxes)",
     "litematica.message.error.invalid_schematic_name": "Invalid schematic name '%s'",
+    "litematica.message.error.area_move.destination_occupied": "§cMove cancelled: destination block at (%d, %d, %d) is already occupied while Replace Behavior is None§r",
+    "litematica.message.error.area_move.destination_unloaded": "§cMove cancelled: destination chunk (%d, %d) is not loaded§r",
     "litematica.message.error.no_area_selected": "§cNo area selected§r",
     "litematica.message.error.no_placement_selected": "§cNo placement selected§r",
     "litematica.message.error.only_works_in_single_player": "§cThis operation only works in single player§r",

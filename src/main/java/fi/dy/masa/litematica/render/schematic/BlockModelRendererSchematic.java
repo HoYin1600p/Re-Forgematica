@@ -36,14 +36,14 @@ public class BlockModelRendererSchematic
     public boolean renderModel(BlockRenderView worldIn, BakedModel modelIn, BlockState stateIn, BlockPos posIn, MatrixStack matrices,
             VertexConsumer vertexConsumer, long rand)
     {
-        boolean ao = MinecraftClient.isAmbientOcclusionEnabled() && stateIn.getLuminance() == 0 && modelIn.useAmbientOcclusion();
-
-        Vec3d offset = stateIn.getModelOffset(worldIn, posIn);
-        matrices.translate(offset.x, offset.y, offset.z);
-        int overlay = OverlayTexture.DEFAULT_UV;
-
         try
         {
+            boolean ao = MinecraftClient.isAmbientOcclusionEnabled() && stateIn.getLuminance() == 0 && modelIn.useAmbientOcclusion();
+
+            Vec3d offset = stateIn.getModelOffset(worldIn, posIn);
+            matrices.translate(offset.x, offset.y, offset.z);
+            int overlay = OverlayTexture.DEFAULT_UV;
+
             if (ao)
             {
                 return this.renderModelSmooth(worldIn, modelIn, stateIn, posIn, matrices, vertexConsumer, this.random, rand, overlay);
@@ -69,57 +69,46 @@ public class BlockModelRendererSchematic
     public boolean renderModelSmooth(BlockRenderView worldIn, BakedModel modelIn, BlockState stateIn, BlockPos posIn, MatrixStack matrices,
             VertexConsumer vertexConsumer, Random random, long seedIn, int overlay)
     {
-        boolean renderedSomething = false;
         float[] quadBounds = new float[PositionUtils.ALL_DIRECTIONS.length * 2];
         BitSet bitset = new BitSet(3);
         AmbientOcclusionCalculator aoFace = new AmbientOcclusionCalculator();
 
-        for (Direction side : PositionUtils.ALL_DIRECTIONS)
-        {
-            random.setSeed(seedIn);
-            List<BakedQuad> quads = modelIn.getQuads(stateIn, side, random);
-
-            if (quads.isEmpty() == false)
-            {
-                if (this.shouldRenderModelSide(worldIn, stateIn, posIn, side))
-                {
-                    this.renderQuadsSmooth(worldIn, stateIn, posIn, matrices, vertexConsumer, quads, quadBounds, bitset, aoFace, overlay);
-                    renderedSomething = true;
-                }
-            }
-        }
-
-        random.setSeed(seedIn);
-        List<BakedQuad> quads = modelIn.getQuads(stateIn, null, random);
-
-        if (quads.isEmpty() == false)
-        {
-            this.renderQuadsSmooth(worldIn, stateIn, posIn, matrices, vertexConsumer, quads, quadBounds, bitset, aoFace, overlay);
-            renderedSomething = true;
-        }
-
-        return renderedSomething;
+        return this.renderModelFaces(worldIn, modelIn, stateIn, posIn, random, seedIn,
+                (side, quads) -> this.renderQuadsSmooth(worldIn, stateIn, posIn, matrices, vertexConsumer, quads, quadBounds, bitset, aoFace, overlay));
     }
 
     public boolean renderModelFlat(BlockRenderView worldIn, BakedModel modelIn, BlockState stateIn, BlockPos posIn, MatrixStack matrices,
             VertexConsumer vertexConsumer, Random random, long seedIn, int overlay)
     {
-        boolean renderedSomething = false;
         BitSet bitset = new BitSet(3);
+
+        return this.renderModelFaces(worldIn, modelIn, stateIn, posIn, random, seedIn, (side, quads) ->
+        {
+            int light = side != null ? WorldRenderer.getLightmapCoordinates(worldIn, stateIn, posIn.offset(side)) : -1;
+            this.renderQuadsFlat(worldIn, stateIn, posIn, light, overlay, side == null, matrices, vertexConsumer, quads, bitset);
+        });
+    }
+
+    private boolean renderModelFaces(
+            BlockRenderView worldIn,
+            BakedModel modelIn,
+            BlockState stateIn,
+            BlockPos posIn,
+            Random random,
+            long seedIn,
+            java.util.function.BiConsumer<Direction, List<BakedQuad>> quadRenderer)
+    {
+        boolean renderedSomething = false;
 
         for (Direction side : PositionUtils.ALL_DIRECTIONS)
         {
             random.setSeed(seedIn);
             List<BakedQuad> quads = modelIn.getQuads(stateIn, side, random);
 
-            if (quads.isEmpty() == false)
+            if (quads.isEmpty() == false && this.shouldRenderModelSide(worldIn, stateIn, posIn, side))
             {
-                if (this.shouldRenderModelSide(worldIn, stateIn, posIn, side))
-                {
-                    int light = WorldRenderer.getLightmapCoordinates(worldIn, stateIn, posIn.offset(side));
-                    this.renderQuadsFlat(worldIn, stateIn, posIn, light, overlay, false, matrices, vertexConsumer, quads, bitset);
-                    renderedSomething = true;
-                }
+                quadRenderer.accept(side, quads);
+                renderedSomething = true;
             }
         }
 
@@ -128,7 +117,7 @@ public class BlockModelRendererSchematic
 
         if (quads.isEmpty() == false)
         {
-            this.renderQuadsFlat(worldIn, stateIn, posIn, -1, overlay, true, matrices, vertexConsumer, quads, bitset);
+            quadRenderer.accept(null, quads);
             renderedSomething = true;
         }
 
@@ -155,14 +144,7 @@ public class BlockModelRendererSchematic
             ambientOcclusionCalculator.apply(world, state, pos, bakedQuad.getFace(), box, flags, bakedQuad.hasShade());
 
             this.renderQuad(world, state, pos, vertexConsumer, matrices.peek(), bakedQuad,
-                    ambientOcclusionCalculator.brightness[0],
-                    ambientOcclusionCalculator.brightness[1],
-                    ambientOcclusionCalculator.brightness[2],
-                    ambientOcclusionCalculator.brightness[3],
-                    ambientOcclusionCalculator.light[0],
-                    ambientOcclusionCalculator.light[1],
-                    ambientOcclusionCalculator.light[2],
-                    ambientOcclusionCalculator.light[3], overlay);
+                    ambientOcclusionCalculator.brightness, ambientOcclusionCalculator.light, overlay);
         }
     }
 
@@ -182,13 +164,13 @@ public class BlockModelRendererSchematic
                 light = WorldRenderer.getLightmapCoordinates(world, state, blockPos);
             }
 
-            this.renderQuad(world, state, pos, vertexConsumer, matrices.peek(), bakedQuad, 1.0F, 1.0F, 1.0F, 1.0F, light, light, light, light, overlay);
+            this.renderQuad(world, state, pos, vertexConsumer, matrices.peek(), bakedQuad,
+                    new float[]{ 1.0F, 1.0F, 1.0F, 1.0F }, new int[]{ light, light, light, light }, overlay);
         }
     }
 
-    private void renderQuad(BlockRenderView world, BlockState state, BlockPos pos, VertexConsumer vertexConsumer, MatrixStack.Entry matrixEntry,
-            BakedQuad quad, float brightness0, float brightness1, float brightness2, float brightness3,
-            int light0, int light1, int light2, int light3, int overlay)
+    private void renderQuad(BlockRenderView world, BlockState state, BlockPos pos, VertexConsumer vertexConsumer,
+            MatrixStack.Entry matrixEntry, BakedQuad quad, float[] brightness, int[] lights, int overlay)
     {
         float r;
         float g;
@@ -208,8 +190,7 @@ public class BlockModelRendererSchematic
             b = 1.0F;
         }
 
-        vertexConsumer.quad(matrixEntry, quad, new float[]{ brightness0, brightness1, brightness2, brightness3 },
-                            r, g, b, new int[]{ light0, light1, light2, light3 }, overlay, true);
+        vertexConsumer.quad(matrixEntry, quad, brightness, r, g, b, lights, overlay, true);
     }
 
     private void getQuadDimensions(BlockRenderView world, BlockState state, BlockPos pos, int[] vertexData, Direction face, @Nullable float[] box, BitSet flags)
@@ -465,34 +446,24 @@ public class BlockModelRendererSchematic
 
             if (shapeState.get(1) && neighborInfo.doNonCubicWeight)
             {
-                float f13 = box[neighborInfo.vert0Weights[0].shape] * box[neighborInfo.vert0Weights[1].shape];
-                float f14 = box[neighborInfo.vert0Weights[2].shape] * box[neighborInfo.vert0Weights[3].shape];
-                float f15 = box[neighborInfo.vert0Weights[4].shape] * box[neighborInfo.vert0Weights[5].shape];
-                float f16 = box[neighborInfo.vert0Weights[6].shape] * box[neighborInfo.vert0Weights[7].shape];
-                float f17 = box[neighborInfo.vert1Weights[0].shape] * box[neighborInfo.vert1Weights[1].shape];
-                float f18 = box[neighborInfo.vert1Weights[2].shape] * box[neighborInfo.vert1Weights[3].shape];
-                float f19 = box[neighborInfo.vert1Weights[4].shape] * box[neighborInfo.vert1Weights[5].shape];
-                float f20 = box[neighborInfo.vert1Weights[6].shape] * box[neighborInfo.vert1Weights[7].shape];
-                float f21 = box[neighborInfo.vert2Weights[0].shape] * box[neighborInfo.vert2Weights[1].shape];
-                float f22 = box[neighborInfo.vert2Weights[2].shape] * box[neighborInfo.vert2Weights[3].shape];
-                float f23 = box[neighborInfo.vert2Weights[4].shape] * box[neighborInfo.vert2Weights[5].shape];
-                float f24 = box[neighborInfo.vert2Weights[6].shape] * box[neighborInfo.vert2Weights[7].shape];
-                float f25 = box[neighborInfo.vert3Weights[0].shape] * box[neighborInfo.vert3Weights[1].shape];
-                float f26 = box[neighborInfo.vert3Weights[2].shape] * box[neighborInfo.vert3Weights[3].shape];
-                float f27 = box[neighborInfo.vert3Weights[4].shape] * box[neighborInfo.vert3Weights[5].shape];
-                float f28 = box[neighborInfo.vert3Weights[6].shape] * box[neighborInfo.vert3Weights[7].shape];
-                this.brightness[vertexTranslations.vert0] = b1 * f13 + b2 * f14 + b3 * f15 + b4 * f16;
-                this.brightness[vertexTranslations.vert1] = b1 * f17 + b2 * f18 + b3 * f19 + b4 * f20;
-                this.brightness[vertexTranslations.vert2] = b1 * f21 + b2 * f22 + b3 * f23 + b4 * f24;
-                this.brightness[vertexTranslations.vert3] = b1 * f25 + b2 * f26 + b3 * f27 + b4 * f28;
                 int i2 = this.getAoBrightness(l, i, j1, i3);
                 int j2 = this.getAoBrightness(k, i, i1, i3);
                 int k2 = this.getAoBrightness(k, j, k1, i3);
                 int l2 = this.getAoBrightness(l, j, l1, i3);
-                this.light[vertexTranslations.vert0] = this.getVertexBrightness(i2, j2, k2, l2, f13, f14, f15, f16);
-                this.light[vertexTranslations.vert1] = this.getVertexBrightness(i2, j2, k2, l2, f17, f18, f19, f20);
-                this.light[vertexTranslations.vert2] = this.getVertexBrightness(i2, j2, k2, l2, f21, f22, f23, f24);
-                this.light[vertexTranslations.vert3] = this.getVertexBrightness(i2, j2, k2, l2, f25, f26, f27, f28);
+                int[] vertIndices = { vertexTranslations.vert0, vertexTranslations.vert1, vertexTranslations.vert2, vertexTranslations.vert3 };
+                Orientation[][] vertWeights = { neighborInfo.vert0Weights, neighborInfo.vert1Weights, neighborInfo.vert2Weights, neighborInfo.vert3Weights };
+                float[] baseBrightness = { b1, b2, b3, b4 };
+
+                for (int v = 0; v < 4; ++v)
+                {
+                    Orientation[] w = vertWeights[v];
+                    float w0 = box[w[0].shape] * box[w[1].shape];
+                    float w1 = box[w[2].shape] * box[w[3].shape];
+                    float w2 = box[w[4].shape] * box[w[5].shape];
+                    float w3 = box[w[6].shape] * box[w[7].shape];
+                    this.brightness[vertIndices[v]] = baseBrightness[0] * w0 + baseBrightness[1] * w1 + baseBrightness[2] * w2 + baseBrightness[3] * w3;
+                    this.light[vertIndices[v]] = this.getVertexBrightness(i2, j2, k2, l2, w0, w1, w2, w3);
+                }
             }
             else
             {
@@ -643,12 +614,10 @@ public class BlockModelRendererSchematic
 
         static
         {
-            VALUES[Direction.DOWN.getId()] = DOWN;
-            VALUES[Direction.UP.getId()] = UP;
-            VALUES[Direction.NORTH.getId()] = NORTH;
-            VALUES[Direction.SOUTH.getId()] = SOUTH;
-            VALUES[Direction.WEST.getId()] = WEST;
-            VALUES[Direction.EAST.getId()] = EAST;
+            for (VertexTranslations v : values())
+            {
+                VALUES[Direction.valueOf(v.name()).getId()] = v;
+            }
         }
     }
 }

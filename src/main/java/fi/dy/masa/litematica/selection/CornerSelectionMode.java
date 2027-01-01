@@ -1,5 +1,6 @@
 package fi.dy.masa.litematica.selection;
 
+import fi.dy.masa.litematica.util.ConfigOptionListHelper;
 import fi.dy.masa.malilib.config.IConfigOptionListEntry;
 import fi.dy.masa.malilib.util.StringUtils;
 
@@ -32,24 +33,7 @@ public enum CornerSelectionMode implements IConfigOptionListEntry
     @Override
     public IConfigOptionListEntry cycle(boolean forward)
     {
-        int id = this.ordinal();
-
-        if (forward)
-        {
-            if (++id >= values().length)
-            {
-                id = 0;
-            }
-        }
-        else
-        {
-            if (--id < 0)
-            {
-                id = values().length - 1;
-            }
-        }
-
-        return values()[id % values().length];
+        return ConfigOptionListHelper.cycle(values(), this.ordinal(), forward);
     }
 
     @Override
@@ -60,14 +44,6 @@ public enum CornerSelectionMode implements IConfigOptionListEntry
 
     public static CornerSelectionMode fromStringStatic(String name)
     {
-        for (CornerSelectionMode mode : CornerSelectionMode.values())
-        {
-            if (mode.configString.equalsIgnoreCase(name))
-            {
-                return mode;
-            }
-        }
-
-        return CornerSelectionMode.CORNERS;
+        return ConfigOptionListHelper.fromString(values(), name, CORNERS);
     }
 }

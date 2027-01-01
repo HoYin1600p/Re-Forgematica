@@ -29,6 +29,8 @@ import net.minecraft.world.tick.OrderedTick;
 import net.minecraft.world.tick.WorldTickScheduler;
 
 import javax.annotation.Nullable;
+import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -41,10 +43,30 @@ public class SchematicPlacingUtils
                                                   ReplaceBehavior replace,
                                                   boolean notifyNeighbors)
     {
+        return placeToWorldWithinChunk(world, chunkPos, schematicPlacement, replace, notifyNeighbors,
+                                       null, false, false, false);
+    }
+
+    public static boolean placeToWorldWithinChunk(World world,
+                                                  ChunkPos chunkPos,
+                                                  SchematicPlacement schematicPlacement,
+                                                  ReplaceBehavior replace,
+                                                  boolean notifyNeighbors,
+                                                  @Nullable SchematicPlacementBounds.LayerBoundsSnapshot layerBoundsSnapshot,
+                                                  boolean changedBlocksOnly,
+                                                  boolean ignoreBlocks,
+                                                  boolean ignoreEntities)
+    {
+        if (ignoreBlocks && ignoreEntities)
+        {
+            return true;
+        }
+
         LitematicaSchematic schematic = schematicPlacement.getSchematic();
         Set<String> regionsTouchingChunk = schematicPlacement.getRegionsTouchingChunk(chunkPos.x, chunkPos.z);
         BlockPos origin = schematicPlacement.getOrigin();
         boolean allSuccess = true;
+        boolean prevPrevent = WorldUtils.shouldPreventBlockUpdates(world);
 
         try
         {
@@ -53,45 +75,82 @@ public class SchematicPlacingUtils
                 WorldUtils.setShouldPreventBlockUpdates(world, true);
             }
 
-            for (String regionName : regionsTouchingChunk)
+            if (ignoreBlocks == false)
             {
-                LitematicaBlockStateContainer container = schematic.getSubRegionContainer(regionName);
-
-                if (container == null)
+                for (String regionName : regionsTouchingChunk)
                 {
-                    allSuccess = false;
-                    continue;
-                }
+                    LitematicaBlockStateContainer container = schematic.getSubRegionContainer(regionName);
 
-                SubRegionPlacement placement = schematicPlacement.getRelativeSubRegionPlacement(regionName);
-
-                if (placement.isEnabled())
-                {
-                    Map<BlockPos, NbtCompound> blockEntityMap = schematic.getBlockEntityMapForRegion(regionName);
-                    Map<BlockPos, OrderedTick<Block>> scheduledBlockTicks = schematic.getScheduledBlockTicksForRegion(regionName);
-                    Map<BlockPos, OrderedTick<Fluid>> scheduledFluidTicks = schematic.getScheduledFluidTicksForRegion(regionName);
-
-                    if (placeBlocksWithinChunk(world, chunkPos, regionName, container, blockEntityMap,
-                                               origin, schematicPlacement, placement, scheduledBlockTicks,
-                                               scheduledFluidTicks, replace, notifyNeighbors) == false)
+                    if (container == null)
                     {
                         allSuccess = false;
-                        Litematica.logger.warn("Invalid/missing schematic data in schematic '{}' for sub-region '{}'", schematic.getMetadata().getName(), regionName);
+                        continue;
                     }
 
-                    List<EntityInfo> entityList = schematic.getEntityListForRegion(regionName);
+                    SubRegionPlacement placement = schematicPlacement.getRelativeSubRegionPlacement(regionName);
 
-                    if (schematicPlacement.ignoreEntities() == false &&
-                        placement.ignoreEntities() == false && entityList != null)
+                    if (placement != null && placement.isEnabled())
                     {
-                        placeEntitiesToWorldWithinChunk(world, chunkPos, entityList, origin, schematicPlacement, placement);
+                        IntBoundingBox bounds = schematicPlacement.getBoxWithinChunkForRegion(regionName, chunkPos.x, chunkPos.z);
+
+                        if (bounds == null)
+                        {
+                            allSuccess = false;
+                            Litematica.logger.warn("Invalid/missing schematic data in schematic '{}' for sub-region '{}'", schematic.getMetadata().getName(), regionName);
+                            continue;
+                        }
+
+                        SchematicPlacementBounds.ClampedBox clamped = SchematicPlacementBounds.intersect(
+                                bounds.minX, bounds.minY, bounds.minZ,
+                                bounds.maxX, bounds.maxY, bounds.maxZ,
+                                world.getBottomY(), world.getTopY() - 1,
+                                layerBoundsSnapshot);
+
+                        if (clamped.isEmpty() == false)
+                        {
+                            Map<BlockPos, NbtCompound> blockEntityMap = schematic.getBlockEntityMapForRegion(regionName);
+                            Map<BlockPos, OrderedTick<Block>> scheduledBlockTicks = schematic.getScheduledBlockTicksForRegion(regionName);
+                            Map<BlockPos, OrderedTick<Fluid>> scheduledFluidTicks = schematic.getScheduledFluidTicksForRegion(regionName);
+
+                            if (placeBlocksWithinChunk(new ChunkBlockPlacementContext(
+                                    world, chunkPos, regionName, schematicPlacement)
+                                    .withRegionData(container, blockEntityMap, origin, placement)
+                                    .withScheduledTicks(scheduledBlockTicks, scheduledFluidTicks)
+                                    .withOptions(replace, notifyNeighbors, layerBoundsSnapshot, changedBlocksOnly)) == false)
+                            {
+                                allSuccess = false;
+                                Litematica.logger.warn("Invalid/missing schematic data in schematic '{}' for sub-region '{}'", schematic.getMetadata().getName(), regionName);
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (ignoreEntities == false && schematicPlacement.ignoreEntities() == false)
+            {
+                for (Map.Entry<String, SubRegionPlacement> entry : schematicPlacement.getEnabledRelativeSubRegionPlacements().entrySet())
+                {
+                    SubRegionPlacement placement = entry.getValue();
+
+                    if (placement != null && placement.ignoreEntities() == false)
+                    {
+                        List<EntityInfo> entityList = schematic.getEntityListForRegion(entry.getKey());
+
+                        if (entityList != null)
+                        {
+                            if (placeEntitiesToWorldWithinChunkForLayer(world, chunkPos, entityList, origin,
+                                                                        schematicPlacement, placement, layerBoundsSnapshot) == false)
+                            {
+                                allSuccess = false;
+                            }
+                        }
                     }
                 }
             }
         }
         finally
         {
-            WorldUtils.setShouldPreventBlockUpdates(world, false);
+            WorldUtils.setShouldPreventBlockUpdates(world, prevPrevent);
         }
 
         return allSuccess;
@@ -107,235 +166,616 @@ public class SchematicPlacingUtils
                                                  @Nullable Map<BlockPos, OrderedTick<Fluid>> scheduledFluidTicks,
                                                  ReplaceBehavior replace, boolean notifyNeighbors)
     {
-        IntBoundingBox bounds = schematicPlacement.getBoxWithinChunkForRegion(regionName, chunkPos.x, chunkPos.z);
-        Vec3i regionSize = schematicPlacement.getSchematic().getAreaSize(regionName);
+        return placeBlocksWithinChunk(new ChunkBlockPlacementContext(
+                world, chunkPos, regionName, schematicPlacement)
+                .withRegionData(container, blockEntityMap, origin, placement)
+                .withScheduledTicks(scheduledBlockTicks, scheduledFluidTicks)
+                .withOptions(replace, notifyNeighbors, null, false));
+    }
 
-        if (bounds == null || container == null || blockEntityMap == null || regionSize == null)
+    private static final class ChunkBlockPlacementContext
+    {
+        final World world;
+        final ChunkPos chunkPos;
+        final String regionName;
+        final SchematicPlacement schematicPlacement;
+        LitematicaBlockStateContainer container;
+        Map<BlockPos, NbtCompound> blockEntityMap;
+        BlockPos origin;
+        SubRegionPlacement placement;
+        @Nullable Map<BlockPos, OrderedTick<Block>> scheduledBlockTicks;
+        @Nullable Map<BlockPos, OrderedTick<Fluid>> scheduledFluidTicks;
+        ReplaceBehavior replace;
+        boolean notifyNeighbors;
+        @Nullable SchematicPlacementBounds.LayerBoundsSnapshot layerBoundsSnapshot;
+        boolean changedBlocksOnly;
+
+        ChunkBlockPlacementContext(World world, ChunkPos chunkPos, String regionName, SchematicPlacement schematicPlacement)
         {
-            return false;
+            this.world = world;
+            this.chunkPos = chunkPos;
+            this.regionName = regionName;
+            this.schematicPlacement = schematicPlacement;
         }
 
-        BlockPos regionPos = placement.getPos();
+        ChunkBlockPlacementContext withRegionData(LitematicaBlockStateContainer container,
+                                                  Map<BlockPos, NbtCompound> blockEntityMap,
+                                                  BlockPos origin,
+                                                  SubRegionPlacement placement)
+        {
+            this.container = container;
+            this.blockEntityMap = blockEntityMap;
+            this.origin = origin;
+            this.placement = placement;
+            return this;
+        }
 
-        // These are the untransformed relative positions
+        ChunkBlockPlacementContext withScheduledTicks(@Nullable Map<BlockPos, OrderedTick<Block>> scheduledBlockTicks,
+                                                      @Nullable Map<BlockPos, OrderedTick<Fluid>> scheduledFluidTicks)
+        {
+            this.scheduledBlockTicks = scheduledBlockTicks;
+            this.scheduledFluidTicks = scheduledFluidTicks;
+            return this;
+        }
+
+        ChunkBlockPlacementContext withOptions(ReplaceBehavior replace, boolean notifyNeighbors,
+                                               @Nullable SchematicPlacementBounds.LayerBoundsSnapshot layerBoundsSnapshot,
+                                               boolean changedBlocksOnly)
+        {
+            this.replace = replace;
+            this.notifyNeighbors = notifyNeighbors;
+            this.layerBoundsSnapshot = layerBoundsSnapshot;
+            this.changedBlocksOnly = changedBlocksOnly;
+            return this;
+        }
+    }
+
+    private static final class ChunkPlacementRunState
+    {
+        final SchematicPlacementBounds.ClampedBox clamped;
+        final BlockRotation rotationCombined;
+        final BlockMirror mirrorMain;
+        final BlockMirror mirrorSub;
+        final boolean ignoreInventories;
+        final boolean hasScheduledTicks;
+        final Set<BlockPos> acceptedLocalPositions;
+        final BlockPos.Mutable posMutable = new BlockPos.Mutable();
+
+        ChunkPlacementRunState(ChunkBlockPlacementContext ctx, SchematicPlacementBounds.ClampedBox clamped)
+        {
+            this.clamped = clamped;
+            this.rotationCombined = ctx.schematicPlacement.getRotation().rotate(ctx.placement.getRotation());
+            this.mirrorMain = ctx.schematicPlacement.getMirror();
+            this.mirrorSub = resolveEffectiveSubMirror(ctx.placement.getMirror(), ctx.schematicPlacement.getRotation());
+            this.ignoreInventories = Configs.Generic.PASTE_IGNORE_INVENTORY.getBooleanValue();
+            this.hasScheduledTicks = (ctx.world instanceof ServerWorld) &&
+                    ((ctx.scheduledBlockTicks != null && ctx.scheduledBlockTicks.isEmpty() == false) ||
+                     (ctx.scheduledFluidTicks != null && ctx.scheduledFluidTicks.isEmpty() == false));
+            this.acceptedLocalPositions = this.hasScheduledTicks ? new HashSet<>() : Collections.emptySet();
+        }
+    }
+
+    private static final class LocalRegionBounds
+    {
+        final int startX;
+        final int startY;
+        final int startZ;
+        final int endX;
+        final int endY;
+        final int endZ;
+        final BlockPos regionPosTransformed;
+        final int posMinRelMinusRegX;
+        final int posMinRelMinusRegY;
+        final int posMinRelMinusRegZ;
+
+        LocalRegionBounds(int startX, int startY, int startZ, int endX, int endY, int endZ,
+                          BlockPos regionPosTransformed,
+                          int posMinRelMinusRegX, int posMinRelMinusRegY, int posMinRelMinusRegZ)
+        {
+            this.startX = startX;
+            this.startY = startY;
+            this.startZ = startZ;
+            this.endX = endX;
+            this.endY = endY;
+            this.endZ = endZ;
+            this.regionPosTransformed = regionPosTransformed;
+            this.posMinRelMinusRegX = posMinRelMinusRegX;
+            this.posMinRelMinusRegY = posMinRelMinusRegY;
+            this.posMinRelMinusRegZ = posMinRelMinusRegZ;
+        }
+    }
+
+    private static BlockMirror resolveEffectiveSubMirror(BlockMirror mirrorSub, BlockRotation mainRotation)
+    {
+        if (mirrorSub != BlockMirror.NONE &&
+            (mainRotation == BlockRotation.CLOCKWISE_90 || mainRotation == BlockRotation.COUNTERCLOCKWISE_90))
+        {
+            return mirrorSub == BlockMirror.FRONT_BACK ? BlockMirror.LEFT_RIGHT : BlockMirror.FRONT_BACK;
+        }
+
+        return mirrorSub;
+    }
+
+    @Nullable
+    private static LocalRegionBounds computeLocalRegionBounds(ChunkBlockPlacementContext ctx, IntBoundingBox bounds, Vec3i regionSize)
+    {
+        BlockPos regionPos = ctx.placement.getPos();
         BlockPos posEndRel = (new BlockPos(PositionUtils.getRelativeEndPositionFromAreaSize(regionSize))).add(regionPos);
         BlockPos posMinRel = PositionUtils.getMinCorner(regionPos, posEndRel);
+        BlockPos regionPosTransformed = PositionUtils.getTransformedBlockPos(
+                regionPos, ctx.schematicPlacement.getMirror(), ctx.schematicPlacement.getRotation());
 
-        // The transformed sub-region origin position
-        BlockPos regionPosTransformed = PositionUtils.getTransformedBlockPos(regionPos, schematicPlacement.getMirror(), schematicPlacement.getRotation());
+        BlockPos boxMinRel = new BlockPos(bounds.minX - ctx.origin.getX() - regionPosTransformed.getX(), 0,
+                bounds.minZ - ctx.origin.getZ() - regionPosTransformed.getZ());
+        BlockPos boxMaxRel = new BlockPos(bounds.maxX - ctx.origin.getX() - regionPosTransformed.getX(), 0,
+                bounds.maxZ - ctx.origin.getZ() - regionPosTransformed.getZ());
 
-        // The relative offset of the affected region's corners, to the sub-region's origin corner
-        BlockPos boxMinRel = new BlockPos(bounds.minX - origin.getX() - regionPosTransformed.getX(), 0, bounds.minZ - origin.getZ() - regionPosTransformed.getZ());
-        BlockPos boxMaxRel = new BlockPos(bounds.maxX - origin.getX() - regionPosTransformed.getX(), 0, bounds.maxZ - origin.getZ() - regionPosTransformed.getZ());
+        boxMinRel = PositionUtils.getReverseTransformedBlockPos(boxMinRel, ctx.placement.getMirror(), ctx.placement.getRotation());
+        boxMaxRel = PositionUtils.getReverseTransformedBlockPos(boxMaxRel, ctx.placement.getMirror(), ctx.placement.getRotation());
+        boxMinRel = PositionUtils.getReverseTransformedBlockPos(boxMinRel, ctx.schematicPlacement.getMirror(), ctx.schematicPlacement.getRotation());
+        boxMaxRel = PositionUtils.getReverseTransformedBlockPos(boxMaxRel, ctx.schematicPlacement.getMirror(), ctx.schematicPlacement.getRotation());
 
-        // Reverse transform that relative offset, to get the untransformed orientation's offsets
-        boxMinRel = PositionUtils.getReverseTransformedBlockPos(boxMinRel, placement.getMirror(), placement.getRotation());
-        boxMaxRel = PositionUtils.getReverseTransformedBlockPos(boxMaxRel, placement.getMirror(), placement.getRotation());
-
-        boxMinRel = PositionUtils.getReverseTransformedBlockPos(boxMinRel, schematicPlacement.getMirror(), schematicPlacement.getRotation());
-        boxMaxRel = PositionUtils.getReverseTransformedBlockPos(boxMaxRel, schematicPlacement.getMirror(), schematicPlacement.getRotation());
-
-        // Get the offset relative to the sub-region's minimum corner, instead of the origin corner (which can be at any corner)
-        boxMinRel = boxMinRel.subtract(posMinRel.subtract(regionPos));
-        boxMaxRel = boxMaxRel.subtract(posMinRel.subtract(regionPos));
+        BlockPos relOffset = posMinRel.subtract(regionPos);
+        boxMinRel = boxMinRel.subtract(relOffset);
+        boxMaxRel = boxMaxRel.subtract(relOffset);
 
         BlockPos posMin = PositionUtils.getMinCorner(boxMinRel, boxMaxRel);
         BlockPos posMax = PositionUtils.getMaxCorner(boxMinRel, boxMaxRel);
 
-        final int startX = posMin.getX();
-        final int startZ = posMin.getZ();
-        final int endX = posMax.getX();
-        final int endZ = posMax.getZ();
+        int startX = posMin.getX();
+        int startZ = posMin.getZ();
+        int endX = posMax.getX();
+        int endZ = posMax.getZ();
 
-        final int startY = 0;
-        final int endY = Math.abs(regionSize.getY()) - 1;
-        BlockPos.Mutable posMutable = new BlockPos.Mutable();
-
-        //System.out.printf("sx: %d, sy: %d, sz: %d => ex: %d, ey: %d, ez: %d\n", startX, startY, startZ, endX, endY, endZ);
-
-        if (startX < 0 || startZ < 0 || endX >= container.getSize().getX() || endZ >= container.getSize().getZ())
+        if (startX < 0 || startZ < 0 || endX >= ctx.container.getSize().getX() || endZ >= ctx.container.getSize().getZ())
         {
-            System.out.printf("DEBUG ============= OUT OF BOUNDS - region: %s, sx: %d, sz: %d, ex: %d, ez: %d - size x: %d z: %d =============\n",
-                              regionName, startX, startZ, endX, endZ, container.getSize().getX(), container.getSize().getZ());
+            Litematica.logger.warn("Region '{}' paste bounds out of range: sx={}, sz={}, ex={}, ez={}, sizeX={}, sizeZ={}",
+                                   ctx.regionName, startX, startZ, endX, endZ, ctx.container.getSize().getX(), ctx.container.getSize().getZ());
+            return null;
+        }
+
+        return new LocalRegionBounds(startX, 0, startZ, endX, Math.abs(regionSize.getY()) - 1, endZ,
+                regionPosTransformed, relOffset.getX(), relOffset.getY(), relOffset.getZ());
+    }
+
+    private static boolean placeBlocksWithinChunk(ChunkBlockPlacementContext ctx)
+    {
+        IntBoundingBox bounds = ctx.schematicPlacement.getBoxWithinChunkForRegion(ctx.regionName, ctx.chunkPos.x, ctx.chunkPos.z);
+        Vec3i regionSize = ctx.schematicPlacement.getSchematic().getAreaSize(ctx.regionName);
+
+        if (bounds == null || ctx.container == null || ctx.blockEntityMap == null || regionSize == null)
+        {
             return false;
         }
 
-        final BlockRotation rotationCombined = schematicPlacement.getRotation().rotate(placement.getRotation());
-        final BlockMirror mirrorMain = schematicPlacement.getMirror();
-        final BlockState barrier = Blocks.BARRIER.getDefaultState();
-        BlockMirror mirrorSub = placement.getMirror();
-        final boolean ignoreInventories = Configs.Generic.PASTE_IGNORE_INVENTORY.getBooleanValue();
+        SchematicPlacementBounds.ClampedBox clamped = SchematicPlacementBounds.intersect(
+                bounds.minX, bounds.minY, bounds.minZ,
+                bounds.maxX, bounds.maxY, bounds.maxZ,
+                ctx.world.getBottomY(), ctx.world.getTopY() - 1,
+                ctx.layerBoundsSnapshot);
 
-        if (mirrorSub != BlockMirror.NONE &&
-            (schematicPlacement.getRotation() == BlockRotation.CLOCKWISE_90 ||
-            schematicPlacement.getRotation() == BlockRotation.COUNTERCLOCKWISE_90))
+        if (clamped.isEmpty())
         {
-            mirrorSub = mirrorSub == BlockMirror.FRONT_BACK ? BlockMirror.LEFT_RIGHT : BlockMirror.FRONT_BACK;
+            return true;
         }
 
-        final int posMinRelMinusRegX = posMinRel.getX() - regionPos.getX();
-        final int posMinRelMinusRegY = posMinRel.getY() - regionPos.getY();
-        final int posMinRelMinusRegZ = posMinRel.getZ() - regionPos.getZ();
+        LocalRegionBounds local = computeLocalRegionBounds(ctx, bounds, regionSize);
 
-        for (int y = startY; y <= endY; ++y)
+        if (local == null)
         {
-            for (int z = startZ; z <= endZ; ++z)
+            return false;
+        }
+
+        ChunkPlacementRunState run = new ChunkPlacementRunState(ctx, clamped);
+        boolean allSuccess = true;
+
+        for (int y = local.startY; y <= local.endY; ++y)
+        {
+            for (int z = local.startZ; z <= local.endZ; ++z)
             {
-                for (int x = startX; x <= endX; ++x)
+                for (int x = local.startX; x <= local.endX; ++x)
                 {
-                    BlockState state = container.get(x, y, z);
-
-                    if (state.getBlock() == Blocks.STRUCTURE_VOID)
+                    if (placeSingleBlockInChunk(ctx, local, run, x, y, z) == false)
                     {
-                        continue;
-                    }
-
-                    posMutable.set(x, y, z);
-                    NbtCompound teNBT = blockEntityMap.get(posMutable);
-
-                    posMutable.set(posMinRelMinusRegX + x,
-                                   posMinRelMinusRegY + y,
-                                   posMinRelMinusRegZ + z);
-
-                    BlockPos pos = PositionUtils.getTransformedPlacementPosition(posMutable, schematicPlacement, placement);
-                    pos = pos.add(regionPosTransformed).add(origin);
-
-                    BlockState stateOld = world.getBlockState(pos);
-
-                    if ((replace == ReplaceBehavior.NONE && stateOld.getMaterial() != Material.AIR) ||
-                        (replace == ReplaceBehavior.WITH_NON_AIR && state.getMaterial() == Material.AIR))
-                    {
-                        continue;
-                    }
-
-                    if (mirrorMain != BlockMirror.NONE) { state = state.mirror(mirrorMain); }
-                    if (mirrorSub != BlockMirror.NONE)  { state = state.mirror(mirrorSub); }
-                    if (rotationCombined != BlockRotation.NONE) { state = state.rotate(rotationCombined); }
-
-                    BlockEntity te = world.getBlockEntity(pos);
-
-                    if (te != null)
-                    {
-                        if (te instanceof Inventory)
-                        {
-                            ((Inventory) te).clear();
-                        }
-
-                        world.setBlockState(pos, barrier, 0x14);
-                    }
-
-                    if (world.setBlockState(pos, state, 0x12) && teNBT != null)
-                    {
-                        te = world.getBlockEntity(pos);
-
-                        if (te != null)
-                        {
-                            teNBT = teNBT.copy();
-                            teNBT.putInt("x", pos.getX());
-                            teNBT.putInt("y", pos.getY());
-                            teNBT.putInt("z", pos.getZ());
-
-                            if (ignoreInventories)
-                            {
-                                teNBT.remove("Items");
-                            }
-
-                            try
-                            {
-                                te.readNbt(teNBT);
-
-                                if (ignoreInventories && te instanceof Inventory)
-                                {
-                                    ((Inventory) te).clear();
-                                }
-                            }
-                            catch (Exception e)
-                            {
-                                Litematica.logger.warn("Failed to load BlockEntity data for {} @ {}", state, pos);
-                            }
-                        }
+                        allSuccess = false;
                     }
                 }
             }
         }
 
-        if (world instanceof ServerWorld serverWorld)
+        if (ctx.world instanceof ServerWorld serverWorld)
         {
-            IntBoundingBox box = new IntBoundingBox(startX, startY, startZ, endX, endY, endZ);
-
-            if (scheduledBlockTicks != null && scheduledBlockTicks.isEmpty() == false)
-            {
-                WorldTickScheduler<Block> scheduler = serverWorld.getBlockTickScheduler();
-
-                for (Map.Entry<BlockPos, OrderedTick<Block>> entry : scheduledBlockTicks.entrySet())
-                {
-                    BlockPos pos = entry.getKey();
-
-                    if (box.containsPos(pos))
-                    {
-                        posMutable.set(posMinRelMinusRegX + pos.getX(),
-                                       posMinRelMinusRegY + pos.getY(),
-                                       posMinRelMinusRegZ + pos.getZ());
-
-                        pos = PositionUtils.getTransformedPlacementPosition(posMutable, schematicPlacement, placement);
-                        pos = pos.add(regionPosTransformed).add(origin);
-                        OrderedTick<Block> tick = entry.getValue();
-
-                        if (world.getBlockState(pos).getBlock() == tick.type())
-                        {
-                            scheduler.scheduleTick(new OrderedTick<>(tick.type(), pos, tick.triggerTick(), tick.priority(), tick.subTickOrder()));
-                        }
-                    }
-                }
-            }
-
-            if (scheduledFluidTicks != null && scheduledFluidTicks.isEmpty() == false)
-            {
-                WorldTickScheduler<Fluid> scheduler = serverWorld.getFluidTickScheduler();
-
-                for (Map.Entry<BlockPos, OrderedTick<Fluid>> entry : scheduledFluidTicks.entrySet())
-                {
-                    BlockPos pos = entry.getKey();
-
-                    if (box.containsPos(pos))
-                    {
-                        posMutable.set(posMinRelMinusRegX + pos.getX(),
-                                       posMinRelMinusRegY + pos.getY(),
-                                       posMinRelMinusRegZ + pos.getZ());
-
-                        pos = PositionUtils.getTransformedPlacementPosition(posMutable, schematicPlacement, placement);
-                        pos = pos.add(regionPosTransformed).add(origin);
-                        OrderedTick<Fluid> tick = entry.getValue();
-
-                        if (world.getBlockState(pos).getFluidState().getFluid() == tick.type())
-                        {
-                            scheduler.scheduleTick(new OrderedTick<>(tick.type(), pos, tick.triggerTick(), tick.priority(), tick.subTickOrder()));
-                        }
-                    }
-                }
-            }
+            IntBoundingBox box = new IntBoundingBox(local.startX, local.startY, local.startZ,
+                    local.endX, local.endY, local.endZ);
+            schedulePlacedTicks(serverWorld, serverWorld.getBlockTickScheduler(), ctx.scheduledBlockTicks,
+                    ctx, local, clamped, box, run.acceptedLocalPositions, run.posMutable,
+                    (w, p, type) -> w.getBlockState(p).getBlock() == type);
+            schedulePlacedTicks(serverWorld, serverWorld.getFluidTickScheduler(), ctx.scheduledFluidTicks,
+                    ctx, local, clamped, box, run.acceptedLocalPositions, run.posMutable,
+                    (w, p, type) -> w.getBlockState(p).getFluidState().getFluid() == type);
         }
 
-        if (notifyNeighbors)
+        if (ctx.notifyNeighbors)
         {
-            for (int y = startY; y <= endY; ++y)
-            {
-                for (int z = startZ; z <= endZ; ++z)
-                {
-                    for (int x = startX; x <= endX; ++x)
-                    {
-                        posMutable.set(posMinRelMinusRegX + x,
-                                       posMinRelMinusRegY + y,
-                                       posMinRelMinusRegZ + z);
-                        BlockPos pos = PositionUtils.getTransformedPlacementPosition(posMutable, schematicPlacement, placement);
-                        pos = pos.add(regionPosTransformed).add(origin);
-                        world.updateNeighbors(pos, world.getBlockState(pos).getBlock());
-                    }
-                }
-            }
+            notifyPlacedNeighbors(ctx, local, clamped, run.posMutable);
+        }
+
+        return allSuccess;
+    }
+
+    private static boolean placeSingleBlockInChunk(
+            ChunkBlockPlacementContext ctx,
+            LocalRegionBounds local,
+            ChunkPlacementRunState run,
+            int x, int y, int z)
+    {
+        BlockState state = ctx.container.get(x, y, z);
+
+        if (state.getBlock() == Blocks.STRUCTURE_VOID)
+        {
+            return true;
+        }
+
+        run.posMutable.set(local.posMinRelMinusRegX + x, local.posMinRelMinusRegY + y, local.posMinRelMinusRegZ + z);
+        BlockPos pos = PositionUtils.getTransformedPlacementPosition(run.posMutable, ctx.schematicPlacement, ctx.placement)
+                .add(local.regionPosTransformed).add(ctx.origin);
+
+        if (run.clamped.containsBlock(pos.getX(), pos.getY(), pos.getZ()) == false)
+        {
+            return true;
+        }
+
+        BlockState stateOld = ctx.world.getBlockState(pos);
+
+        if ((ctx.replace == ReplaceBehavior.NONE && stateOld.getMaterial() != Material.AIR) ||
+            (ctx.replace == ReplaceBehavior.WITH_NON_AIR && state.getMaterial() == Material.AIR))
+        {
+            return true;
+        }
+
+        state = transformBlockState(state, run.mirrorMain, run.mirrorSub, run.rotationCombined);
+        run.posMutable.set(x, y, z);
+        NbtCompound teNBT = ctx.blockEntityMap.get(run.posMutable);
+
+        if (SchematicPlacementBounds.shouldSkipUnchangedBlock(ctx.changedBlocksOnly, stateOld == state, teNBT != null))
+        {
+            return true;
+        }
+
+        ClearResult clear = clearExistingBlockEntityWithBarrier(ctx.world, pos, stateOld);
+
+        if (clear.ok == false)
+        {
+            return false;
+        }
+
+        if (writeAndVerifyBlockState(ctx.world, pos, state, stateOld, clear) == false)
+        {
+            return false;
+        }
+
+        if (teNBT != null && applyBlockEntityNbt(ctx.world, pos, state, stateOld, teNBT, clear, run.ignoreInventories) == false)
+        {
+            return false;
+        }
+
+        if (run.hasScheduledTicks)
+        {
+            run.acceptedLocalPositions.add(new BlockPos(x, y, z));
         }
 
         return true;
+    }
+
+    private static BlockState transformBlockState(
+            BlockState state, BlockMirror mirrorMain, BlockMirror mirrorSub, BlockRotation rotationCombined)
+    {
+        if (mirrorMain != BlockMirror.NONE) { state = state.mirror(mirrorMain); }
+        if (mirrorSub != BlockMirror.NONE)  { state = state.mirror(mirrorSub); }
+        if (rotationCombined != BlockRotation.NONE) { state = state.rotate(rotationCombined); }
+        return state;
+    }
+
+    private static final class ClearResult
+    {
+        final boolean ok;
+        final boolean replacedWithBarrier;
+        @Nullable final NbtCompound oldTeNbt;
+
+        ClearResult(boolean ok, boolean replacedWithBarrier, @Nullable NbtCompound oldTeNbt)
+        {
+            this.ok = ok;
+            this.replacedWithBarrier = replacedWithBarrier;
+            this.oldTeNbt = oldTeNbt;
+        }
+    }
+
+    private static ClearResult clearExistingBlockEntityWithBarrier(World world, BlockPos pos, BlockState stateOld)
+    {
+        BlockEntity te = world.getBlockEntity(pos);
+
+        if (te == null)
+        {
+            return new ClearResult(true, false, null);
+        }
+
+        NbtCompound oldTeNbt;
+
+        try
+        {
+            oldTeNbt = te.createNbt();
+        }
+        catch (Exception e)
+        {
+            Litematica.logger.error("Failed to snapshot existing BlockEntity data for {} @ {}; aborting replacement to preserve data", stateOld, pos, e);
+            return new ClearResult(false, false, null);
+        }
+
+        boolean wasInventory = te instanceof Inventory;
+
+        try
+        {
+            if (wasInventory)
+            {
+                ((Inventory) te).clear();
+            }
+
+            if (world.setBlockState(pos, Blocks.BARRIER.getDefaultState(), 0x14))
+            {
+                return new ClearResult(true, true, oldTeNbt);
+            }
+
+            if (wasInventory && oldTeNbt != null)
+            {
+                restoreBlockEntityNbt(te, pos, oldTeNbt);
+            }
+
+            Litematica.logger.error("Failed to clear existing BlockEntity {} @ {} with barrier", stateOld, pos);
+            return new ClearResult(false, false, oldTeNbt);
+        }
+        catch (Exception e)
+        {
+            Litematica.logger.error("Exception while clearing existing BlockEntity {} @ {}; attempting rollback", stateOld, pos, e);
+            restorePreviousBlockAndEntity(world, pos, stateOld, oldTeNbt);
+            return new ClearResult(false, false, oldTeNbt);
+        }
+    }
+
+    private static boolean writeAndVerifyBlockState(
+            World world, BlockPos pos, BlockState state, BlockState stateOld, ClearResult clear)
+    {
+        boolean setOk;
+        BlockState resultingState;
+
+        try
+        {
+            setOk = world.setBlockState(pos, state, 0x12);
+            resultingState = world.getBlockState(pos);
+        }
+        catch (Exception e)
+        {
+            Litematica.logger.error("Exception while placing block state {} @ {}; attempting rollback", state, pos, e);
+            rollbackIfCleared(world, pos, stateOld, clear);
+            return false;
+        }
+
+        boolean inWorldHeight = pos.getY() >= world.getBottomY() && pos.getY() < world.getTopY();
+
+        if (SchematicPlacementBounds.isBlockWriteFailure(setOk, state.isAir(), resultingState.isAir(), inWorldHeight, resultingState == state))
+        {
+            Litematica.logger.error("Failed to place block state {} @ {}", state, pos);
+            rollbackIfCleared(world, pos, stateOld, clear);
+            return false;
+        }
+
+        return true;
+    }
+
+    private static boolean applyBlockEntityNbt(
+            World world, BlockPos pos, BlockState state, BlockState stateOld,
+            NbtCompound teNBT, ClearResult clear, boolean ignoreInventories)
+    {
+        if (state.hasBlockEntity() == false || state.isOf(Blocks.MOVING_PISTON))
+        {
+            Litematica.logger.warn("Skipping stale/unsupported BlockEntity NBT for {} @ {}", state, pos);
+            return true;
+        }
+
+        BlockEntity te = world.getBlockEntity(pos);
+
+        if (te == null)
+        {
+            Litematica.logger.error("Expected BlockEntity missing after placing {} @ {}", state, pos);
+            rollbackIfCleared(world, pos, stateOld, clear);
+            return false;
+        }
+
+        NbtCompound copyTag = teNBT.copy();
+        copyTag.putInt("x", pos.getX());
+        copyTag.putInt("y", pos.getY());
+        copyTag.putInt("z", pos.getZ());
+
+        if (ignoreInventories)
+        {
+            copyTag.remove("Items");
+        }
+
+        try
+        {
+            te.readNbt(copyTag);
+
+            if (ignoreInventories && te instanceof Inventory)
+            {
+                ((Inventory) te).clear();
+            }
+            return true;
+        }
+        catch (Exception e)
+        {
+            Litematica.logger.error("Failed to load BlockEntity data for {} @ {}", state, pos, e);
+            rollbackIfCleared(world, pos, stateOld, clear);
+            return false;
+        }
+    }
+
+    private static void rollbackIfCleared(World world, BlockPos pos, BlockState stateOld, ClearResult clear)
+    {
+        if (clear.replacedWithBarrier)
+        {
+            restorePreviousBlockAndEntity(world, pos, stateOld, clear.oldTeNbt);
+        }
+    }
+
+    @FunctionalInterface
+    private interface TickTargetMatcher<T>
+    {
+        boolean matches(World world, BlockPos pos, T type);
+    }
+
+    private static <T> void schedulePlacedTicks(
+            ServerWorld serverWorld,
+            WorldTickScheduler<T> scheduler,
+            @Nullable Map<BlockPos, OrderedTick<T>> scheduledTicks,
+            ChunkBlockPlacementContext ctx,
+            LocalRegionBounds local,
+            SchematicPlacementBounds.ClampedBox clamped,
+            IntBoundingBox box,
+            Set<BlockPos> acceptedLocalPositions,
+            BlockPos.Mutable posMutable,
+            TickTargetMatcher<T> matcher)
+    {
+        if (scheduledTicks == null || scheduledTicks.isEmpty())
+        {
+            return;
+        }
+
+        for (Map.Entry<BlockPos, OrderedTick<T>> entry : scheduledTicks.entrySet())
+        {
+            BlockPos localPos = entry.getKey();
+
+            if (box.containsPos(localPos) == false || acceptedLocalPositions.contains(localPos) == false)
+            {
+                continue;
+            }
+
+            posMutable.set(local.posMinRelMinusRegX + localPos.getX(),
+                           local.posMinRelMinusRegY + localPos.getY(),
+                           local.posMinRelMinusRegZ + localPos.getZ());
+            BlockPos pos = toPlacedWorldPos(ctx, local, posMutable);
+
+            if (clamped.containsBlock(pos.getX(), pos.getY(), pos.getZ()) == false)
+            {
+                continue;
+            }
+
+            OrderedTick<T> tick = entry.getValue();
+
+            if (matcher.matches(ctx.world, pos, tick.type()))
+            {
+                long triggerTick = SchematicPlacementBounds.rebaseScheduledTickTime(serverWorld.getTime(), tick.triggerTick());
+                scheduler.scheduleTick(new OrderedTick<>(tick.type(), pos, triggerTick, tick.priority(), tick.subTickOrder()));
+            }
+        }
+    }
+
+    private static void notifyPlacedNeighbors(
+            ChunkBlockPlacementContext ctx,
+            LocalRegionBounds local,
+            SchematicPlacementBounds.ClampedBox clamped,
+            BlockPos.Mutable posMutable)
+    {
+        for (int y = local.startY; y <= local.endY; ++y)
+        {
+            for (int z = local.startZ; z <= local.endZ; ++z)
+            {
+                for (int x = local.startX; x <= local.endX; ++x)
+                {
+                    posMutable.set(local.posMinRelMinusRegX + x,
+                                   local.posMinRelMinusRegY + y,
+                                   local.posMinRelMinusRegZ + z);
+                    BlockPos pos = toPlacedWorldPos(ctx, local, posMutable);
+
+                    if (clamped.containsBlock(pos.getX(), pos.getY(), pos.getZ()))
+                    {
+                        ctx.world.updateNeighbors(pos, ctx.world.getBlockState(pos).getBlock());
+                    }
+                }
+            }
+        }
+    }
+
+    private static BlockPos toPlacedWorldPos(ChunkBlockPlacementContext ctx, LocalRegionBounds local, BlockPos.Mutable posMutable)
+    {
+        return PositionUtils.getTransformedPlacementPosition(posMutable, ctx.schematicPlacement, ctx.placement)
+                .add(local.regionPosTransformed).add(ctx.origin);
+    }
+
+    public static void restoreBlockEntityNbt(BlockEntity te, BlockPos pos, NbtCompound oldTeNbt, String contextLabel)
+    {
+        try
+        {
+            NbtCompound tag = oldTeNbt.copy();
+            tag.putInt("x", pos.getX());
+            tag.putInt("y", pos.getY());
+            tag.putInt("z", pos.getZ());
+            te.readNbt(tag);
+        }
+        catch (Exception e)
+        {
+            Litematica.logger.error("Failed to restore BlockEntity data @ {} {}", pos, contextLabel, e);
+        }
+    }
+
+    private static void restoreBlockEntityNbt(BlockEntity te, BlockPos pos, NbtCompound oldTeNbt)
+    {
+        restoreBlockEntityNbt(te, pos, oldTeNbt, "after failed clear");
+    }
+
+    public static void restorePreviousBlockAndEntity(World world, BlockPos pos, BlockState oldState, @Nullable NbtCompound oldTeNbt,
+                                                     int barrierFlags, int restoreFlags, String contextLabel)
+    {
+        try
+        {
+            BlockEntity existing = world.getBlockEntity(pos);
+
+            if (existing instanceof Inventory)
+            {
+                try
+                {
+                    ((Inventory) existing).clear();
+                }
+                catch (Exception e)
+                {
+                    Litematica.logger.warn("Failed to clear partial Inventory @ {} during {}; continuing state restore", pos, contextLabel, e);
+                }
+            }
+
+            if (world.getBlockState(pos) == oldState && oldTeNbt != null)
+            {
+                world.setBlockState(pos, Blocks.BARRIER.getDefaultState(), barrierFlags);
+            }
+
+            world.setBlockState(pos, oldState, restoreFlags);
+
+            if (oldTeNbt != null && world.getBlockState(pos) == oldState)
+            {
+                BlockEntity restored = world.getBlockEntity(pos);
+
+                if (restored != null)
+                {
+                    restoreBlockEntityNbt(restored, pos, oldTeNbt);
+                }
+            }
+        }
+        catch (Exception e)
+        {
+            Litematica.logger.error("Failed to restore previous block {} @ {} after failed {}", oldState, pos, contextLabel, e);
+        }
+    }
+
+    private static void restorePreviousBlockAndEntity(World world, BlockPos pos, BlockState oldState, @Nullable NbtCompound oldTeNbt)
+    {
+        restorePreviousBlockAndEntity(world, pos, oldState, oldTeNbt, 0x14, 0x12, "rollback");
     }
 
     public static void placeEntitiesToWorldWithinChunk(World world, ChunkPos chunkPos,
@@ -344,85 +784,156 @@ public class SchematicPlacingUtils
                                                        SchematicPlacement schematicPlacement,
                                                        SubRegionPlacement placement)
     {
-        BlockPos regionPos = placement.getPos();
+        placeEntitiesToWorldWithinChunkForLayer(world, chunkPos, entityList, origin, schematicPlacement, placement, null);
+    }
 
-        if (entityList == null)
+    public static void placeEntitiesToWorldWithinChunk(World world, ChunkPos chunkPos,
+                                                       List<EntityInfo> entityList,
+                                                       BlockPos origin,
+                                                       SchematicPlacement schematicPlacement,
+                                                       SubRegionPlacement placement,
+                                                       @Nullable SchematicPlacementBounds.ClampedBox clamped)
+    {
+        if (entityList == null || entityList.isEmpty() || (clamped != null && clamped.isEmpty()))
         {
             return;
         }
 
-        BlockPos regionPosRelTransformed = PositionUtils.getTransformedBlockPos(regionPos, schematicPlacement.getMirror(), schematicPlacement.getRotation());
-        final int offX = regionPosRelTransformed.getX() + origin.getX();
-        final int offY = regionPosRelTransformed.getY() + origin.getY();
-        final int offZ = regionPosRelTransformed.getZ() + origin.getZ();
-        final double minX = (chunkPos.x << 4);
-        final double minZ = (chunkPos.z << 4);
-        final double maxX = (chunkPos.x << 4) + 16;
-        final double maxZ = (chunkPos.z << 4) + 16;
+        placeEntitiesFiltered(world, chunkPos, entityList, origin, schematicPlacement, placement, clamped, null, false);
+    }
 
+    public static boolean placeEntitiesToWorldWithinChunkForLayer(World world, ChunkPos chunkPos,
+                                                                  List<EntityInfo> entityList,
+                                                                  BlockPos origin,
+                                                                  SchematicPlacement schematicPlacement,
+                                                                  SubRegionPlacement placement,
+                                                                  @Nullable SchematicPlacementBounds.LayerBoundsSnapshot layerBoundsSnapshot)
+    {
+        if (entityList == null || entityList.isEmpty() || SchematicPlacementBounds.hasEmptyLayerRange(layerBoundsSnapshot))
+        {
+            return true;
+        }
+
+        return placeEntitiesFiltered(world, chunkPos, entityList, origin, schematicPlacement, placement, null, layerBoundsSnapshot, true);
+    }
+
+    public static BlockPos getTransformedEntityOrigin(BlockPos origin, BlockPos regionPos, SchematicPlacement schematicPlacement)
+    {
+        BlockPos regionPosRelTransformed = PositionUtils.getTransformedBlockPos(regionPos, schematicPlacement.getMirror(), schematicPlacement.getRotation());
+        return regionPosRelTransformed.add(origin);
+    }
+
+    public static Vec3d getTransformedEntityWorldPos(Vec3d pos, BlockPos originOffset,
+                                                     SchematicPlacement schematicPlacement, SubRegionPlacement placement)
+    {
+        pos = PositionUtils.getTransformedPosition(pos, schematicPlacement.getMirror(), schematicPlacement.getRotation());
+        pos = PositionUtils.getTransformedPosition(pos, placement.getMirror(), placement.getRotation());
+        return pos.add(originOffset.getX(), originOffset.getY(), originOffset.getZ());
+    }
+
+    private static boolean placeEntitiesFiltered(World world, ChunkPos chunkPos,
+                                                 List<EntityInfo> entityList,
+                                                 BlockPos origin,
+                                                 SchematicPlacement schematicPlacement,
+                                                 SubRegionPlacement placement,
+                                                 @Nullable SchematicPlacementBounds.ClampedBox clamped,
+                                                 @Nullable SchematicPlacementBounds.LayerBoundsSnapshot layerBoundsSnapshot,
+                                                 boolean useLayerOnlyFilter)
+    {
+        BlockPos originOffset = getTransformedEntityOrigin(origin, placement.getPos(), schematicPlacement);
         final BlockRotation rotationCombined = schematicPlacement.getRotation().rotate(placement.getRotation());
         final BlockMirror mirrorMain = schematicPlacement.getMirror();
-        BlockMirror mirrorSub = placement.getMirror();
-
-        if (mirrorSub != BlockMirror.NONE &&
-            (schematicPlacement.getRotation() == BlockRotation.CLOCKWISE_90 ||
-            schematicPlacement.getRotation() == BlockRotation.COUNTERCLOCKWISE_90))
-        {
-            mirrorSub = mirrorSub == BlockMirror.FRONT_BACK ? BlockMirror.LEFT_RIGHT : BlockMirror.FRONT_BACK;
-        }
+        final BlockMirror mirrorSub = PositionUtils.getEffectiveSubRegionMirror(schematicPlacement.getRotation(), placement.getMirror());
+        boolean allSuccess = true;
 
         for (EntityInfo info : entityList)
         {
-            Entity entity = EntityUtils.createEntityAndPassengersFromNBT(info.nbt, world);
-
-            if (entity != null)
+            if (info == null || info.posVec == null || info.nbt == null)
             {
-                Vec3d pos = info.posVec;
-                pos = PositionUtils.getTransformedPosition(pos, schematicPlacement.getMirror(), schematicPlacement.getRotation());
-                pos = PositionUtils.getTransformedPosition(pos, placement.getMirror(), placement.getRotation());
-                double x = pos.x + offX;
-                double y = pos.y + offY;
-                double z = pos.z + offZ;
+                continue;
+            }
 
-                if (x >= minX && x < maxX && z >= minZ && z < maxZ)
+            Vec3d worldPos = getTransformedEntityWorldPos(info.posVec, originOffset, schematicPlacement, placement);
+            double x = worldPos.x;
+            double y = worldPos.y;
+            double z = worldPos.z;
+
+            boolean eligible = useLayerOnlyFilter
+                    ? SchematicPlacementBounds.isEntityWithinChunkAndLayer(x, y, z, chunkPos.x, chunkPos.z, layerBoundsSnapshot)
+                    : SchematicPlacementBounds.isPointWithinChunkAndBox(x, y, z, chunkPos.x, chunkPos.z, clamped);
+
+            if (eligible == false)
+            {
+                continue;
+            }
+
+            Entity entity;
+            EntityUtils.EntityCreationResult creationResult;
+
+            try
+            {
+                creationResult = EntityUtils.createEntityAndPassengersWithStatus(info.nbt, world);
+                entity = creationResult.entity;
+            }
+            catch (Exception e)
+            {
+                Litematica.logger.error("Failed to create entity from NBT @ ({}, {}, {})", x, y, z, e);
+                allSuccess = false;
+                continue;
+            }
+
+            if (creationResult.complete == false)
+            {
+                allSuccess = false;
+            }
+
+            if (entity == null)
+            {
+                Litematica.logger.warn("Entity NBT '{}' deserialized to null @ ({}, {}, {})", info.nbt.getString("id"), x, y, z);
+                allSuccess = false;
+                continue;
+            }
+
+            rotateEntity(entity, x, y, z, rotationCombined, mirrorMain, mirrorSub);
+            //System.out.printf("post: %.1f - rot: %s, mm: %s, ms: %s\n", rotationYaw, rotationCombined, mirrorMain, mirrorSub);
+
+            // Update the sleeping position to the current position
+            if (entity instanceof LivingEntity living && living.isSleeping())
+            {
+                living.setSleepingPosition(new BlockPos(x, y, z));
+            }
+
+            // Hack fix to fix the painting position offsets.
+            // The vanilla code will end up moving the position by one in two of the orientations,
+            // because it sets the hanging position to the given position (floored)
+            // and then it offsets the position from the hanging position
+            // by 0.5 or 1.0 blocks depending on the painting size.
+            if (entity instanceof PaintingEntity paintingEntity)
+            {
+                Direction right = paintingEntity.getHorizontalFacing().rotateYCounterclockwise();
+
+                if ((paintingEntity.getWidthPixels() % 32) == 0 &&
+                    right.getDirection() == AxisDirection.POSITIVE)
                 {
-                    rotateEntity(entity, x, y, z, rotationCombined, mirrorMain, mirrorSub);
-                    //System.out.printf("post: %.1f - rot: %s, mm: %s, ms: %s\n", rotationYaw, rotationCombined, mirrorMain, mirrorSub);
-
-                    // Update the sleeping position to the current position
-                    if (entity instanceof LivingEntity living && living.isSleeping())
-                    {
-                        living.setSleepingPosition(new BlockPos(x, y, z));
-                    }
-
-                    // Hack fix to fix the painting position offsets.
-                    // The vanilla code will end up moving the position by one in two of the orientations,
-                    // because it sets the hanging position to the given position (floored)
-                    // and then it offsets the position from the hanging position
-                    // by 0.5 or 1.0 blocks depending on the painting size.
-                    if (entity instanceof PaintingEntity paintingEntity)
-                    {
-                        Direction right = paintingEntity.getHorizontalFacing().rotateYCounterclockwise();
-
-                        if ((paintingEntity.getWidthPixels() % 32) == 0 &&
-                            right.getDirection() == AxisDirection.POSITIVE)
-                        {
-                            x -= 1.0 * right.getOffsetX();
-                            z -= 1.0 * right.getOffsetZ();
-                        }
-
-                        if ((paintingEntity.getHeightPixels() % 32) == 0)
-                        {
-                            y -= 1.0;
-                        }
-
-                        entity.setPosition(x, y, z);
-                    }
-
-                    EntityUtils.spawnEntityAndPassengersInWorld(entity, world);
+                    x -= 1.0 * right.getOffsetX();
+                    z -= 1.0 * right.getOffsetZ();
                 }
+
+                if ((paintingEntity.getHeightPixels() % 32) == 0)
+                {
+                    y -= 1.0;
+                }
+
+                entity.setPosition(x, y, z);
+            }
+
+            if (EntityUtils.spawnEntityAndPassengersInWorld(entity, world) == false)
+            {
+                allSuccess = false;
             }
         }
+
+        return allSuccess;
     }
 
     public static void rotateEntity(Entity entity, double x, double y, double z,

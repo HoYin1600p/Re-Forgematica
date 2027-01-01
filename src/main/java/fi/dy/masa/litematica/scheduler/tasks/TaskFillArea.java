@@ -1,11 +1,14 @@
 package fi.dy.masa.litematica.scheduler.tasks;
 
 import com.google.common.collect.Queues;
+import fi.dy.masa.litematica.Litematica;
 import fi.dy.masa.litematica.config.Configs;
 import fi.dy.masa.litematica.data.DataManager;
 import fi.dy.masa.litematica.render.infohud.InfoHud;
 import fi.dy.masa.litematica.selection.Box;
 import fi.dy.masa.litematica.util.EntityUtils;
+import fi.dy.masa.litematica.util.NetworkServerStorageScope;
+import fi.dy.masa.litematica.util.SchematicPlacementBounds;
 import fi.dy.masa.litematica.util.WorldUtils;
 import fi.dy.masa.malilib.gui.Message.MessageType;
 import fi.dy.masa.malilib.util.InfoUtils;
@@ -19,11 +22,13 @@ import net.minecraft.command.argument.BlockArgumentParser;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.inventory.Inventory;
+import net.minecraft.nbt.NbtCompound;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.ChunkPos;
 
 import javax.annotation.Nullable;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.List;
 import java.util.Queue;
 import java.util.function.BiConsumer;
@@ -38,13 +43,27 @@ public class TaskFillArea extends TaskProcessChunkMultiPhase
     protected final int maxBoxVolume;
     protected final boolean removeEntities;
     protected final boolean useWorldEdit;
+    protected final SchematicPlacementBounds.LayerBoundsSnapshot layerBoundsSnapshot;
+    private final long startServerJoinGeneration;
+    private boolean worldEditNeighborsDisabled;
+    private boolean hadPermanentFailure;
 
     public TaskFillArea(List<Box> boxes, BlockState fillState, @Nullable BlockState replaceState, boolean removeEntities)
     {
-        this(boxes, fillState, replaceState, removeEntities, "litematica.gui.label.task_name.fill");
+        this(boxes, fillState, replaceState, removeEntities, "litematica.gui.label.task_name.fill", null);
+    }
+
+    public TaskFillArea(List<Box> boxes, BlockState fillState, @Nullable BlockState replaceState, boolean removeEntities, @Nullable LayerRange range)
+    {
+        this(boxes, fillState, replaceState, removeEntities, "litematica.gui.label.task_name.fill", range);
     }
 
     protected TaskFillArea(List<Box> boxes, BlockState fillState, @Nullable BlockState replaceState, boolean removeEntities, String nameOnHud)
+    {
+        this(boxes, fillState, replaceState, removeEntities, nameOnHud, null);
+    }
+
+    protected TaskFillArea(List<Box> boxes, BlockState fillState, @Nullable BlockState replaceState, boolean removeEntities, String nameOnHud, @Nullable LayerRange range)
     {
         super(nameOnHud);
 
@@ -55,6 +74,10 @@ public class TaskFillArea extends TaskProcessChunkMultiPhase
         this.maxCommandsPerTick = Configs.Generic.COMMAND_LIMIT.getIntegerValue();
         this.fillCommand = Configs.Generic.COMMAND_NAME_FILL.getStringValue();
         this.useWorldEdit = Configs.Generic.COMMAND_USE_WORLDEDIT.getBooleanValue();
+        this.startServerJoinGeneration = NetworkServerStorageScope.getServerJoinGeneration();
+
+        LayerRange frozenRange = TaskPasteSchematicPerChunkBase.copyLayerRange(range);
+        this.layerBoundsSnapshot = TaskPasteSchematicPerChunkBase.snapshotLayerRange(frozenRange);
 
         String blockString = BlockArgumentParser.stringifyBlockState(fillState);
 
@@ -68,12 +91,17 @@ public class TaskFillArea extends TaskProcessChunkMultiPhase
 
         if (Configs.Generic.COMMAND_FILL_NO_CHUNK_CLAMP.getBooleanValue())
         {
-            this.addNonChunkClampedBoxes(boxes);
+            this.addNonChunkClampedBoxes(boxes, frozenRange);
         }
         else
         {
-            this.addPerChunkBoxes(boxes);
+            this.addPerChunkBoxes(boxes, frozenRange);
         }
+    }
+
+    public boolean hasPendingChunks()
+    {
+        return this.pendingChunks.isEmpty() == false;
     }
 
     @Override
@@ -93,16 +121,24 @@ public class TaskFillArea extends TaskProcessChunkMultiPhase
     {
         super.init();
 
-        if (this.useWorldEdit && this.mc.player != null)
+        if (this.pendingChunks.isEmpty() == false && this.useWorldEdit && this.mc.player != null)
         {
             this.mc.player.sendChatMessage("//perf neighbors off");
+            this.worldEditNeighborsDisabled = true;
         }
     }
 
     @Override
     public boolean execute()
     {
-        return this.executeMultiPhase();
+        boolean done = this.executeMultiPhase();
+
+        if (done && this.hadPermanentFailure)
+        {
+            this.finished = false;
+        }
+
+        return done;
     }
 
     @Override
@@ -146,14 +182,8 @@ public class TaskFillArea extends TaskProcessChunkMultiPhase
     {
         for (Box box : boxes)
         {
-            int boxMinX = Math.min(box.getPos1().getX(), box.getPos2().getX());
-            int boxMinY = Math.min(box.getPos1().getY(), box.getPos2().getY());
-            int boxMinZ = Math.min(box.getPos1().getZ(), box.getPos2().getZ());
-            int boxMaxX = Math.max(box.getPos1().getX(), box.getPos2().getX());
-            int boxMaxY = Math.max(box.getPos1().getY(), box.getPos2().getY());
-            int boxMaxZ = Math.max(box.getPos1().getZ(), box.getPos2().getZ());
-
-            consumer.accept(new ChunkPos(boxMinX >> 4, boxMinZ >> 4), new IntBoundingBox(boxMinX, boxMinY, boxMinZ, boxMaxX, boxMaxY, boxMaxZ));
+            IntBoundingBox bb = fi.dy.masa.litematica.util.PositionUtils.toIntBoundingBox(box);
+            consumer.accept(new ChunkPos(bb.minX >> 4, bb.minZ >> 4), bb);
         }
     }
 
@@ -161,37 +191,19 @@ public class TaskFillArea extends TaskProcessChunkMultiPhase
                                                     LayerRange range,
                                                     BiConsumer<ChunkPos, IntBoundingBox> consumer)
     {
+        if (range.getLayerMin() > range.getLayerMax())
+        {
+            return;
+        }
+
         for (Box box : boxes)
         {
-            final int rangeMin = range.getLayerMin();
-            final int rangeMax = range.getLayerMax();
-            int boxMinX = Math.min(box.getPos1().getX(), box.getPos2().getX());
-            int boxMinY = Math.min(box.getPos1().getY(), box.getPos2().getY());
-            int boxMinZ = Math.min(box.getPos1().getZ(), box.getPos2().getZ());
-            int boxMaxX = Math.max(box.getPos1().getX(), box.getPos2().getX());
-            int boxMaxY = Math.max(box.getPos1().getY(), box.getPos2().getY());
-            int boxMaxZ = Math.max(box.getPos1().getZ(), box.getPos2().getZ());
+            IntBoundingBox clamped = fi.dy.masa.litematica.util.PositionUtils.clampBoxToLayerRange(box, range);
 
-            switch (range.getAxis())
+            if (clamped != null)
             {
-                case X:
-                    if (rangeMax < boxMinX || rangeMin > boxMaxX) { continue; }
-                    boxMinX = Math.max(boxMinX, rangeMin);
-                    boxMaxX = Math.min(boxMaxX, rangeMax);
-                    break;
-                case Y:
-                    if (rangeMax < boxMinY || rangeMin > boxMaxY) { continue; }
-                    boxMinY = Math.max(boxMinY, rangeMin);
-                    boxMaxY = Math.min(boxMaxY, rangeMax);
-                    break;
-                case Z:
-                    if (rangeMax < boxMinZ || rangeMin > boxMaxZ) { continue; }
-                    boxMinZ = Math.max(boxMinZ, rangeMin);
-                    boxMaxZ = Math.min(boxMaxZ, rangeMax);
-                    break;
+                consumer.accept(new ChunkPos(clamped.minX >> 4, clamped.minZ >> 4), clamped);
             }
-
-            consumer.accept(new ChunkPos(boxMinX >> 4, boxMinZ >> 4), new IntBoundingBox(boxMinX, boxMinY, boxMinZ, boxMaxX, boxMaxY, boxMaxZ));
         }
     }
 
@@ -206,14 +218,25 @@ public class TaskFillArea extends TaskProcessChunkMultiPhase
         this.phase = TaskPhase.PROCESS_BOX_BLOCKS;
     }
 
-    protected void directFillBoxesInChunk(ChunkPos pos)
+    protected boolean directFillBoxesInChunk(ChunkPos pos)
     {
+        boolean allSuccess = true;
+
         for (IntBoundingBox box : this.getBoxesInChunk(pos))
         {
-            this.fillBoxDirect(box, this.removeEntities);
+            if (this.fillBoxDirect(box, this.removeEntities) == false)
+            {
+                allSuccess = false;
+            }
+        }
+
+        if (allSuccess == false)
+        {
+            this.hadPermanentFailure = true;
         }
 
         this.finishProcessingChunk(pos);
+        return allSuccess;
     }
 
     protected void sendQueuedCommands()
@@ -230,94 +253,265 @@ public class TaskFillArea extends TaskProcessChunkMultiPhase
         }
     }
 
-    protected void fillBoxDirect(IntBoundingBox box, boolean removeEntities)
+    @Nullable
+    private SchematicPlacementBounds.ClampedBox clampFillBox(IntBoundingBox box)
     {
+        SchematicPlacementBounds.ClampedBox clamped = SchematicPlacementBounds.intersect(
+                box.minX, box.minY, box.minZ,
+                box.maxX, box.maxY, box.maxZ,
+                this.world.getBottomY(), this.world.getTopY() - 1,
+                this.layerBoundsSnapshot);
+        return clamped.isEmpty() ? null : clamped;
+    }
+
+    static boolean restoreCommandTaskState(
+            @Nullable net.minecraft.client.network.ClientPlayerEntity player,
+            long startServerJoinGeneration,
+            boolean worldEditNeighborsDisabled,
+            boolean shouldEnableFeedback)
+    {
+        if (player != null && NetworkServerStorageScope.getServerJoinGeneration() == startServerJoinGeneration)
+        {
+            if (worldEditNeighborsDisabled)
+            {
+                player.sendChatMessage("//perf neighbors on");
+                worldEditNeighborsDisabled = false;
+            }
+
+            if (shouldEnableFeedback)
+            {
+                player.sendChatMessage("/gamerule sendCommandFeedback true");
+            }
+        }
+
+        return worldEditNeighborsDisabled;
+    }
+
+    protected boolean fillBoxDirect(IntBoundingBox box, boolean removeEntities)
+    {
+        if (this.world == null)
+        {
+            return false;
+        }
+
+        SchematicPlacementBounds.ClampedBox clamped = this.clampFillBox(box);
+
+        if (clamped == null)
+        {
+            return true;
+        }
+
         if (removeEntities)
         {
-            net.minecraft.util.math.Box aabb = new net.minecraft.util.math.Box(box.minX, box.minY, box.minZ, box.maxX + 1, box.maxY + 1, box.maxZ + 1);
-            List<Entity> entities = this.world.getOtherEntities(this.mc.player, aabb, EntityUtils.NOT_PLAYER);
+            List<Entity> entities = this.getEntitiesInClampedBox(clamped);
+            final boolean restricted = this.layerBoundsSnapshot != null && this.layerBoundsSnapshot.isUnrestricted() == false;
 
             for (Entity entity : entities)
             {
-                if ((entity instanceof PlayerEntity) == false)
+                if ((entity instanceof PlayerEntity) == false &&
+                    (restricted == false ||
+                     SchematicPlacementBounds.isEntityInLayerAxis(entity.getX(), entity.getY(), entity.getZ(), this.layerBoundsSnapshot)))
                 {
                     entity.discard();
                 }
             }
         }
 
-        WorldUtils.setShouldPreventBlockUpdates(this.world, true);
+        boolean allSuccess = true;
+        boolean prevPrevent = WorldUtils.shouldPreventBlockUpdates(this.world);
 
-        BlockState barrier = Blocks.BARRIER.getDefaultState();
-        BlockPos.Mutable posMutable = new BlockPos.Mutable();
-
-        for (int z = box.minZ; z <= box.maxZ; ++z)
+        try
         {
-            for (int x = box.minX; x <= box.maxX; ++x)
+            WorldUtils.setShouldPreventBlockUpdates(this.world, true);
+
+            final int worldBottomY = this.world.getBottomY();
+            final int worldTopY = this.world.getTopY();
+            BlockState barrier = Blocks.BARRIER.getDefaultState();
+            BlockPos.Mutable posMutable = new BlockPos.Mutable();
+
+            for (int z = clamped.minZ; z <= clamped.maxZ; ++z)
             {
-                for (int y = box.maxY; y >= box.minY; --y)
+                for (int x = clamped.minX; x <= clamped.maxX; ++x)
                 {
-                    posMutable.set(x, y, z);
-                    BlockState oldState = this.world.getBlockState(posMutable);
-
-                    if ((this.replaceState == null && oldState != this.fillState) || oldState == this.replaceState)
+                    for (int y = clamped.maxY; y >= clamped.minY; --y)
                     {
-                        BlockEntity te = this.world.getBlockEntity(posMutable);
+                        posMutable.set(x, y, z);
+                        BlockState oldState = this.world.getBlockState(posMutable);
 
-                        if (te instanceof Inventory)
+                        if ((this.replaceState == null && oldState != this.fillState) || oldState == this.replaceState)
                         {
-                            ((Inventory) te).clear();
-                            this.world.setBlockState(posMutable, barrier, 0x32);
-                        }
+                            boolean inWorldHeight = y >= worldBottomY && y < worldTopY;
+                            BlockEntity te = this.world.getBlockEntity(posMutable);
+                            NbtCompound oldTeNbt = null;
+                            boolean replacedWithBarrier = false;
 
-                        this.world.setBlockState(posMutable, this.fillState, 0x32);
+                            if (te != null)
+                            {
+                                try
+                                {
+                                    oldTeNbt = te.createNbt();
+                                }
+                                catch (Exception e)
+                                {
+                                    Litematica.logger.error("Failed to snapshot existing BlockEntity data for {} @ {}; aborting fill at this position to preserve data", oldState, posMutable, e);
+                                    allSuccess = false;
+                                    continue;
+                                }
+
+                                boolean wasInventory = te instanceof Inventory;
+
+                                try
+                                {
+                                    if (wasInventory)
+                                    {
+                                        ((Inventory) te).clear();
+                                    }
+
+                                    boolean barrierOk = this.world.setBlockState(posMutable, barrier, 0x32);
+                                    BlockState afterBarrier = this.world.getBlockState(posMutable);
+
+                                    if (SchematicPlacementBounds.isBlockWriteFailure(barrierOk, barrier.isAir(), afterBarrier.isAir(), inWorldHeight, afterBarrier == barrier))
+                                    {
+                                        if (wasInventory && oldTeNbt != null)
+                                        {
+                                            restoreBlockEntityNbt(te, posMutable, oldTeNbt);
+                                        }
+
+                                        Litematica.logger.error("Failed to clear existing BlockEntity {} @ {} with barrier", oldState, posMutable);
+                                        allSuccess = false;
+                                        continue;
+                                    }
+
+                                    replacedWithBarrier = true;
+                                }
+                                catch (Exception e)
+                                {
+                                    Litematica.logger.error("Exception while clearing existing BlockEntity {} @ {}; attempting rollback", oldState, posMutable, e);
+                                    restorePreviousBlockAndEntity(this.world, posMutable.toImmutable(), oldState, oldTeNbt);
+                                    allSuccess = false;
+                                    continue;
+                                }
+                            }
+
+                            try
+                            {
+                                boolean setOk = this.world.setBlockState(posMutable, this.fillState, 0x32);
+                                BlockState resultingState = this.world.getBlockState(posMutable);
+
+                                if (SchematicPlacementBounds.isBlockWriteFailure(setOk, this.fillState.isAir(), resultingState.isAir(), inWorldHeight, resultingState == this.fillState))
+                                {
+                                    Litematica.logger.error("Failed to fill block state {} @ {}", this.fillState, posMutable);
+                                    allSuccess = false;
+
+                                    if (replacedWithBarrier)
+                                    {
+                                        restorePreviousBlockAndEntity(this.world, posMutable.toImmutable(), oldState, oldTeNbt);
+                                    }
+                                }
+                            }
+                            catch (Exception e)
+                            {
+                                Litematica.logger.error("Exception while filling block state {} @ {}; attempting rollback", this.fillState, posMutable, e);
+                                allSuccess = false;
+
+                                if (replacedWithBarrier)
+                                {
+                                    restorePreviousBlockAndEntity(this.world, posMutable.toImmutable(), oldState, oldTeNbt);
+                                }
+                            }
+                        }
                     }
                 }
             }
         }
+        finally
+        {
+            WorldUtils.setShouldPreventBlockUpdates(this.world, prevPrevent);
+        }
 
-        WorldUtils.setShouldPreventBlockUpdates(this.world, false);
+        return allSuccess;
+    }
+
+    private static void restoreBlockEntityNbt(BlockEntity te, BlockPos pos, NbtCompound oldTeNbt)
+    {
+        fi.dy.masa.litematica.util.SchematicPlacingUtils.restoreBlockEntityNbt(te, pos, oldTeNbt, "during fill rollback");
+    }
+
+    private static void restorePreviousBlockAndEntity(net.minecraft.world.World world, BlockPos pos, BlockState oldState, @Nullable NbtCompound oldTeNbt)
+    {
+        fi.dy.masa.litematica.util.SchematicPlacingUtils.restorePreviousBlockAndEntity(
+                world, pos, oldState, oldTeNbt, 0x34, 0x32, "fill rollback");
     }
 
     protected void queueFillCommandsForBox(IntBoundingBox box, boolean removeEntities)
     {
+        if (this.world == null)
+        {
+            return;
+        }
+
+        SchematicPlacementBounds.ClampedBox clamped = this.clampFillBox(box);
+
+        if (clamped == null)
+        {
+            return;
+        }
+
+        // Plan and validate all fill boxes BEFORE queuing any entity kill commands.
+        List<SchematicPlacementBounds.ClampedBox> plannedBoxes = this.useWorldEdit
+                ? Collections.singletonList(clamped)
+                : SchematicPlacementBounds.splitBoxToMaxVolume(clamped, this.maxBoxVolume);
+
+        if (plannedBoxes.isEmpty())
+        {
+            Litematica.logger.error("Failed to plan fill boxes for {} with maxBoxVolume={}", clamped, this.maxBoxVolume);
+            InfoUtils.showGuiOrInGameMessage(MessageType.ERROR, "Error: Could not split fill volume safely (maxBoxVolume=" + this.maxBoxVolume + ")");
+            this.hadPermanentFailure = true;
+            return;
+        }
+
         if (removeEntities)
         {
-            net.minecraft.util.math.Box aabb = new net.minecraft.util.math.Box(box.minX, box.minY, box.minZ, box.maxX + 1, box.maxY + 1, box.maxZ + 1);
+            List<Entity> entities = this.getEntitiesInClampedBox(clamped);
 
-            if (this.world.getOtherEntities(this.mc.player, aabb, EntityUtils.NOT_PLAYER).size() > 0)
+            if (entities.size() > 0)
             {
-                String killCmd = String.format("/kill @e[type=!player,x=%d,y=%d,z=%d,dx=%d,dy=%d,dz=%d]",
-                        box.minX               , box.minY               , box.minZ,
-                        box.maxX - box.minX + 1, box.maxY - box.minY + 1, box.maxZ - box.minZ + 1);
+                if (this.layerBoundsSnapshot != null && this.layerBoundsSnapshot.isUnrestricted() == false)
+                {
+                    for (Entity entity : entities)
+                    {
+                        if ((entity instanceof PlayerEntity) == false &&
+                            SchematicPlacementBounds.isEntityInLayerAxis(entity.getX(), entity.getY(), entity.getZ(), this.layerBoundsSnapshot))
+                        {
+                            this.queuedCommands.offer("kill " + entity.getUuidAsString());
+                        }
+                    }
+                }
+                else
+                {
+                    int dx = SchematicPlacementBounds.selectorDelta(clamped.minX, clamped.maxX);
+                    int dy = SchematicPlacementBounds.selectorDelta(clamped.minY, clamped.maxY);
+                    int dz = SchematicPlacementBounds.selectorDelta(clamped.minZ, clamped.maxZ);
+                    String killCmd = String.format("kill @e[type=!player,x=%d,y=%d,z=%d,dx=%d,dy=%d,dz=%d]",
+                            clamped.minX, clamped.minY, clamped.minZ, dx, dy, dz);
 
-                this.queuedCommands.offer(killCmd);
+                    this.queuedCommands.offer(killCmd);
+                }
             }
         }
 
-        int totalVolume = (box.maxX - box.minX + 1) * (box.maxY - box.minY + 1) * (box.maxZ - box.minZ + 1);
-
-        if (totalVolume <= this.maxBoxVolume || this.useWorldEdit)
+        for (SchematicPlacementBounds.ClampedBox fillBox : plannedBoxes)
         {
-            this.queueFillCommandForBox(box.minX, box.minY, box.minZ, box.maxX, box.maxY, box.maxZ);
+            this.queueFillCommandForBox(fillBox.minX, fillBox.minY, fillBox.minZ, fillBox.maxX, fillBox.maxY, fillBox.maxZ);
         }
-        else
-        {
-            int singleLayerVolume = (box.maxX - box.minX + 1) * (box.maxZ - box.minZ + 1);
-            int singleBoxHeight = this.maxBoxVolume / singleLayerVolume;
+    }
 
-            if (singleBoxHeight < 1)
-            {
-                InfoUtils.showGuiOrInGameMessage(MessageType.ERROR, "Error: Calculated single box height was less than 1 block");
-                return;
-            }
-
-            for (int y = box.minY; y <= box.maxY; y += singleBoxHeight)
-            {
-                int maxY = Math.min(y + singleBoxHeight - 1, box.maxY);
-                this.queueFillCommandForBox(box.minX, y, box.minZ, box.maxX, maxY, box.maxZ);
-            }
-        }
+    private List<Entity> getEntitiesInClampedBox(SchematicPlacementBounds.ClampedBox clamped)
+    {
+        net.minecraft.util.math.Box aabb = new net.minecraft.util.math.Box(
+                clamped.minX, clamped.minY, clamped.minZ,
+                clamped.maxX + 1, clamped.maxY + 1, clamped.maxZ + 1);
+        return this.world.getOtherEntities(this.mc.player, aabb, EntityUtils.NOT_PLAYER);
     }
 
     protected void queueFillCommandForBox(int minX, int minY, int minZ, int maxX, int maxY, int maxZ)
@@ -340,16 +534,9 @@ public class TaskFillArea extends TaskProcessChunkMultiPhase
     protected void onStop()
     {
         this.printCompletionMessage();
-
-        if (this.useWorldEdit)
-        {
-            this.mc.player.sendChatMessage("//perf neighbors on");
-        }
-
-        if (this.mc.player != null && this.shouldEnableFeedback)
-        {
-            this.mc.player.sendChatMessage("/gamerule sendCommandFeedback true");
-        }
+        this.worldEditNeighborsDisabled = restoreCommandTaskState(
+                this.mc.player, this.startServerJoinGeneration,
+                this.worldEditNeighborsDisabled, this.shouldEnableFeedback);
 
         DataManager.removeChatListener(this.gameRuleListener);
         InfoHud.getInstance().removeInfoHudRenderer(this, false);

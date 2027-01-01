@@ -76,18 +76,8 @@ public class GuiSchematicLoad extends GuiSchematicBrowserBase
         x += this.createButton(x, y, -1, ButtonListener.Type.LOAD_SCHEMATIC) + 4;
         x += this.createButton(x, y, -1, ButtonListener.Type.MATERIAL_LIST) + 4;
 
-        ButtonListenerChangeMenu.ButtonType type = ButtonListenerChangeMenu.ButtonType.LOADED_SCHEMATICS;
-        label = StringUtils.translate(type.getLabelKey());
-        buttonWidth = this.getStringWidth(label) + 30;
-        button = new ButtonGeneric(x, y, buttonWidth, 20, label, type.getIcon());
-        this.addButton(button, new ButtonListenerChangeMenu(type, this.getParent()));
-
-        type = ButtonListenerChangeMenu.ButtonType.MAIN_MENU;
-        label = StringUtils.translate(type.getLabelKey());
-        buttonWidth = this.getStringWidth(label) + 20;
-        x = this.width - buttonWidth - 10;
-        button = new ButtonGeneric(x, y, buttonWidth, 20, label);
-        this.addButton(button, new ButtonListenerChangeMenu(type, this.getParent()));
+        GuiNavigationHelper.addChangeMenuButton(x, y, ButtonListenerChangeMenu.ButtonType.LOADED_SCHEMATICS, this.getParent(), true, 30, this::getStringWidth, this::addButton);
+        GuiNavigationHelper.addMainMenuButton(this.width, y, 20, 10, this.getParent(), this::getStringWidth, this::addButton);
     }
 
     private int createButton(int x, int y, int width, ButtonListener.Type type)
@@ -126,22 +116,14 @@ public class GuiSchematicLoad extends GuiSchematicBrowserBase
         @Override
         public void actionPerformedWithButton(ButtonBase button, int mouseButton)
         {
-            DirectoryEntry entry = this.gui.getListWidget().getLastSelectedEntry();
+            DirectoryEntry entry = GuiNavigationHelper.validateReadableFileEntry(this.gui, this.gui.getListWidget().getLastSelectedEntry());
 
             if (entry == null)
             {
-                this.gui.addMessage(MessageType.ERROR, "litematica.error.schematic_load.no_schematic_selected");
                 return;
             }
 
             File file = entry.getFullPath();
-
-            if (file.exists() == false || file.isFile() == false || file.canRead() == false)
-            {
-                this.gui.addMessage(MessageType.ERROR, "litematica.error.schematic_load.cant_read_file", file.getName());
-                return;
-            }
-
             this.gui.setNextMessageType(MessageType.ERROR);
             LitematicaSchematic schematic = null;
             FileType fileType = FileType.fromFile(entry.getFullPath());

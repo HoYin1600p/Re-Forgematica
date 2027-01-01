@@ -180,37 +180,30 @@ public class WidgetSchematicVerificationResult extends WidgetListEntrySortable<B
     @Override
     protected boolean onMouseClickedImpl(int mouseX, int mouseY, int mouseButton)
     {
-        if (super.onMouseClickedImpl(mouseX, mouseY, mouseButton))
-        {
-            return true;
-        }
+        return PlacementWidgetHelper.handleSortableHeaderClick(
+                super.onMouseClickedImpl(mouseX, mouseY, mouseButton),
+                this.mismatchEntry.type == BlockMismatchEntry.Type.HEADER,
+                this.getMouseOverColumn(mouseX, mouseY),
+                this::applySortForColumn,
+                this.listWidget::refreshEntries);
+    }
 
-        if (this.mismatchEntry.type != BlockMismatchEntry.Type.HEADER)
-        {
-            return false;
-        }
-
-        int column = this.getMouseOverColumn(mouseX, mouseY);
-
+    private boolean applySortForColumn(int column)
+    {
         switch (column)
         {
             case 0:
                 this.verifier.setSortCriteria(SortCriteria.NAME_EXPECTED);
-                break;
+                return true;
             case 1:
                 this.verifier.setSortCriteria(SortCriteria.NAME_FOUND);
-                break;
+                return true;
             case 2:
                 this.verifier.setSortCriteria(SortCriteria.COUNT);
-                break;
+                return true;
             default:
                 return false;
         }
-
-        // Re-create the widgets
-        this.listWidget.refreshEntries();
-
-        return true;
     }
 
     @Override
@@ -271,9 +264,11 @@ public class WidgetSchematicVerificationResult extends WidgetListEntrySortable<B
 
         if (this.header1 != null && this.header2 != null)
         {
-            this.drawString(x1, y, color, this.header1, matrixStack);
-            this.drawString(x2, y, color, this.header2, matrixStack);
-            this.drawString(x3, y, color, this.header3, matrixStack);
+            int headerY = y;
+            PlacementWidgetHelper.drawTableColumnHeaders(
+                    new int[] { x1, x2, x3 },
+                    new String[] { this.header1, this.header2, this.header3 },
+                    (colX, text) -> this.drawString(colX, headerY, 0xFFFFFFFF, text, matrixStack));
 
             this.renderColumnHeader(mouseX, mouseY, Icons.ARROW_DOWN, Icons.ARROW_UP);
         }
@@ -296,44 +291,14 @@ public class WidgetSchematicVerificationResult extends WidgetListEntrySortable<B
 
             y = this.y + 3;
             RenderUtils.drawRect(x1, y, 16, 16, 0x20FFFFFF); // light background for the item
-
-            boolean useBlockModelConfig = Configs.Visuals.SCHEMATIC_VERIFIER_BLOCK_MODELS.getBooleanValue();
-            boolean hasModelExpected = this.mismatchInfo.stateExpected.getRenderType() == BlockRenderType.MODEL;
-            boolean hasModelFound    = this.mismatchInfo.stateFound.getRenderType() == BlockRenderType.MODEL;
-            boolean isAirItemExpected = this.mismatchInfo.stackExpected.isEmpty();
-            boolean isAirItemFound    = this.mismatchInfo.stackFound.isEmpty();
-            boolean useBlockModelExpected = hasModelExpected && (isAirItemExpected || useBlockModelConfig || this.mismatchInfo.stateExpected.getBlock() == Blocks.FLOWER_POT);
-            boolean useBlockModelFound    = hasModelFound    && (isAirItemFound    || useBlockModelConfig || this.mismatchInfo.stateFound.getBlock() == Blocks.FLOWER_POT);
-
-            //RenderUtils.enableDiffuseLightingGui3D();
-
-            BakedModel model;
-
-            if (useBlockModelExpected)
-            {
-                model = this.blockModelShapes.getModel(this.mismatchInfo.stateExpected);
-                renderModelInGui(x1, y, 1, model, this.mismatchInfo.stateExpected, matrixStack, this.mc);
-            }
-            else
-            {
-                this.mc.getItemRenderer().renderInGui(this.mismatchInfo.stackExpected, x1, y);
-                this.mc.getItemRenderer().renderGuiItemOverlay(this.textRenderer, this.mismatchInfo.stackExpected, x1, y, null);
-            }
+            renderStateIcon(x1, y, this.mismatchInfo.stateExpected, this.mismatchInfo.stackExpected,
+                    this.blockModelShapes, this.textRenderer, matrixStack, this.mc);
 
             if (this.mismatchEntry.mismatchType != MismatchType.CORRECT_STATE)
             {
                 RenderUtils.drawRect(x2, y, 16, 16, 0x20FFFFFF); // light background for the item
-
-                if (useBlockModelFound)
-                {
-                    model = this.blockModelShapes.getModel(this.mismatchInfo.stateFound);
-                    renderModelInGui(x2, y, 1, model, this.mismatchInfo.stateFound, matrixStack, this.mc);
-                }
-                else
-                {
-                    this.mc.getItemRenderer().renderInGui(this.mismatchInfo.stackFound, x2, y);
-                    this.mc.getItemRenderer().renderGuiItemOverlay(this.textRenderer, this.mismatchInfo.stackFound, x2, y, null);
-                }
+                renderStateIcon(x2, y, this.mismatchInfo.stateFound, this.mismatchInfo.stackFound,
+                        this.blockModelShapes, this.textRenderer, matrixStack, this.mc);
             }
 
             //RenderUtils.disableDiffuseLighting();
@@ -459,13 +424,6 @@ public class WidgetSchematicVerificationResult extends WidgetListEntrySortable<B
 
                 y += 12;
 
-                boolean useBlockModelConfig = Configs.Visuals.SCHEMATIC_VERIFIER_BLOCK_MODELS.getBooleanValue();
-                boolean hasModelExpected = this.stateExpected.getRenderType() == BlockRenderType.MODEL;
-                boolean hasModelFound    = this.stateFound.getRenderType() == BlockRenderType.MODEL;
-                boolean isAirItemExpected = this.stackExpected.isEmpty();
-                boolean isAirItemFound    = this.stackFound.isEmpty();
-                boolean useBlockModelExpected = hasModelExpected && (isAirItemExpected || useBlockModelConfig || this.stateExpected.getBlock() == Blocks.FLOWER_POT);
-                boolean useBlockModelFound    = hasModelFound    && (isAirItemFound    || useBlockModelConfig || this.stateFound.getBlock() == Blocks.FLOWER_POT);
                 BlockRenderManager blockModelShapes = mc.getBlockRenderManager();
 
                 //mc.getRenderItem().zLevel += 100;
@@ -473,9 +431,6 @@ public class WidgetSchematicVerificationResult extends WidgetListEntrySortable<B
                 RenderUtils.drawRect(x2, y, 16, 16, 0x50C0C0C0); // light background for the item
 
                 int iconY = y;
-
-                //RenderSystem.disableBlend();
-                //RenderUtils.disableDiffuseLighting();
 
                 textRenderer.draw(matrixStack, this.nameExpected, x1 + 20, y + 4, 0xFFFFFFFF);
                 textRenderer.draw(matrixStack, this.nameFound,    x2 + 20, y + 4, 0xFFFFFFFF);
@@ -490,37 +445,35 @@ public class WidgetSchematicVerificationResult extends WidgetListEntrySortable<B
                 RenderUtils.renderText(x1, y, 0xFFB0B0B0, propsExpected, matrixStack);
                 RenderUtils.renderText(x2, y, 0xFFB0B0B0, propsFound, matrixStack);
 
-                BakedModel model;
-
-                //TODO: RenderSystem.disableLighting();
-                //RenderUtils.enableDiffuseLightingGui3D();
-
-                if (useBlockModelExpected)
-                {
-                    model = blockModelShapes.getModel(this.stateExpected);
-                    renderModelInGui(x1, iconY, 1, model, this.stateExpected, matrixStack, mc);
-                }
-                else
-                {
-                    mc.getItemRenderer().renderInGui(this.stackExpected, x1, iconY);
-                    mc.getItemRenderer().renderGuiItemOverlay(textRenderer, this.stackExpected, x1, iconY, null);
-                }
-
-                if (useBlockModelFound)
-                {
-                    model = blockModelShapes.getModel(this.stateFound);
-                    renderModelInGui(x2, iconY, 1, model, this.stateFound, matrixStack, mc);
-                }
-                else
-                {
-                    mc.getItemRenderer().renderInGui(this.stackFound, x2, iconY);
-                    mc.getItemRenderer().renderGuiItemOverlay(textRenderer, this.stackFound, x2, iconY, null);
-                }
-
-                //mc.getRenderItem().zLevel -= 100;
+                renderStateIcon(x1, iconY, this.stateExpected, this.stackExpected, blockModelShapes, textRenderer, matrixStack, mc);
+                renderStateIcon(x2, iconY, this.stateFound, this.stackFound, blockModelShapes, textRenderer, matrixStack, mc);
 
                 matrixStack.pop();
             }
+        }
+    }
+
+    private static void renderStateIcon(
+            int x,
+            int y,
+            BlockState state,
+            ItemStack stack,
+            BlockRenderManager blockModelShapes,
+            TextRenderer textRenderer,
+            MatrixStack matrixStack,
+            MinecraftClient mc)
+    {
+        boolean useBlockModel = state.getRenderType() == BlockRenderType.MODEL &&
+                (stack.isEmpty() || Configs.Visuals.SCHEMATIC_VERIFIER_BLOCK_MODELS.getBooleanValue() || state.getBlock() == Blocks.FLOWER_POT);
+
+        if (useBlockModel)
+        {
+            renderModelInGui(x, y, 1, blockModelShapes.getModel(state), state, matrixStack, mc);
+        }
+        else
+        {
+            mc.getItemRenderer().renderInGui(stack, x, y);
+            mc.getItemRenderer().renderGuiItemOverlay(textRenderer, stack, x, y, null);
         }
     }
 
@@ -622,7 +575,7 @@ public class WidgetSchematicVerificationResult extends WidgetListEntrySortable<B
             }
         }
 
-        public enum ButtonType
+        public enum ButtonType implements PlacementWidgetHelper.WidgetButtonLabel
         {
             IGNORE_MISMATCH ("litematica.gui.button.schematic_verifier.ignore");
 
@@ -633,9 +586,10 @@ public class WidgetSchematicVerificationResult extends WidgetListEntrySortable<B
                 this.translationKey = translationKey;
             }
 
-            public String getDisplayName()
+            @Override
+            public String getTranslationKey()
             {
-                return StringUtils.translate(this.translationKey);
+                return this.translationKey;
             }
         }
     }

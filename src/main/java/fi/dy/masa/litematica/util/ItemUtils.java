@@ -1,6 +1,8 @@
 package fi.dy.masa.litematica.util;
 
+import fi.dy.masa.litematica.Litematica;
 import net.minecraft.block.AbstractSkullBlock;
+import net.minecraft.block.Block;
 import net.minecraft.block.BlockState;
 import net.minecraft.block.Blocks;
 import net.minecraft.block.SlabBlock;
@@ -17,13 +19,22 @@ import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.registry.Registry;
 import net.minecraft.world.World;
 
+import javax.annotation.Nullable;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
+import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 public class ItemUtils
 {
     private static final IdentityHashMap<BlockState, ItemStack> ITEMS_FOR_STATES = new IdentityHashMap<>();
+    private static final Set<Block> WARNED_PICK_STACK_BLOCKS = ConcurrentHashMap.newKeySet();
+
+    public static void clearPickStackWarnings()
+    {
+        WARNED_PICK_STACK_BLOCKS.clear();
+    }
 
     public static boolean areTagsEqualIgnoreDamage(ItemStack stackReference, ItemStack stackToCheck)
     {
@@ -41,7 +52,7 @@ public class ItemUtils
                     continue;
                 }
 
-                if (tagReference.get(key).equals(tagToCheck.get(key)) == false)
+                if (Objects.equals(tagReference.get(key), tagToCheck.get(key)) == false)
                 {
                     return false;
                 }
@@ -53,29 +64,44 @@ public class ItemUtils
         return (tagReference == null) && (tagToCheck == null);
     }
 
-    public static ItemStack getItemForState(BlockState state)
+    public static ItemStack getItemForState(@Nullable BlockState state)
     {
+        if (state == null)
+        {
+            return ItemStack.EMPTY;
+        }
+
         ItemStack stack = ITEMS_FOR_STATES.get(state);
-        return stack != null ? stack : ItemStack.EMPTY;
+        return stack != null ? stack.copy() : ItemStack.EMPTY;
     }
 
-    public static void setItemForBlock(World world, BlockPos pos, BlockState state)
+    public static void setItemForBlock(@Nullable World world, @Nullable BlockPos pos, @Nullable BlockState state)
     {
+        if (world == null || pos == null || state == null)
+        {
+            return;
+        }
+
         if (ITEMS_FOR_STATES.containsKey(state) == false)
         {
-            ITEMS_FOR_STATES.put(state, getItemForBlock(world, pos, state, false));
+            getItemForBlock(world, pos, state, false);
         }
     }
 
-    public static ItemStack getItemForBlock(World world, BlockPos pos, BlockState state, boolean checkCache)
+    public static ItemStack getItemForBlock(@Nullable World world, @Nullable BlockPos pos, @Nullable BlockState state, boolean checkCache)
     {
+        if (state == null)
+        {
+            return ItemStack.EMPTY;
+        }
+
         if (checkCache)
         {
             ItemStack stack = ITEMS_FOR_STATES.get(state);
 
             if (stack != null)
             {
-                return stack;
+                return stack.copy();
             }
         }
 
@@ -85,24 +111,46 @@ public class ItemUtils
         }
 
         ItemStack stack = getStateToItemOverride(state);
+        boolean cacheable = true;
 
         if (stack.isEmpty())
         {
-            stack = state.getBlock().getPickStack(world, pos, state);
+            if (world == null || pos == null)
+            {
+                return ItemStack.EMPTY;
+            }
+
+            try
+            {
+                stack = state.getBlock().getPickStack(world, pos, state);
+            }
+            catch (Exception e)
+            {
+                if (WARNED_PICK_STACK_BLOCKS.add(state.getBlock()))
+                {
+                    Litematica.logger.warn("Failed to resolve item stack for block state {}", state, e);
+                }
+                stack = ItemStack.EMPTY;
+                cacheable = false;
+            }
         }
 
-        if (stack.isEmpty())
+        if (stack == null || stack.isEmpty())
         {
             stack = ItemStack.EMPTY;
         }
         else
         {
+            stack = stack.copy();
             overrideStackSize(state, stack);
         }
 
-        ITEMS_FOR_STATES.put(state, stack);
+        if (cacheable)
+        {
+            ITEMS_FOR_STATES.put(state, stack);
+        }
 
-        return stack;
+        return stack.copy();
     }
 
     public static ItemStack getStateToItemOverride(BlockState state)
@@ -127,9 +175,19 @@ public class ItemUtils
         }
     }
 
-    public static ItemStack storeTEInStack(ItemStack stack, BlockEntity te)
+    public static ItemStack storeTEInStack(ItemStack stack, @Nullable BlockEntity te)
     {
+        if (stack == null || stack.isEmpty() || te == null)
+        {
+            return stack;
+        }
+
         NbtCompound nbt = te.createNbt();
+
+        if (nbt == null)
+        {
+            return stack;
+        }
 
         if (nbt.contains("Owner") && stack.getItem() instanceof BlockItem &&
             ((BlockItem) stack.getItem()).getBlock() instanceof AbstractSkullBlock)
@@ -156,9 +214,9 @@ public class ItemUtils
         }
     }
 
-    public static String getStackString(ItemStack stack)
+    public static String getStackString(@Nullable ItemStack stack)
     {
-        if (stack.isEmpty() == false)
+        if (stack != null && stack.isEmpty() == false)
         {
             Identifier rl = Registry.ITEM.getId(stack.getItem());
 

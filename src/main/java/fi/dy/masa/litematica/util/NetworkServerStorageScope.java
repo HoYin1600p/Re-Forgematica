@@ -2,198 +2,168 @@ package fi.dy.masa.litematica.util;
 
 import fi.dy.masa.litematica.config.Configs;
 import fi.dy.masa.litematica.data.DataManager;
-import fi.dy.masa.malilib.util.FileUtils;
+import fi.dy.masa.litematica.world.SchematicWorldHandler;
 import net.minecraft.client.MinecraftClient;
+import net.minecraft.client.network.ClientPlayNetworkHandler;
 import net.minecraft.client.world.ClientWorld;
+import net.minecraft.network.ClientConnection;
 
 import javax.annotation.Nullable;
-import java.util.HashSet;
-import java.util.Locale;
-import java.util.Set;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Predicate;
 
 public class NetworkServerStorageScope
 {
-    private static final String[] BUILT_IN_SERVER_COMMANDS = {
-            "millennium", "vaulthalla", "eon", "century", "asgard", "pog", "lobby", "omega", "echo", "vault"
-    };
+    private static final StorageScopeState STATE = new StorageScopeState();
+    private static final AtomicLong SERVER_JOIN_GENERATION = new AtomicLong();
+    private static final Predicate<Object> CONNECTION_OPEN =
+            conn -> conn instanceof ClientConnection clientConnection && clientConnection.isOpen();
 
-    @Nullable private static String activeScope;
-    @Nullable private static String pendingScope;
-    private static boolean keepScopeDuringTransfer;
+    public static long getServerJoinGeneration()
+    {
+        return SERVER_JOIN_GENERATION.get();
+    }
 
     public static void onClientChatMessage(String message)
     {
-        if (Configs.Generic.SERVER_STORAGE_SCOPE_FROM_COMMANDS.getBooleanValue() == false ||
-            message.length() < 2 || message.charAt(0) != '/')
-        {
-            return;
-        }
-
-        String[] parts = message.substring(1).trim().split("\\s+");
-
-        if (parts.length == 0 || parts[0].isEmpty())
-        {
-            return;
-        }
-
-        String command = parts[0].toLowerCase(Locale.ROOT);
-        Set<String> commands = getConfiguredCommands();
-
-        if (commands.contains(command) == false && usesConfiguredCommandArgument(command, parts, commands) == false)
-        {
-            return;
-        }
-
-        if (parts.length < 2 && commandRequiresArgument(command))
-        {
-            return;
-        }
-
-        String target = parts.length >= 2 ? parts[1] : command;
-        setPendingScopeFromCommand(target);
-    }
-
-    public static void onWorldLoadPost(@Nullable ClientWorld worldAfter)
-    {
-        if (worldAfter != null)
-        {
-            if (pendingScope != null)
-            {
-                activeScope = pendingScope;
-                pendingScope = null;
-            }
-
-            keepScopeDuringTransfer = false;
-
-            if (activeScope == null)
-            {
-                activeScope = getInitialScope();
-            }
-        }
-        else if (keepScopeDuringTransfer == false)
-        {
-            activeScope = null;
-            pendingScope = null;
-        }
-    }
-
-    @Nullable
-    public static String getActiveStorageScope()
-    {
-        return Configs.Generic.SERVER_STORAGE_SCOPE_FROM_COMMANDS.getBooleanValue() ? activeScope : null;
-    }
-
-    public static void setServerProvidedScope(String scope)
-    {
-        if (Configs.Generic.SERVER_STORAGE_SCOPE_FROM_COMMANDS.getBooleanValue() == false)
-        {
-            return;
-        }
-
-        String safeName = getSafeScopeName(scope);
-
-        if (safeName == null || safeName.equals(activeScope))
-        {
-            pendingScope = null;
-            return;
-        }
-
         MinecraftClient mc = MinecraftClient.getInstance();
+
+        if (isScopingEnabled() == false || isIntegratedOrSingleplayer(mc))
+        {
+            return;
+        }
+
+        ClientPlayNetworkHandler handler = mc.getNetworkHandler();
+        ClientConnection connection = handler != null ? handler.getConnection() : null;
+
+        if (connection == null || connection.isOpen() == false)
+        {
+            return;
+        }
+
+        String commandsCsv = Configs.Generic.SERVER_STORAGE_SCOPE_COMMANDS.getStringValue();
+        String target = StorageScopeState.parseTransferCommandTarget(
+                message, StorageScopeState.parseConfiguredCommands(commandsCsv));
+
+        if (StorageScopeState.sanitizeScopeName(target) == null)
+        {
+            return;
+        }
 
         if (mc.world != null)
         {
             DataManager.saveForServerTransfer();
         }
 
-        activeScope = safeName;
-        pendingScope = null;
-        keepScopeDuringTransfer = false;
+        STATE.recordPendingFromCommand(message, commandsCsv, true, false, connection, mc.world != null);
+    }
 
-        if (mc.world != null)
+    public static void onPreGameJoin(@Nullable Object joinToken, @Nullable ClientConnection connection)
+    {
+        MinecraftClient mc = MinecraftClient.getInstance();
+        onPreGameJoin(joinToken, connection, mc.world != null);
+    }
+
+    public static void onPreGameJoin(@Nullable Object joinToken, @Nullable ClientConnection connection, boolean hadLoadedWorld)
+    {
+        MinecraftClient mc = MinecraftClient.getInstance();
+        boolean handled = STATE.onPreGameJoin(
+                joinToken,
+                connection,
+                Configs.Generic.SERVER_STORAGE_SCOPE_INITIAL.getStringValue(),
+                isScopingEnabled(),
+                isIntegratedOrSingleplayer(mc),
+                hadLoadedWorld);
+
+        if (handled)
         {
-            DataManager.load();
+            SERVER_JOIN_GENERATION.incrementAndGet();
         }
     }
 
-    private static void setPendingScopeFromCommand(String target)
+    public static void onWorldLoadPost(@Nullable ClientWorld worldAfter)
     {
-        String safeName = getSafeScopeName(target);
+        MinecraftClient mc = MinecraftClient.getInstance();
+        STATE.onWorldLoadPost(
+                worldAfter != null,
+                CONNECTION_OPEN,
+                Configs.Generic.SERVER_STORAGE_SCOPE_INITIAL.getStringValue(),
+                isScopingEnabled(),
+                isIntegratedOrSingleplayer(mc));
+    }
+
+    public static void onPostDisconnected()
+    {
+        SERVER_JOIN_GENERATION.incrementAndGet();
+        STATE.onPostDisconnected();
+    }
+
+    public static boolean isKeepingScopeDuringTransfer()
+    {
+        return STATE.isKeepingScopeDuringTransfer(CONNECTION_OPEN);
+    }
+
+    public static boolean isUnscopedMigrationAllowed()
+    {
+        MinecraftClient mc = MinecraftClient.getInstance();
+        return STATE.isUnscopedMigrationAllowed(isScopingEnabled(), isIntegratedOrSingleplayer(mc));
+    }
+
+    public static boolean isIntegratedOrSingleplayer(@Nullable MinecraftClient mc)
+    {
+        return mc == null || mc.isIntegratedServerRunning() || mc.isInSingleplayer();
+    }
+
+    @Nullable
+    public static String getActiveStorageScope()
+    {
+        MinecraftClient mc = MinecraftClient.getInstance();
+        return STATE.getActiveScope(isScopingEnabled(), isIntegratedOrSingleplayer(mc));
+    }
+
+    @Nullable
+    public static String getActiveLegacyStorageScope()
+    {
+        MinecraftClient mc = MinecraftClient.getInstance();
+        return STATE.getActiveLegacyScope(isScopingEnabled(), isIntegratedOrSingleplayer(mc));
+    }
+
+    public static void setServerProvidedScope(String scope)
+    {
+        MinecraftClient mc = MinecraftClient.getInstance();
+
+        if (isScopingEnabled() == false || isIntegratedOrSingleplayer(mc))
+        {
+            return;
+        }
+
+        String safeName = STATE.peekChangedServerScope(scope, true, false);
 
         if (safeName == null)
         {
             return;
         }
 
-        MinecraftClient mc = MinecraftClient.getInstance();
+        if (mc.world != null)
+        {
+            DataManager.save();
+        }
+
+        STATE.commitServerProvidedScope(safeName, StorageScopeState.sanitizeLegacyScopeName(scope));
 
         if (mc.world != null)
         {
-            DataManager.saveForServerTransfer();
+            SophisticatedBackpacksCompat.resetSessionState();
+            QuarkRotationCompat.resetSessionState();
+            SchematicPrinter.resetSessionState();
+            WorldUtils.clearEasyPlacePositions();
+            SchematicWorldHandler.recreateSchematicWorld(false, mc.world);
+            DataManager.load();
         }
-
-        pendingScope = safeName;
-        keepScopeDuringTransfer = true;
     }
 
-    private static Set<String> getConfiguredCommands()
+    private static boolean isScopingEnabled()
     {
-        Set<String> commands = new HashSet<>();
-
-        for (String command : BUILT_IN_SERVER_COMMANDS)
-        {
-            commands.add(command);
-        }
-
-        String[] parts = Configs.Generic.SERVER_STORAGE_SCOPE_COMMANDS.getStringValue().split(",");
-
-        for (String part : parts)
-        {
-            String command = part.trim().toLowerCase(Locale.ROOT);
-
-            if (command.startsWith("/"))
-            {
-                command = command.substring(1);
-            }
-
-            if (command.isEmpty() == false)
-            {
-                commands.add(command);
-            }
-        }
-
-        return commands;
+        return Configs.Generic.SERVER_STORAGE_SCOPE_FROM_COMMANDS.getBooleanValue();
     }
-
-    private static boolean usesConfiguredCommandArgument(String command, String[] parts, Set<String> commands)
-    {
-        return commandRequiresArgument(command) &&
-               parts.length >= 2 &&
-               commands.contains(parts[1].toLowerCase(Locale.ROOT));
-    }
-
-    @Nullable
-    private static String getInitialScope()
-    {
-        String value = Configs.Generic.SERVER_STORAGE_SCOPE_INITIAL.getStringValue().trim();
-
-        if (value.isEmpty())
-        {
-            return null;
-        }
-
-        return FileUtils.generateSimpleSafeFileName(value.toLowerCase(Locale.ROOT));
-    }
-
-    @Nullable
-    private static String getSafeScopeName(String value)
-    {
-        String safeName = FileUtils.generateSimpleSafeFileName(value.toLowerCase(Locale.ROOT));
-        return safeName != null && safeName.isEmpty() == false ? safeName : null;
-    }
-
-    private static boolean commandRequiresArgument(String command)
-    {
-        return "server".equals(command) || "join".equals(command);
-    }
-
 }

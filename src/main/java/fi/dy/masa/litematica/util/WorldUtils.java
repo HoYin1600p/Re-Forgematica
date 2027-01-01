@@ -52,9 +52,12 @@ import net.minecraft.world.chunk.ChunkStatus;
 
 import javax.annotation.Nullable;
 import java.io.File;
-import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.file.FileAlreadyExistsException;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
@@ -63,6 +66,8 @@ import java.util.List;
 public class WorldUtils
 {
     private static final List<PositionCache> EASY_PLACE_POSITIONS = new ArrayList<>();
+    private static final long EASY_PLACE_ACCEPTED_TIMEOUT_NANOS = 2_000_000_000L;
+    private static final long EASY_PLACE_REJECTED_TIMEOUT_NANOS = 250_000_000L;
     private static long easyPlaceLastPickBlockTime = System.nanoTime();
 
     public static boolean shouldPreventBlockUpdates(World world)
@@ -94,35 +99,100 @@ public class WorldUtils
             return null;
         }
 
+        WorldSchematic world = createValidatedConversionWorld(
+                schematic.getSize(),
+                feedback,
+                "litematica.error.schematic_conversion.schematic_to_litematica.failed_to_create_schematic",
+                "litematica.error.schematic_conversion.schematic_to_litematica.failed_to_create_schematic");
+
+        if (world == null)
+        {
+            return null;
+        }
+
+        BlockPos size = new BlockPos(schematic.getSize());
+        BlockPos origin = new BlockPos(0, world.getBottomY(), 0);
+
+        try
+        {
+            loadChunksSchematicWorld(world, origin, size);
+            StructurePlacementData placementSettings = new StructurePlacementData();
+            placementSettings.setIgnoreEntities(ignoreEntities);
+            boolean placed = schematic.placeSchematicDirectlyToChunks(world, origin, placementSettings);
+
+            if (placed == false)
+            {
+                feedback.setString("litematica.error.schematic_conversion.schematic_to_litematica.failed_to_create_schematic");
+                return null;
+            }
+
+            String subRegionName = FileUtils.getNameWithoutExtension(inputFileName) + " (Converted Schematic)";
+            AreaSelection area = new AreaSelection();
+            area.setName(subRegionName);
+            subRegionName = area.createNewSubRegionBox(origin, subRegionName);
+            area.setSelectedSubRegionBox(subRegionName);
+            Box box = area.getSelectedSubRegionBox();
+            area.setSubRegionCornerPos(box, Corner.CORNER_1, origin);
+            area.setSubRegionCornerPos(box, Corner.CORNER_2, origin.add(size).add(-1, -1, -1));
+            LitematicaSchematic.SchematicSaveInfo info = new LitematicaSchematic.SchematicSaveInfo(false, false);
+
+            LitematicaSchematic litematicaSchematic = LitematicaSchematic.createFromWorld(world, area, info, "?", feedback);
+
+            if (litematicaSchematic != null)
+            {
+                litematicaSchematic.takeEntityDataFromSchematicaSchematic(schematic, subRegionName, ignoreEntities);
+            }
+            else
+            {
+                feedback.setString("litematica.error.schematic_conversion.schematic_to_litematica.failed_to_create_schematic");
+            }
+
+            return litematicaSchematic;
+        }
+        finally
+        {
+            world.getChunkManager().unloadAllChunks();
+        }
+    }
+
+    @Nullable
+    private static WorldSchematic createValidatedConversionWorld(
+            Vec3i rawSize,
+            IStringConsumer feedback,
+            String worldCreateFailureKey,
+            @Nullable String invalidSizeFailureKey)
+    {
         WorldSchematic world = SchematicWorldHandler.createSchematicWorld();
 
-        loadChunksSchematicWorld(world, BlockPos.ORIGIN, schematic.getSize());
-        StructurePlacementData placementSettings = new StructurePlacementData();
-        placementSettings.setIgnoreEntities(ignoreEntities);
-        schematic.placeSchematicDirectlyToChunks(world, BlockPos.ORIGIN, placementSettings);
-
-        String subRegionName = FileUtils.getNameWithoutExtension(inputFileName) + " (Converted Schematic)";
-        AreaSelection area = new AreaSelection();
-        area.setName(subRegionName);
-        subRegionName = area.createNewSubRegionBox(BlockPos.ORIGIN, subRegionName);
-        area.setSelectedSubRegionBox(subRegionName);
-        Box box = area.getSelectedSubRegionBox();
-        area.setSubRegionCornerPos(box, Corner.CORNER_1, BlockPos.ORIGIN);
-        area.setSubRegionCornerPos(box, Corner.CORNER_2, (new BlockPos(schematic.getSize())).add(-1, -1, -1));
-        LitematicaSchematic.SchematicSaveInfo info = new LitematicaSchematic.SchematicSaveInfo(false, false);
-
-        LitematicaSchematic litematicaSchematic = LitematicaSchematic.createFromWorld(world, area, info, "?", feedback);
-
-        if (litematicaSchematic != null && ignoreEntities == false)
+        if (world == null)
         {
-            litematicaSchematic.takeEntityDataFromSchematicaSchematic(schematic, subRegionName);
-        }
-        else
-        {
-            feedback.setString("litematica.error.schematic_conversion.schematic_to_litematica.failed_to_create_schematic");
+            feedback.setString(worldCreateFailureKey);
+            return null;
         }
 
-        return litematicaSchematic;
+        BlockPos size = new BlockPos(rawSize);
+
+        if (invalidSizeFailureKey != null && (size.getX() <= 0 || size.getY() <= 0 || size.getZ() <= 0))
+        {
+            feedback.setString(invalidSizeFailureKey);
+            return null;
+        }
+
+        return validateConversionWorldHeight(world, size, feedback) ? world : null;
+    }
+
+    private static void showPlacementRestrictionWarning(String translationKey)
+    {
+        MessageOutputType type = (MessageOutputType) Configs.Generic.PLACEMENT_RESTRICTION_WARN.getOptionListValue();
+
+        if (type == MessageOutputType.MESSAGE)
+        {
+            InfoUtils.showGuiOrInGameMessage(Message.MessageType.WARNING, translationKey);
+        }
+        else if (type == MessageOutputType.ACTIONBAR)
+        {
+            InfoUtils.printActionbarMessage(translationKey);
+        }
     }
 
     public static boolean convertStructureToLitematicaSchematic(File structureDir, String structureFileName,
@@ -135,45 +205,45 @@ public class WorldUtils
     @Nullable
     public static LitematicaSchematic convertSpongeSchematicToLitematicaSchematic(File dir, String fileName)
     {
+        return loadSchematicWithErrorFeedback(
+                dir, fileName, FileType.SPONGE_SCHEMATIC,
+                "Failed to read the Sponge schematic from '" + fileName + '"',
+                "Exception while trying to load the Sponge schematic: ");
+    }
+
+    @Nullable
+    public static LitematicaSchematic convertStructureToLitematicaSchematic(File structureDir, String structureFileName)
+    {
+        return loadSchematicWithErrorFeedback(
+                structureDir, structureFileName, FileType.VANILLA_STRUCTURE,
+                "Failed to read the vanilla structure template from '" + structureFileName + '"',
+                "Exception while trying to load the vanilla structure: ");
+    }
+
+    @Nullable
+    private static LitematicaSchematic loadSchematicWithErrorFeedback(
+            File dir,
+            String fileName,
+            FileType fileType,
+            String readFailureMessage,
+            String exceptionPrefix)
+    {
         try
         {
-            LitematicaSchematic schematic = LitematicaSchematic.createFromFile(dir, fileName, FileType.SPONGE_SCHEMATIC);
+            LitematicaSchematic schematic = LitematicaSchematic.createFromFile(dir, fileName, fileType);
 
             if (schematic == null)
             {
-                InfoUtils.showGuiOrInGameMessage(MessageType.ERROR, "Failed to read the Sponge schematic from '" + fileName + '"');
+                InfoUtils.showGuiOrInGameMessage(MessageType.ERROR, readFailureMessage);
             }
 
             return schematic;
         }
         catch (Exception e)
         {
-            String msg = "Exception while trying to load the Sponge schematic: " + e.getMessage();
+            String msg = exceptionPrefix + e.getMessage();
             InfoUtils.showGuiOrInGameMessage(MessageType.ERROR, msg);
             Litematica.logger.error(msg);
-        }
-
-        return null;
-    }
-
-    @Nullable
-    public static LitematicaSchematic convertStructureToLitematicaSchematic(File structureDir, String structureFileName)
-    {
-        try
-        {
-            LitematicaSchematic litematicaSchematic = LitematicaSchematic.createFromFile(structureDir, structureFileName, FileType.VANILLA_STRUCTURE);
-
-            if (litematicaSchematic == null)
-            {
-                InfoUtils.showGuiOrInGameMessage(MessageType.ERROR, "Failed to read the vanilla structure template from '" + structureFileName + '"');
-            }
-
-            return litematicaSchematic;
-        }
-        catch (Exception e)
-        {
-            InfoUtils.showGuiOrInGameMessage(MessageType.ERROR, "Exception while trying to load the vanilla structure: " + e.getMessage());
-            Litematica.logger.error("Exception while trying to load the vanilla structure: " + e.getMessage());
         }
 
         return null;
@@ -206,21 +276,55 @@ public class WorldUtils
             return null;
         }
 
-        WorldSchematic world = SchematicWorldHandler.createSchematicWorld();
+        if (litematicaSchematic.hasIncompleteRegions())
+        {
+            feedback.setString("Cannot convert schematic with incomplete or corrupted regions");
+            return null;
+        }
+
+        WorldSchematic world = createValidatedConversionWorld(
+                litematicaSchematic.getTotalSize(),
+                feedback,
+                "Failed to create temporary schematic world for vanilla structure conversion",
+                null);
+
+        if (world == null)
+        {
+            return null;
+        }
 
         BlockPos size = new BlockPos(litematicaSchematic.getTotalSize());
-        loadChunksSchematicWorld(world, BlockPos.ORIGIN, size);
-        SchematicPlacement schematicPlacement = SchematicPlacement.createForSchematicConversion(litematicaSchematic, BlockPos.ORIGIN);
-        litematicaSchematic.placeToWorld(world, schematicPlacement, false); // TODO use a per-chunk version for a bit more speed
+        BlockPos origin = new BlockPos(0, world.getBottomY(), 0);
 
-        Structure template = new Structure();
-        template.saveFromWorld(world, BlockPos.ORIGIN, size, ignoreEntities == false, Blocks.STRUCTURE_VOID);
+        try
+        {
+            loadChunksSchematicWorld(world, origin, size);
+            SchematicPlacement schematicPlacement = SchematicPlacement.createForSchematicConversion(litematicaSchematic, origin);
 
-        return template;
+            if (litematicaSchematic.placeToWorld(world, schematicPlacement, false) == false) // TODO use a per-chunk version for a bit more speed
+            {
+                feedback.setString("Failed to place schematic into temporary conversion world");
+                return null;
+            }
+
+            Structure template = new Structure();
+            template.saveFromWorld(world, origin, size, ignoreEntities == false, Blocks.STRUCTURE_VOID);
+
+            return template;
+        }
+        finally
+        {
+            world.getChunkManager().unloadAllChunks();
+        }
     }
 
-    private static boolean writeVanillaStructureToFile(Structure template, File dir, String fileNameIn, boolean override, IStringConsumer feedback)
+    private static boolean writeVanillaStructureToFile(@Nullable Structure template, File dir, String fileNameIn, boolean override, IStringConsumer feedback)
     {
+        if (template == null)
+        {
+            return false;
+        }
+
         String fileName = fileNameIn;
         String extension = ".nbt";
 
@@ -230,32 +334,44 @@ public class WorldUtils
         }
 
         File file = new File(dir, fileName);
-        FileOutputStream os = null;
 
         try
         {
+            Path targetPath = file.toPath();
+
             if (dir.exists() == false && dir.mkdirs() == false)
             {
                 feedback.setString(StringUtils.translate("litematica.error.schematic_write_to_file_failed.directory_creation_failed", dir.getAbsolutePath()));
                 return false;
             }
 
-            if (override == false && file.exists())
+            if (override == false && Files.exists(targetPath, LinkOption.NOFOLLOW_LINKS))
             {
                 feedback.setString(StringUtils.translate("litematica.error.structure_write_to_file_failed.exists", file.getAbsolutePath()));
                 return false;
             }
 
             NbtCompound tag = template.writeNbt(new NbtCompound());
-            os = new FileOutputStream(file);
-            NbtIo.writeCompressed(tag, os);
-            os.close();
+
+            if (override)
+            {
+                AtomicFileWriter.writeReplacing(targetPath, out -> NbtIo.writeCompressed(tag, out));
+            }
+            else
+            {
+                AtomicFileWriter.writeNewOnly(targetPath, out -> NbtIo.writeCompressed(tag, out));
+            }
 
             return true;
+        }
+        catch (FileAlreadyExistsException e)
+        {
+            feedback.setString(StringUtils.translate("litematica.error.structure_write_to_file_failed.exists", file.getAbsolutePath()));
         }
         catch (Exception e)
         {
             feedback.setString(StringUtils.translate("litematica.error.structure_write_to_file_failed.exception", file.getAbsolutePath()));
+            Litematica.logger.error(StringUtils.translate("litematica.error.structure_write_to_file_failed.exception", file.getAbsolutePath()), e);
         }
 
         return false;
@@ -297,6 +413,11 @@ public class WorldUtils
 
     public static void setToolModeBlockState(ToolMode mode, boolean primary, MinecraftClient mc)
     {
+        if (mc == null || mc.player == null || mc.world == null)
+        {
+            return;
+        }
+
         BlockState state = Blocks.AIR.getDefaultState();
         Entity entity = fi.dy.masa.malilib.util.EntityUtils.getCameraEntity();
         RayTraceWrapper wrapper = RayTraceUtils.getGenericTrace(mc.world, entity, 6);
@@ -343,6 +464,11 @@ public class WorldUtils
      */
     public static boolean doSchematicWorldPickBlock(boolean closest, MinecraftClient mc)
     {
+        if (mc == null || mc.player == null || mc.world == null)
+        {
+            return false;
+        }
+
         BlockPos pos;
 
         if (closest)
@@ -376,7 +502,7 @@ public class WorldUtils
 
     public static void easyPlaceOnUseTick(MinecraftClient mc)
     {
-        if (mc.player != null && DataManager.getToolMode() != ToolMode.REBUILD &&
+        if (mc != null && mc.player != null && mc.world != null && DataManager.getToolMode() != ToolMode.REBUILD &&
             Configs.Generic.EASY_PLACE_MODE.getBooleanValue() &&
             Configs.Generic.EASY_PLACE_HOLD_ENABLED.getBooleanValue() &&
             Hotkeys.EASY_PLACE_ACTIVATION.getKeybind().isKeybindHeld())
@@ -387,9 +513,15 @@ public class WorldUtils
 
     public static boolean handleEasyPlace(MinecraftClient mc)
     {
-        if (Configs.Generic.EASY_PLACE_MODE.getBooleanValue() &&
+        if (mc != null && mc.player != null && mc.world != null &&
+            Configs.Generic.EASY_PLACE_MODE.getBooleanValue() &&
             DataManager.getToolMode() != ToolMode.REBUILD)
         {
+            if (SchematicPrinter.hasPendingSpoof())
+            {
+                return true;
+            }
+
             ActionResult result = doEasyPlaceAction(mc);
 
             if (result == ActionResult.FAIL)
@@ -399,16 +531,7 @@ public class WorldUtils
                     return true;
                 }
 
-                MessageOutputType type = (MessageOutputType) Configs.Generic.PLACEMENT_RESTRICTION_WARN.getOptionListValue();
-
-                if (type == MessageOutputType.MESSAGE)
-                {
-                    InfoUtils.showGuiOrInGameMessage(Message.MessageType.WARNING, "litematica.message.easy_place_fail");
-                }
-                else if (type == MessageOutputType.ACTIONBAR)
-                {
-                    InfoUtils.printActionbarMessage("litematica.message.easy_place_fail");
-                }
+                showPlacementRestrictionWarning("litematica.message.easy_place_fail");
 
                 return true;
             }
@@ -421,6 +544,16 @@ public class WorldUtils
 
     private static ActionResult doEasyPlaceAction(MinecraftClient mc)
     {
+        if (mc == null || mc.player == null || mc.world == null)
+        {
+            return ActionResult.PASS;
+        }
+
+        if (SchematicPrinter.hasPendingSpoof())
+        {
+            return ActionResult.FAIL;
+        }
+
         RayTraceWrapper traceWrapper;
         double traceMaxRange = Configs.Generic.EASY_PLACE_VANILLA_REACH.getBooleanValue() ? 4.5 : 6;
 
@@ -446,6 +579,12 @@ public class WorldUtils
             HitResult traceVanilla = RayTraceUtils.getRayTraceFromEntity(mc.world, mc.player, false, traceMaxRange);
             BlockPos pos = trace.getBlockPos();
             World world = SchematicWorldHandler.getSchematicWorld();
+
+            if (world == null)
+            {
+                return ActionResult.PASS;
+            }
+
             BlockState stateSchematic = world.getBlockState(pos);
             ItemStack stack = MaterialCache.getInstance().getRequiredBuildItemForState(stateSchematic);
 
@@ -476,8 +615,8 @@ public class WorldUtils
                     return ActionResult.FAIL;
                 }
 
-                InventoryUtils.schematicWorldPickBlock(stack, pos, world, mc);
-                Hand hand = EntityUtils.getUsedHandForItem(mc.player, stack);
+                ItemStack pickedStack = InventoryUtils.schematicWorldPickBlockWithResult(stack, pos, world, mc);
+                Hand hand = InventoryUtils.getPrinterUsedHandForItem(mc.player, pickedStack);
 
                 // Abort if a wrong item is in the player's hand
                 if (hand == null)
@@ -529,24 +668,43 @@ public class WorldUtils
                     hitPos = applyBlockSlabProtocol(pos, stateSchematic, hitPos);
                 }
 
-                // Mark that this position has been handled (use the non-offset position that is checked above)
-                cacheEasyPlacePosition(pos);
-
                 BlockHitResult hitResult = new BlockHitResult(hitPos, side, pos, false);
+                ActionResult result = interactBlockWithOptionalQuarkRotationLock(mc, hand, hitResult, stateSchematic, protocol);
 
-                interactBlockWithOptionalQuarkRotationLock(mc, hand, hitResult, stateSchematic, protocol);
-
-                if (stateSchematic.getBlock() instanceof SlabBlock && stateSchematic.get(SlabBlock.TYPE) == SlabType.DOUBLE)
+                if (result == null || result == ActionResult.PASS)
                 {
-                    stateClient = mc.world.getBlockState(pos);
-
-                    if (stateClient.getBlock() instanceof SlabBlock && stateClient.get(SlabBlock.TYPE) != SlabType.DOUBLE)
-                    {
-                        side = applyPlacementFacing(stateSchematic, sideOrig, stateClient);
-                        hitResult = new BlockHitResult(hitPos, side, pos, false);
-                        interactBlockWithOptionalQuarkRotationLock(mc, hand, hitResult, stateSchematic, protocol);
-                    }
+                    result = ActionResult.FAIL;
                 }
+
+                if (result.isAccepted())
+                {
+                    if (stateSchematic.getBlock() instanceof SlabBlock && stateSchematic.get(SlabBlock.TYPE) == SlabType.DOUBLE)
+                    {
+                        stateClient = mc.world.getBlockState(pos);
+
+                        if (stateClient.getBlock() instanceof SlabBlock && stateClient.get(SlabBlock.TYPE) != SlabType.DOUBLE)
+                        {
+                            side = applyPlacementFacing(stateSchematic, sideOrig, stateClient);
+                            hitResult = new BlockHitResult(hitPos, side, pos, false);
+                            ActionResult secondResult = interactBlockWithOptionalQuarkRotationLock(mc, hand, hitResult, stateSchematic, protocol);
+
+                            if (secondResult != null && secondResult.isAccepted())
+                            {
+                                cacheEasyPlacePosition(pos, EASY_PLACE_ACCEPTED_TIMEOUT_NANOS);
+                                return secondResult;
+                            }
+
+                            cacheEasyPlacePosition(pos, EASY_PLACE_REJECTED_TIMEOUT_NANOS);
+                            return (secondResult == null || secondResult == ActionResult.PASS) ? ActionResult.FAIL : secondResult;
+                        }
+                    }
+
+                    cacheEasyPlacePosition(pos, EASY_PLACE_ACCEPTED_TIMEOUT_NANOS);
+                    return result;
+                }
+
+                cacheEasyPlacePosition(pos, EASY_PLACE_REJECTED_TIMEOUT_NANOS);
+                return result;
             }
 
             return ActionResult.SUCCESS;
@@ -559,17 +717,27 @@ public class WorldUtils
         return ActionResult.PASS;
     }
 
-    public static void interactBlockWithOptionalQuarkRotationLock(MinecraftClient mc, Hand hand, BlockHitResult hitResult,
-                                                                   BlockState stateSchematic, EasyPlaceProtocol protocol)
+    public static ActionResult interactBlockWithOptionalQuarkRotationLock(MinecraftClient mc, Hand hand, BlockHitResult hitResult,
+                                                                           BlockState stateSchematic, EasyPlaceProtocol protocol)
     {
+        if (mc == null || mc.player == null || mc.world == null || mc.interactionManager == null)
+        {
+            return ActionResult.PASS;
+        }
+
         boolean quarkLockApplied = (protocol == EasyPlaceProtocol.SLAB_ONLY || protocol == EasyPlaceProtocol.NONE) &&
                                    QuarkRotationCompat.applyLockForState(stateSchematic, mc);
 
-        mc.interactionManager.interactBlock(mc.player, mc.world, hand, hitResult);
-
-        if (quarkLockApplied)
+        try
         {
-            QuarkRotationCompat.clearLockWithRetry();
+            return mc.interactionManager.interactBlock(mc.player, mc.world, hand, hitResult);
+        }
+        finally
+        {
+            if (quarkLockApplied)
+            {
+                QuarkRotationCompat.clearLockWithRetry();
+            }
         }
     }
 
@@ -588,7 +756,7 @@ public class WorldUtils
             }
         }
 
-        if (trace.getType() != HitResult.Type.BLOCK)
+        if (trace == null || trace.getType() != HitResult.Type.BLOCK)
         {
             return false;
         }
@@ -714,30 +882,24 @@ public class WorldUtils
             ++propCount;
         }
 
-        List<Property<?>> propList = new ArrayList<>(props);
-        propList.sort(Comparator.comparing(Property::getName));
+        List<Property<?>> propList = PlacementHandler.getSortedWhitelistedProperties(props);
 
         try
         {
             for (Property<?> p : propList)
             {
-                if ((p instanceof DirectionProperty) == false &&
-                    PlacementHandler.WHITELISTED_PROPERTIES.contains(p))
+                @SuppressWarnings("unchecked")
+                Property<T> prop = (Property<T>) p;
+                List<T> list = PlacementHandler.getSortedPropertyValues(prop);
+
+                int requiredBits = MathHelper.floorLog2(MathHelper.smallestEncompassingPowerOfTwo(list.size()));
+                int valueIndex = list.indexOf(state.get(prop));
+
+                if (valueIndex != -1)
                 {
-                    @SuppressWarnings("unchecked")
-                    Property<T> prop = (Property<T>) p;
-                    List<T> list = new ArrayList<>(prop.getValues());
-                    list.sort(Comparable::compareTo);
-
-                    int requiredBits = MathHelper.floorLog2(MathHelper.smallestEncompassingPowerOfTwo(list.size()));
-                    int valueIndex = list.indexOf(state.get(prop));
-
-                    if (valueIndex != -1)
-                    {
-                        protocolValue |= (valueIndex << shiftAmount);
-                        shiftAmount += requiredBits;
-                        ++propCount;
-                    }
+                    protocolValue |= (valueIndex << shiftAmount);
+                    shiftAmount += requiredBits;
+                    ++propCount;
                 }
             }
         }
@@ -803,16 +965,7 @@ public class WorldUtils
 
         if (cancel)
         {
-            MessageOutputType type = (MessageOutputType) Configs.Generic.PLACEMENT_RESTRICTION_WARN.getOptionListValue();
-
-            if (type == MessageOutputType.MESSAGE)
-            {
-                InfoUtils.showGuiOrInGameMessage(Message.MessageType.WARNING, "litematica.message.placement_restriction_fail");
-            }
-            else if (type == MessageOutputType.ACTIONBAR)
-            {
-                InfoUtils.printActionbarMessage("litematica.message.placement_restriction_fail");
-            }
+            showPlacementRestrictionWarning("litematica.message.placement_restriction_fail");
         }
 
         return cancel;
@@ -828,6 +981,11 @@ public class WorldUtils
      */
     private static boolean placementRestrictionInEffect(MinecraftClient mc)
     {
+        if (mc == null || mc.player == null || mc.world == null)
+        {
+            return false;
+        }
+
         HitResult trace = mc.crosshairTarget;
 
         ItemStack stack = mc.player.getMainHandStack();
@@ -947,26 +1105,38 @@ public class WorldUtils
     public static boolean isSliceEmpty(World world, Direction.Axis axis, BlockPos pos1, BlockPos pos2)
     {
         BlockPos.Mutable posMutable = new BlockPos.Mutable();
+        int x1 = axis == Direction.Axis.X ? pos1.getX() : Math.min(pos1.getX(), pos2.getX());
+        int x2 = axis == Direction.Axis.X ? pos1.getX() : Math.max(pos1.getX(), pos2.getX());
+        int y1 = axis == Direction.Axis.Y ? pos1.getY() : Math.min(pos1.getY(), pos2.getY());
+        int y2 = axis == Direction.Axis.Y ? pos1.getY() : Math.max(pos1.getY(), pos2.getY());
+        int z1 = axis == Direction.Axis.Z ? pos1.getZ() : Math.min(pos1.getZ(), pos2.getZ());
+        int z2 = axis == Direction.Axis.Z ? pos1.getZ() : Math.max(pos1.getZ(), pos2.getZ());
 
-        switch (axis)
+        int cxMin = x1 >> 4;
+        int cxMax = x2 >> 4;
+        int czMin = z1 >> 4;
+        int czMax = z2 >> 4;
+
+        for (int cz = czMin; cz <= czMax; ++cz)
         {
-            case Z:
+            int zMin = Math.max(z1, cz << 4);
+            int zMax = Math.min(z2, (cz << 4) + 15);
+
+            for (int cx = cxMin; cx <= cxMax; ++cx)
             {
-                int x1 = Math.min(pos1.getX(), pos2.getX());
-                int x2 = Math.max(pos1.getX(), pos2.getX());
-                int y1 = Math.min(pos1.getY(), pos2.getY());
-                int y2 = Math.max(pos1.getY(), pos2.getY());
-                int z = pos1.getZ();
-                int cxMin = (x1 >> 4);
-                int cxMax = (x2 >> 4);
+                Chunk chunk = world.getChunk(cx, cz);
+                int yMax = Math.min(y2, chunk.getHighestNonEmptySectionYOffset() + 15);
 
-                for (int cx = cxMin; cx <= cxMax; ++cx)
+                if (y1 > yMax)
                 {
-                    Chunk chunk = world.getChunk(cx, z >> 4);
-                    int xMin = Math.max(x1,  cx << 4      );
-                    int xMax = Math.min(x2, (cx << 4) + 15);
-                    int yMax = Math.min(y2, chunk.getHighestNonEmptySectionYOffset() + 15);
+                    continue;
+                }
 
+                int xMin = Math.max(x1, cx << 4);
+                int xMax = Math.min(x2, (cx << 4) + 15);
+
+                for (int z = zMin; z <= zMax; ++z)
+                {
                     for (int x = xMin; x <= xMax; ++x)
                     {
                         for (int y = y1; y <= yMax; ++y)
@@ -978,84 +1148,6 @@ public class WorldUtils
                         }
                     }
                 }
-
-                break;
-            }
-
-            case Y:
-            {
-                int x1 = Math.min(pos1.getX(), pos2.getX());
-                int x2 = Math.max(pos1.getX(), pos2.getX());
-                int y = pos1.getY();
-                int z1 = Math.min(pos1.getZ(), pos2.getZ());
-                int z2 = Math.max(pos1.getZ(), pos2.getZ());
-                int cxMin = (x1 >> 4);
-                int cxMax = (x2 >> 4);
-                int czMin = (z1 >> 4);
-                int czMax = (z2 >> 4);
-
-                for (int cz = czMin; cz <= czMax; ++cz)
-                {
-                    for (int cx = cxMin; cx <= cxMax; ++cx)
-                    {
-                        Chunk chunk = world.getChunk(cx, cz);
-
-                        if (y > chunk.getHighestNonEmptySectionYOffset() + 15)
-                        {
-                            continue;
-                        }
-
-                        int xMin = Math.max(x1,  cx << 4      );
-                        int xMax = Math.min(x2, (cx << 4) + 15);
-                        int zMin = Math.max(z1,  cz << 4      );
-                        int zMax = Math.min(z2, (cz << 4) + 15);
-
-                        for (int z = zMin; z <= zMax; ++z)
-                        {
-                            for (int x = xMin; x <= xMax; ++x)
-                            {
-                                if (chunk.getBlockState(posMutable.set(x, y, z)).isAir() == false)
-                                {
-                                    return false;
-                                }
-                            }
-                        }
-                    }
-                }
-
-                break;
-            }
-
-            case X:
-            {
-                int x = pos1.getX();
-                int z1 = Math.min(pos1.getZ(), pos2.getZ());
-                int z2 = Math.max(pos1.getZ(), pos2.getZ());
-                int y1 = Math.min(pos1.getY(), pos2.getY());
-                int y2 = Math.max(pos1.getY(), pos2.getY());
-                int czMin = (z1 >> 4);
-                int czMax = (z2 >> 4);
-
-                for (int cz = czMin; cz <= czMax; ++cz)
-                {
-                    Chunk chunk = world.getChunk(x >> 4, cz);
-                    int zMin = Math.max(z1,  cz << 4      );
-                    int zMax = Math.min(z2, (cz << 4) + 15);
-                    int yMax = Math.min(y2, chunk.getHighestNonEmptySectionYOffset() + 15);
-
-                    for (int z = zMin; z <= zMax; ++z)
-                    {
-                        for (int y = y1; y <= yMax; ++y)
-                        {
-                            if (chunk.getBlockState(posMutable.set(x, y, z)).isAir() == false)
-                            {
-                                return false;
-                            }
-                        }
-                    }
-                }
-
-                break;
             }
         }
 
@@ -1092,9 +1184,16 @@ public class WorldUtils
         return cached;
     }
 
-    private static void cacheEasyPlacePosition(BlockPos pos)
+    private static void cacheEasyPlacePosition(BlockPos pos, long timeoutNanos)
     {
-        EASY_PLACE_POSITIONS.add(new PositionCache(pos, System.nanoTime(), 2000000000));
+        EASY_PLACE_POSITIONS.removeIf(entry -> entry.getPos().equals(pos));
+        EASY_PLACE_POSITIONS.add(new PositionCache(pos, System.nanoTime(), timeoutNanos));
+    }
+
+    public static void clearEasyPlacePositions()
+    {
+        EASY_PLACE_POSITIONS.clear();
+        easyPlaceLastPickBlockTime = System.nanoTime() - 100_000_000_000L;
     }
 
     public static class PositionCache
@@ -1121,9 +1220,20 @@ public class WorldUtils
         }
     }
 
-    private static boolean easyPlaceIsTooFast()
+    public static boolean easyPlaceIsTooFast()
     {
         return System.nanoTime() - easyPlaceLastPickBlockTime < 1000000L * Configs.Generic.EASY_PLACE_SWAP_INTERVAL.getIntegerValue();
+    }
+
+    private static boolean validateConversionWorldHeight(WorldSchematic world, BlockPos size, IStringConsumer feedback)
+    {
+        if (size.getY() > world.getHeight())
+        {
+            feedback.setString(String.format("Schematic height (%d) exceeds the conversion world height (%d)", size.getY(), world.getHeight()));
+            return false;
+        }
+
+        return true;
     }
 
     public static void setEasyPlaceLastPickBlockTime()
