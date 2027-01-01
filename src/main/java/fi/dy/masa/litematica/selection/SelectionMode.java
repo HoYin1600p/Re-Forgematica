@@ -26,24 +26,8 @@ public enum SelectionMode
 
     public SelectionMode cycle(boolean forward)
     {
-        int id = this.ordinal();
-
-        if (forward)
-        {
-            if (++id >= values().length)
-            {
-                id = 0;
-            }
-        }
-        else
-        {
-            if (--id < 0)
-            {
-                id = values().length - 1;
-            }
-        }
-
-        return values()[id % values().length];
+        int count = values().length;
+        return values()[(this.ordinal() + (forward ? 1 : count - 1)) % count];
     }
 
     public static SelectionMode fromString(String name)

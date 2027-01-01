@@ -124,14 +124,38 @@ public class ChunkRendererSchematicVbo
         return this.position;
     }
 
+    private net.minecraft.util.math.Box createChunkBoundingBox(int x, int y, int z)
+    {
+        return new net.minecraft.util.math.Box(x, y, z, x + 16, y + 16, z + 16);
+    }
+
+    private float[] getRelativeCameraCoords(Vec3d cameraPos)
+    {
+        return new float[] {
+                (float) cameraPos.x - this.position.getX(),
+                (float) cameraPos.y - this.position.getY(),
+                (float) cameraPos.z - this.position.getZ()
+        };
+    }
+
+    private BufferBuilder getStartedBlockBuffer(ChunkRenderDataSchematic data, BufferBuilderCache buffers, RenderLayer layer)
+    {
+        BufferBuilder bufferSchematic = buffers.getBlockBufferByLayer(layer);
+
+        if (data.isBlockLayerStarted(layer) == false)
+        {
+            data.setBlockLayerStarted(layer);
+            this.preRenderBlocks(bufferSchematic, layer);
+        }
+
+        return bufferSchematic;
+    }
+
     public net.minecraft.util.math.Box getBoundingBox()
     {
         if (this.boundingBox == null)
         {
-            int x = this.position.getX();
-            int y = this.position.getY();
-            int z = this.position.getZ();
-            this.boundingBox = new net.minecraft.util.math.Box(x, y, z, x + 16, y + 16, z + 16);
+            this.boundingBox = this.createChunkBoundingBox(this.position.getX(), this.position.getY(), this.position.getZ());
         }
 
         return this.boundingBox;
@@ -143,7 +167,7 @@ public class ChunkRendererSchematicVbo
         {
             this.clear();
             this.position.set(x, y, z);
-            this.boundingBox = new net.minecraft.util.math.Box(x, y, z, x + 16, y + 16, z + 16);
+            this.boundingBox = this.createChunkBoundingBox(x, y, z);
         }
     }
 
@@ -187,9 +211,10 @@ public class ChunkRendererSchematicVbo
         ChunkRenderDataSchematic data = task.getChunkRenderData();
         BufferBuilderCache buffers = task.getBufferCache();
         BufferBuilder.State bufferState = data.getBlockBufferState(layerTranslucent);
-        float x = (float) cameraPos.x - this.position.getX();
-        float y = (float) cameraPos.y - this.position.getY();
-        float z = (float) cameraPos.z - this.position.getZ();
+        float[] rel = this.getRelativeCameraCoords(cameraPos);
+        float x = rel[0];
+        float y = rel[1];
+        float z = rel[2];
 
         if (bufferState != null)
         {
@@ -274,9 +299,10 @@ public class ChunkRendererSchematicVbo
                 {
                     ++schematicRenderChunksUpdated;
 
-                    float x = (float) cameraPos.x - this.position.getX();
-                    float y = (float) cameraPos.y - this.position.getY();
-                    float z = (float) cameraPos.z - this.position.getZ();
+                    float[] rel = this.getRelativeCameraCoords(cameraPos);
+                    float x = rel[0];
+                    float y = rel[1];
+                    float z = rel[2];
                     Set<RenderLayer> usedLayers = new HashSet<>();
                     BufferBuilderCache buffers = task.getBufferCache();
                     MatrixStack matrices = new MatrixStack();
@@ -398,13 +424,7 @@ public class ChunkRendererSchematicVbo
             if (fluidState.isEmpty() == false)
             {
                 RenderLayer layer = RenderLayers.getFluidLayer(fluidState);
-                BufferBuilder bufferSchematic = buffers.getBlockBufferByLayer(layer);
-
-                if (data.isBlockLayerStarted(layer) == false)
-                {
-                    data.setBlockLayerStarted(layer);
-                    this.preRenderBlocks(bufferSchematic, layer);
-                }
+                BufferBuilder bufferSchematic = this.getStartedBlockBuffer(data, buffers, layer);
 
                 if (this.worldRenderer.renderFluid(schematicView, fluidState, pos, bufferSchematic))
                 {
@@ -415,13 +435,7 @@ public class ChunkRendererSchematicVbo
             if (stateSchematic.getRenderType() != BlockRenderType.INVISIBLE)
             {
                 RenderLayer layer = translucent ? RenderLayer.getTranslucent() : RenderLayers.getBlockLayer(stateSchematic);
-                BufferBuilder bufferSchematic = buffers.getBlockBufferByLayer(layer);
-
-                if (data.isBlockLayerStarted(layer) == false)
-                {
-                    data.setBlockLayerStarted(layer);
-                    this.preRenderBlocks(bufferSchematic, layer);
-                }
+                BufferBuilder bufferSchematic = this.getStartedBlockBuffer(data, buffers, layer);
 
                 if (this.worldRenderer.renderBlock(schematicView, stateSchematic, pos, matrices, bufferSchematic))
                 {

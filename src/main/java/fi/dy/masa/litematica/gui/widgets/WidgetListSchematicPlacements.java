@@ -3,28 +3,21 @@ package fi.dy.masa.litematica.gui.widgets;
 import com.google.common.collect.ImmutableList;
 import fi.dy.masa.litematica.data.DataManager;
 import fi.dy.masa.litematica.gui.GuiSchematicPlacementsList;
-import fi.dy.masa.litematica.gui.Icons;
 import fi.dy.masa.litematica.schematic.placement.SchematicPlacement;
-import fi.dy.masa.malilib.gui.LeftRight;
-import fi.dy.masa.malilib.gui.widgets.WidgetListBase;
-import fi.dy.masa.malilib.gui.widgets.WidgetSearchBar;
 import fi.dy.masa.malilib.util.FileUtils;
 
 import java.util.Collection;
 import java.util.List;
 
-public class WidgetListSchematicPlacements extends WidgetListBase<SchematicPlacement, WidgetSchematicPlacement>
+public class WidgetListSchematicPlacements extends WidgetListSearchBase<SchematicPlacement, WidgetSchematicPlacement>
 {
     public final GuiSchematicPlacementsList parent;
 
     public WidgetListSchematicPlacements(int x, int y, int width, int height, GuiSchematicPlacementsList parent)
     {
-        super(x, y, width, height, parent);
+        super(x, y, width, height, parent, false);
 
         this.parent = parent;
-        this.browserEntryHeight = 22;
-        this.widgetSearchBar = PlacementWidgetHelper.createDefaultSearchBar(x, y, width);
-        this.browserEntriesOffsetY = this.widgetSearchBar.getHeight() + 3;
     }
 
     public GuiSchematicPlacementsList getParentGui()

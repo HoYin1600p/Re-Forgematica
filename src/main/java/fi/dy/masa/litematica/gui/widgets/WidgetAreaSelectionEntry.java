@@ -44,7 +44,7 @@ public class WidgetAreaSelectionEntry extends WidgetDirectoryEntry
 
         // Note: These are placed from right to left
 
-        if (entry.getType() == DirectoryEntryType.FILE && FileType.fromFile(entry.getFullPath()) == FileType.JSON)
+        if (this.isJsonFileEntry())
         {
             posX = this.createButton(posX, posY, ButtonListener.ButtonType.REMOVE);
             posX = this.createButton(posX, posY, ButtonListener.ButtonType.RENAME);
@@ -53,6 +53,11 @@ public class WidgetAreaSelectionEntry extends WidgetDirectoryEntry
         }
 
         this.buttonsStartX = posX;
+    }
+
+    private boolean isJsonFileEntry()
+    {
+        return this.entry.getType() == DirectoryEntryType.FILE && FileType.fromFile(this.entry.getFullPath()) == FileType.JSON;
     }
 
     private int createButton(int x, int y, ButtonListener.ButtonType type)
@@ -74,21 +79,18 @@ public class WidgetAreaSelectionEntry extends WidgetDirectoryEntry
     @Override
     public void render(int mouseX, int mouseY, boolean selected, MatrixStack matrixStack)
     {
-        if (this.entry.getType() == DirectoryEntryType.FILE && FileType.fromFile(this.entry.getFullPath()) == FileType.JSON)
+        if (this.isJsonFileEntry())
         {
             selected = this.entry.getFullPath().getAbsolutePath().equals(this.selectionManager.getCurrentNormalSelectionId());
-            super.render(mouseX, mouseY, selected, matrixStack);
         }
-        else
-        {
-            super.render(mouseX, mouseY, selected, matrixStack);
-        }
+
+        super.render(mouseX, mouseY, selected, matrixStack);
     }
 
     @Override
     protected String getDisplayName()
     {
-        if (this.entry.getType() == DirectoryEntryType.FILE && FileType.fromFile(this.entry.getFullPath()) == FileType.JSON)
+        if (this.isJsonFileEntry())
         {
             AreaSelection selection = this.selectionManager.getOrLoadSelectionReadOnly(this.getDirectoryEntry().getFullPath().getAbsolutePath());
             String prefix = this.entry.getDisplayNamePrefix();
@@ -190,7 +192,7 @@ public class WidgetAreaSelectionEntry extends WidgetDirectoryEntry
             this.widget.parent.refreshEntries();
         }
 
-        public enum ButtonType
+        public enum ButtonType implements PlacementWidgetHelper.WidgetButtonLabel
         {
             RENAME          ("litematica.gui.button.rename"),
             COPY            ("litematica.gui.button.copy"),
@@ -205,6 +207,12 @@ public class WidgetAreaSelectionEntry extends WidgetDirectoryEntry
             }
 
             public String getLabelKey()
+            {
+                return this.labelKey;
+            }
+
+            @Override
+            public String getTranslationKey()
             {
                 return this.labelKey;
             }

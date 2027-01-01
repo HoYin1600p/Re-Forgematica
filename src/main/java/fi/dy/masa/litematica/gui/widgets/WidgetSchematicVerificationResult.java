@@ -180,37 +180,30 @@ public class WidgetSchematicVerificationResult extends WidgetListEntrySortable<B
     @Override
     protected boolean onMouseClickedImpl(int mouseX, int mouseY, int mouseButton)
     {
-        if (super.onMouseClickedImpl(mouseX, mouseY, mouseButton))
-        {
-            return true;
-        }
+        return PlacementWidgetHelper.handleSortableHeaderClick(
+                super.onMouseClickedImpl(mouseX, mouseY, mouseButton),
+                this.mismatchEntry.type == BlockMismatchEntry.Type.HEADER,
+                this.getMouseOverColumn(mouseX, mouseY),
+                this::applySortForColumn,
+                this.listWidget::refreshEntries);
+    }
 
-        if (this.mismatchEntry.type != BlockMismatchEntry.Type.HEADER)
-        {
-            return false;
-        }
-
-        int column = this.getMouseOverColumn(mouseX, mouseY);
-
+    private boolean applySortForColumn(int column)
+    {
         switch (column)
         {
             case 0:
                 this.verifier.setSortCriteria(SortCriteria.NAME_EXPECTED);
-                break;
+                return true;
             case 1:
                 this.verifier.setSortCriteria(SortCriteria.NAME_FOUND);
-                break;
+                return true;
             case 2:
                 this.verifier.setSortCriteria(SortCriteria.COUNT);
-                break;
+                return true;
             default:
                 return false;
         }
-
-        // Re-create the widgets
-        this.listWidget.refreshEntries();
-
-        return true;
     }
 
     @Override
@@ -271,9 +264,11 @@ public class WidgetSchematicVerificationResult extends WidgetListEntrySortable<B
 
         if (this.header1 != null && this.header2 != null)
         {
-            this.drawString(x1, y, color, this.header1, matrixStack);
-            this.drawString(x2, y, color, this.header2, matrixStack);
-            this.drawString(x3, y, color, this.header3, matrixStack);
+            int headerY = y;
+            PlacementWidgetHelper.drawTableColumnHeaders(
+                    new int[] { x1, x2, x3 },
+                    new String[] { this.header1, this.header2, this.header3 },
+                    (colX, text) -> this.drawString(colX, headerY, 0xFFFFFFFF, text, matrixStack));
 
             this.renderColumnHeader(mouseX, mouseY, Icons.ARROW_DOWN, Icons.ARROW_UP);
         }
@@ -580,7 +575,7 @@ public class WidgetSchematicVerificationResult extends WidgetListEntrySortable<B
             }
         }
 
-        public enum ButtonType
+        public enum ButtonType implements PlacementWidgetHelper.WidgetButtonLabel
         {
             IGNORE_MISMATCH ("litematica.gui.button.schematic_verifier.ignore");
 
@@ -591,9 +586,10 @@ public class WidgetSchematicVerificationResult extends WidgetListEntrySortable<B
                 this.translationKey = translationKey;
             }
 
-            public String getDisplayName()
+            @Override
+            public String getTranslationKey()
             {
-                return StringUtils.translate(this.translationKey);
+                return this.translationKey;
             }
         }
     }

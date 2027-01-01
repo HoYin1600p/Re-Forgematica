@@ -295,56 +295,41 @@ public class ChunkRenderDispatcherLitematica
     public ListenableFuture<Object> uploadChunkBlocks(final RenderLayer layer, final BufferBuilder buffer,
             final ChunkRendererSchematicVbo renderChunk, final ChunkRenderDataSchematic chunkRenderData, final double distanceSq)
     {
-        if (MinecraftClient.getInstance().isOnThread())
-        {
-            //if (GuiBase.isCtrlDown()) System.out.printf("uploadChunkBlocks()\n");
-            this.uploadVertexBuffer(buffer, renderChunk.getBlocksVertexBufferByLayer(layer));
-            return Futures.<Object>immediateFuture(null);
-        }
-        else
-        {
-            ListenableFutureTask<Object> futureTask = ListenableFutureTask.<Object>create(new Runnable()
-            {
-                @Override
-                public void run()
-                {
-                    ChunkRenderDispatcherLitematica.this.uploadChunkBlocks(layer, buffer, renderChunk, chunkRenderData, distanceSq);
-                }
-            }, null);
-
-            synchronized (this.queueChunkUploads)
-            {
-                this.queueChunkUploads.add(new ChunkRenderDispatcherLitematica.PendingUpload(futureTask, distanceSq));
-                return futureTask;
-            }
-        }
+        return this.uploadOrQueueChunkBuffer(
+                buffer,
+                () -> renderChunk.getBlocksVertexBufferByLayer(layer),
+                () -> this.uploadChunkBlocks(layer, buffer, renderChunk, chunkRenderData, distanceSq),
+                distanceSq);
     }
 
     public ListenableFuture<Object> uploadChunkOverlay(final OverlayRenderType type, final BufferBuilder buffer,
             final ChunkRendererSchematicVbo renderChunk, final ChunkRenderDataSchematic compiledChunk, final double distanceSq)
     {
+        return this.uploadOrQueueChunkBuffer(
+                buffer,
+                () -> renderChunk.getOverlayVertexBuffer(type),
+                () -> this.uploadChunkOverlay(type, buffer, renderChunk, compiledChunk, distanceSq),
+                distanceSq);
+    }
+
+    private ListenableFuture<Object> uploadOrQueueChunkBuffer(
+            BufferBuilder buffer,
+            java.util.function.Supplier<VertexBuffer> targetSupplier,
+            Runnable deferredCall,
+            double distanceSq)
+    {
         if (MinecraftClient.getInstance().isOnThread())
         {
-            //if (GuiBase.isCtrlDown()) System.out.printf("uploadChunkOverlay()\n");
-            this.uploadVertexBuffer(buffer, renderChunk.getOverlayVertexBuffer(type));
+            this.uploadVertexBuffer(buffer, targetSupplier.get());
             return Futures.<Object>immediateFuture(null);
         }
-        else
-        {
-            ListenableFutureTask<Object> futureTask = ListenableFutureTask.<Object>create(new Runnable()
-            {
-                @Override
-                public void run()
-                {
-                    ChunkRenderDispatcherLitematica.this.uploadChunkOverlay(type, buffer, renderChunk, compiledChunk, distanceSq);
-                }
-            }, null);
 
-            synchronized (this.queueChunkUploads)
-            {
-                this.queueChunkUploads.add(new ChunkRenderDispatcherLitematica.PendingUpload(futureTask, distanceSq));
-                return futureTask;
-            }
+        ListenableFutureTask<Object> futureTask = ListenableFutureTask.<Object>create(deferredCall, null);
+
+        synchronized (this.queueChunkUploads)
+        {
+            this.queueChunkUploads.add(new ChunkRenderDispatcherLitematica.PendingUpload(futureTask, distanceSq));
+            return futureTask;
         }
     }
 

@@ -192,12 +192,32 @@ class StorageScopeStateTest
         joinAndRecordPending(state, connection, "lobby", "/millennium");
 
         // Ordinary dimension change must not promote or keep pending command lingering
-        state.onWorldLoadPost(true, conn -> true, "lobby", true, false);
-        assertEquals("lobby", state.getActiveScope(true, false));
-        assertFalse(state.isKeepingScopeDuringTransfer());
+        assertWorldLoadScopeAndPending(state, true, true, "lobby", "lobby", false);
 
         // Subsequent seamless portal join without a new command must NOT consume the stale /millennium
         assertJoinScope(state, connection, "lobby", "lobby");
+    }
+
+    private static void assertWorldLoadScopeAndPending(
+            StorageScopeState state,
+            boolean dimChange,
+            boolean connectionOpen,
+            String initialScope,
+            String expectedScope,
+            boolean expectedKeeping)
+    {
+        state.onWorldLoadPost(dimChange, connectionOpen, initialScope, true, false);
+        assertEquals(expectedScope, state.getActiveScope(true, false));
+        assertEquals(expectedKeeping, state.isKeepingScopeDuringTransfer());
+    }
+
+    private static void saveIfAllowed(boolean[] canSave, java.util.Map<String, String> disk, StorageScopeState state, String loadedValue)
+    {
+        if (canSave[0])
+        {
+            disk.put(state.getActiveScope(true, false), loadedValue);
+            canSave[0] = false;
+        }
     }
 
     @Test
@@ -320,13 +340,8 @@ class StorageScopeStateTest
         Object connection = new Object();
 
         joinAndRecordPending(state, connection, "lobby", "/millennium");
-        state.onWorldLoadPost(false, true, "lobby", true, false);
-        assertEquals("lobby", state.getActiveScope(true, false));
-        assertTrue(state.isKeepingScopeDuringTransfer());
-
-        state.onWorldLoadPost(false, false, "lobby", true, false);
-        assertNull(state.getActiveScope(true, false));
-        assertFalse(state.isKeepingScopeDuringTransfer());
+        assertWorldLoadScopeAndPending(state, false, true, "lobby", "lobby", true);
+        assertWorldLoadScopeAndPending(state, false, false, "lobby", null, false);
 
         joinAndRecordPending(state, connection, "lobby", "/millennium");
         clock.addAndGet(StorageScopeState.PENDING_SCOPE_TTL_NANOS);
@@ -380,20 +395,12 @@ class StorageScopeStateTest
 
         // MixinClientPlayNetworkHandler.onGameJoin sequence:
         // 1) DataManager.save() writes under Backend A and sets canSave = false
-        if (canSave[0])
-        {
-            disk.put(state.getActiveScope(true, false), loadedData[0]);
-            canSave[0] = false;
-        }
+        saveIfAllowed(canSave, disk, state, loadedData[0]);
         // 2) onPreGameJoin switches activeScope to Backend B
         assertJoinScope(state, connection, "backend_b", "backend_b");
 
         // 3) MaFgLib's subsequent onWorldLoadPre calls DataManager.save(), which is a no-op because canSave == false
-        if (canSave[0])
-        {
-            disk.put(state.getActiveScope(true, false), loadedData[0]);
-            canSave[0] = false;
-        }
+        saveIfAllowed(canSave, disk, state, loadedData[0]);
 
         // Verify Backend A saved cleanly and Backend B was NOT overwritten with Backend A's data
         assertEquals("placement-A-updated", disk.get("backend_a"));

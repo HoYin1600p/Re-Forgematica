@@ -19,11 +19,10 @@ public class SchematicWorldRefresher implements IRangeChangeListener
     @Override
     public void updateAll()
     {
-        WorldSchematic world = SchematicWorldHandler.getSchematicWorld();
+        WorldSchematic world = this.prepareRangeRefresh();
 
-        if (world != null && this.mc.world != null)
+        if (world != null)
         {
-            DataManager.getSchematicPlacementManager().setVisibleSubChunksNeedsUpdate();
             final int minY = world.getBottomY();
             final int maxY = world.getTopY() - 1;
             this.updateBetweenY(minY, maxY);
@@ -50,7 +49,7 @@ public class SchematicWorldRefresher implements IRangeChangeListener
                 ChunkPos pos = chunk.getPos();
 
                 // Only mark chunks that are actually rendered (if the schematic world contains more chunks)
-                if (chunk.isEmpty() == false && WorldUtils.isClientChunkLoaded(this.mc.world, pos.x, pos.z))
+                if (this.isRenderableChunk(chunk))
                 {
                     world.scheduleChunkRenders((pos.x << 4)     , minY, (pos.z << 4)     ,
                                                (pos.x << 4) + 15, maxY, (pos.z << 4) + 15);
@@ -63,6 +62,12 @@ public class SchematicWorldRefresher implements IRangeChangeListener
     public void updateBetweenZ(int minZ, int maxZ)
     {
         this.updateBetweenAxis(minZ, maxZ, false);
+    }
+
+    private boolean isRenderableChunk(ChunkSchematic chunk)
+    {
+        ChunkPos pos = chunk.getPos();
+        return chunk.isEmpty() == false && WorldUtils.isClientChunkLoaded(this.mc.world, pos.x, pos.z);
     }
 
     private WorldSchematic prepareRangeRefresh()
@@ -101,8 +106,7 @@ public class SchematicWorldRefresher implements IRangeChangeListener
             int axisChunk = xAxis ? pos.x : pos.z;
 
             // Only mark chunks that are actually rendered (if the schematic world contains more chunks)
-            if (axisChunk >= chunkMin && axisChunk <= chunkMax && chunk.isEmpty() == false &&
-                WorldUtils.isClientChunkLoaded(this.mc.world, pos.x, pos.z))
+            if (axisChunk >= chunkMin && axisChunk <= chunkMax && this.isRenderableChunk(chunk))
             {
                 int start = Math.max(axisChunk << 4, blockMin);
                 int end = Math.min((axisChunk << 4) + 15, blockMax);

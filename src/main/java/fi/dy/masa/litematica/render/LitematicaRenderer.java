@@ -164,9 +164,12 @@ public class LitematicaRenderer
         return (worldRenderer != null && camera != null && worldRenderer.hasWorld()) ? camera : null;
     }
 
-    private void piecewiseRenderBlockLayer(String profilerName, RenderLayer layer, MatrixStack matrices, Matrix4f projMatrix)
+    private void renderPiecewiseIfReady(
+            String profilerName,
+            boolean requireFrustum,
+            java.util.function.BiConsumer<WorldRendererSchematic, Camera> action)
     {
-        if (this.renderPiecewiseBlocks && this.mc != null && this.mc.world != null)
+        if (this.renderPiecewiseBlocks && this.mc != null && this.mc.world != null && (requireFrustum == false || this.frustum != null))
         {
             WorldRendererSchematic worldRenderer = this.getWorldRenderer();
             Camera camera = this.getReadyCamera(worldRenderer);
@@ -177,7 +180,15 @@ public class LitematicaRenderer
             }
 
             this.mc.getProfiler().push(profilerName);
+            action.accept(worldRenderer, camera);
+            this.mc.getProfiler().pop();
+        }
+    }
 
+    private void piecewiseRenderBlockLayer(String profilerName, RenderLayer layer, MatrixStack matrices, Matrix4f projMatrix)
+    {
+        this.renderPiecewiseIfReady(profilerName, false, (worldRenderer, camera) ->
+        {
             if (this.renderCollidingSchematicBlocks)
             {
                 RenderSystem.enablePolygonOffset();
@@ -191,9 +202,7 @@ public class LitematicaRenderer
                 RenderSystem.polygonOffset(0f, 0f);
                 RenderSystem.disablePolygonOffset();
             }
-
-            this.mc.getProfiler().pop();
-        }
+        });
     }
 
     public void piecewiseRenderSolid(MatrixStack matrices, Matrix4f projMatrix)
@@ -244,22 +253,8 @@ public class LitematicaRenderer
 
     public void piecewiseRenderEntities(MatrixStack matrices, float partialTicks)
     {
-        if (this.renderPiecewiseBlocks && this.mc != null && this.mc.world != null && this.frustum != null)
-        {
-            WorldRendererSchematic worldRenderer = this.getWorldRenderer();
-            Camera camera = this.getReadyCamera(worldRenderer);
-
-            if (camera == null)
-            {
-                return;
-            }
-
-            this.mc.getProfiler().push("litematica_entities");
-
-            worldRenderer.renderEntities(camera, this.frustum, matrices, partialTicks);
-
-            this.mc.getProfiler().pop();
-        }
+        this.renderPiecewiseIfReady("litematica_entities", true,
+                (worldRenderer, camera) -> worldRenderer.renderEntities(camera, this.frustum, matrices, partialTicks));
     }
 
     @Nullable

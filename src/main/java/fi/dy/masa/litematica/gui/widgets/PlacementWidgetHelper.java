@@ -11,13 +11,26 @@ import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Vec3i;
 
 import java.io.File;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.function.BiConsumer;
+import java.util.function.IntPredicate;
 
 /**
  * Shared rendering and tooltip helpers for placement and sub-region list entry widgets.
  */
 final class PlacementWidgetHelper
 {
+    interface WidgetButtonLabel
+    {
+        String getTranslationKey();
+
+        default String getDisplayName()
+        {
+            return StringUtils.translate(this.getTranslationKey());
+        }
+    }
+
     private PlacementWidgetHelper()
     {
     }
@@ -119,5 +132,94 @@ final class PlacementWidgetHelper
     static String formatEnabledName(String name, boolean enabled)
     {
         return (enabled ? GuiBase.TXT_GREEN : GuiBase.TXT_RED) + name;
+    }
+
+    static void drawPlacementRowCore(
+            WidgetListBase<?, ?> parent,
+            LitematicaSchematic schematic,
+            int x,
+            int y,
+            int width,
+            int height,
+            float zLevel,
+            boolean highlighted,
+            boolean isOdd,
+            boolean drawOutline,
+            Runnable drawName)
+    {
+        RenderUtils.color(1f, 1f, 1f, 1f);
+        drawEntryBackground(x, y, width, height, highlighted, isOdd, drawOutline);
+        drawSchematicEntryLabelAndIcon(parent, schematic, x, y, zLevel, "", false, drawName);
+    }
+
+    static void drawPlacementStatusIcons(
+            boolean modified,
+            int modifiedRightOffset,
+            boolean locked,
+            int lockedRightOffset,
+            int buttonsStartX,
+            int y,
+            float zLevel)
+    {
+        if (modified)
+        {
+            Icons.NOTICE_EXCLAMATION_11.renderAt(buttonsStartX - modifiedRightOffset, y + 6, zLevel, false, false);
+        }
+
+        if (locked)
+        {
+            Icons.LOCK_LOCKED.renderAt(buttonsStartX - lockedRightOffset, y + 6, zLevel, false, false);
+        }
+    }
+
+    static void drawPlacementRowTooltip(
+            int mouseX,
+            int mouseY,
+            int x,
+            int y,
+            int buttonsStartX,
+            int height,
+            int hoverOffset,
+            LitematicaSchematic schematic,
+            BlockPos origin,
+            List<String> extraLines,
+            MatrixStack matrixStack)
+    {
+        if (GuiBase.isMouseOver(mouseX, mouseY, x, y, buttonsStartX - hoverOffset, height))
+        {
+            List<String> text = new ArrayList<>();
+            addCommonTooltipLines(text, schematic, origin);
+            text.addAll(extraLines);
+            RenderUtils.drawHoverText(mouseX, mouseY, text, matrixStack);
+        }
+    }
+
+    static boolean handleSortableHeaderClick(
+            boolean superHandled,
+            boolean isHeader,
+            int column,
+            IntPredicate applySort,
+            Runnable refreshEntries)
+    {
+        if (superHandled)
+        {
+            return true;
+        }
+
+        if (isHeader == false || applySort.test(column) == false)
+        {
+            return false;
+        }
+
+        refreshEntries.run();
+        return true;
+    }
+
+    static void drawTableColumnHeaders(int[] xs, String[] headers, BiConsumer<Integer, String> drawAtX)
+    {
+        for (int i = 0; i < headers.length; ++i)
+        {
+            drawAtX.accept(xs[i], headers[i]);
+        }
     }
 }

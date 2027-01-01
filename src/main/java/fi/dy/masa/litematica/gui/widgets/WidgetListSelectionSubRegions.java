@@ -2,18 +2,14 @@ package fi.dy.masa.litematica.gui.widgets;
 
 import com.google.common.collect.ImmutableList;
 import fi.dy.masa.litematica.gui.GuiAreaSelectionEditorNormal;
-import fi.dy.masa.litematica.gui.Icons;
 import fi.dy.masa.litematica.selection.AreaSelection;
-import fi.dy.masa.malilib.gui.LeftRight;
-import fi.dy.masa.malilib.gui.widgets.WidgetListBase;
-import fi.dy.masa.malilib.gui.widgets.WidgetSearchBar;
 import fi.dy.masa.malilib.util.AlphaNumComparator.AlphaNumStringComparator;
 
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.List;
 
-public class WidgetListSelectionSubRegions extends WidgetListBase<String, WidgetSelectionSubRegion>
+public class WidgetListSelectionSubRegions extends WidgetListSearchBase<String, WidgetSelectionSubRegion>
 {
     private final GuiAreaSelectionEditorNormal gui;
     private final AreaSelection selection;
@@ -21,14 +17,10 @@ public class WidgetListSelectionSubRegions extends WidgetListBase<String, Widget
     public WidgetListSelectionSubRegions(int x, int y, int width, int height,
             AreaSelection selection, GuiAreaSelectionEditorNormal gui)
     {
-        super(x, y, width, height, gui);
+        super(x, y, width, height, gui, true);
 
         this.gui = gui;
         this.selection = selection;
-        this.browserEntryHeight = 22;
-        this.widgetSearchBar = PlacementWidgetHelper.createDefaultSearchBar(x, y, width);
-        this.browserEntriesOffsetY = this.widgetSearchBar.getHeight() + 3;
-        this.shouldSortList = true;
     }
 
     public GuiAreaSelectionEditorNormal getEditorGui()

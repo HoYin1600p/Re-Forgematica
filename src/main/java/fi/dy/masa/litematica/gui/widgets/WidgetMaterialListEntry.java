@@ -141,40 +141,33 @@ public class WidgetMaterialListEntry extends WidgetListEntrySortable<MaterialLis
     @Override
     protected boolean onMouseClickedImpl(int mouseX, int mouseY, int mouseButton)
     {
-        if (super.onMouseClickedImpl(mouseX, mouseY, mouseButton))
-        {
-            return true;
-        }
+        return PlacementWidgetHelper.handleSortableHeaderClick(
+                super.onMouseClickedImpl(mouseX, mouseY, mouseButton),
+                this.entry == null,
+                this.getMouseOverColumn(mouseX, mouseY),
+                this::applySortForColumn,
+                this.listWidget::refreshEntries);
+    }
 
-        if (this.entry != null)
-        {
-            return false;
-        }
-
-        int column = this.getMouseOverColumn(mouseX, mouseY);
-
+    private boolean applySortForColumn(int column)
+    {
         switch (column)
         {
             case 0:
                 this.materialList.setSortCriteria(SortCriteria.NAME);
-                break;
+                return true;
             case 1:
                 this.materialList.setSortCriteria(SortCriteria.COUNT_TOTAL);
-                break;
+                return true;
             case 2:
                 this.materialList.setSortCriteria(SortCriteria.COUNT_MISSING);
-                break;
+                return true;
             case 3:
                 this.materialList.setSortCriteria(SortCriteria.COUNT_AVAILABLE);
-                break;
+                return true;
             default:
                 return false;
         }
-
-        // Re-create the widgets
-        this.listWidget.refreshEntries();
-
-        return true;
     }
 
     @Override
@@ -194,10 +187,11 @@ public class WidgetMaterialListEntry extends WidgetListEntrySortable<MaterialLis
         {
             if (this.listWidget.getSearchBarWidget().isSearchOpen() == false)
             {
-                this.drawString(x1, y, color, this.header1, matrixStack);
-                this.drawString(x2, y, color, this.header2, matrixStack);
-                this.drawString(x3, y, color, this.header3, matrixStack);
-                this.drawString(x4, y, color, this.header4, matrixStack);
+                int headerY = y;
+                PlacementWidgetHelper.drawTableColumnHeaders(
+                        new int[] { x1, x2, x3, x4 },
+                        new String[] { this.header1, this.header2, this.header3, this.header4 },
+                        (colX, text) -> this.drawString(colX, headerY, 0xFFFFFFFF, text, matrixStack));
 
                 this.renderColumnHeader(mouseX, mouseY, Icons.ARROW_DOWN, Icons.ARROW_UP);
             }
@@ -366,7 +360,7 @@ public class WidgetMaterialListEntry extends WidgetListEntrySortable<MaterialLis
             }
         }
 
-        public enum ButtonType
+        public enum ButtonType implements PlacementWidgetHelper.WidgetButtonLabel
         {
             IGNORE  ("litematica.gui.button.material_list.ignore");
 
@@ -377,9 +371,10 @@ public class WidgetMaterialListEntry extends WidgetListEntrySortable<MaterialLis
                 this.translationKey = translationKey;
             }
 
-            public String getDisplayName()
+            @Override
+            public String getTranslationKey()
             {
-                return StringUtils.translate(this.translationKey);
+                return this.translationKey;
             }
         }
     }

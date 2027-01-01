@@ -290,16 +290,9 @@ public class OverlayRenderer
 
         Color4f sideColor;
 
-        if (boxType == BoxType.PLACEMENT_SELECTED)
+        if (boxType == BoxType.PLACEMENT_SELECTED || boxType == BoxType.PLACEMENT_UNSELECTED)
         {
-            color1 = this.colorBoxPlacementSelected;
-            color2 = color1;
-            float alpha = (float) Configs.Visuals.PLACEMENT_BOX_SIDE_ALPHA.getDoubleValue();
-            sideColor = new Color4f(color1.r, color1.g, color1.b, alpha);
-        }
-        else if (boxType == BoxType.PLACEMENT_UNSELECTED)
-        {
-            color1 = placement.getBoxesBBColor();
+            color1 = boxType == BoxType.PLACEMENT_SELECTED ? this.colorBoxPlacementSelected : placement.getBoxesBBColor();
             color2 = color1;
             float alpha = (float) Configs.Visuals.PLACEMENT_BOX_SIDE_ALPHA.getDoubleValue();
             sideColor = new Color4f(color1.r, color1.g, color1.b, alpha);
@@ -636,19 +629,32 @@ public class OverlayRenderer
         }
     }
 
+    private void renderAtOverlayPosition(
+            int width,
+            int height,
+            BlockInfoAlignment align,
+            int offY,
+            int invHeight,
+            MinecraftClient mc,
+            java.util.function.BiConsumer<Integer, Integer> renderFn)
+    {
+        this.getOverlayPosition(align, width, height, offY, invHeight, mc);
+        renderFn.accept(this.blockInfoX, this.blockInfoY);
+    }
+
     private void renderPositionedBlockMismatch(
             BlockMismatchInfo info, BlockInfoAlignment align, int offY, int invHeight, MinecraftClient mc, MatrixStack matrixStack)
     {
-        this.getOverlayPosition(align, info.getTotalWidth(), info.getTotalHeight(), offY, invHeight, mc);
-        info.render(this.blockInfoX, this.blockInfoY, mc, matrixStack);
+        this.renderAtOverlayPosition(info.getTotalWidth(), info.getTotalHeight(), align, offY, invHeight, mc,
+                (x, y) -> info.render(x, y, mc, matrixStack));
     }
 
     private void renderPositionedBlockInfo(
             BlockState state, String titleKey, BlockInfoAlignment align, int offY, int invHeight, MinecraftClient mc, MatrixStack matrixStack)
     {
         BlockInfo info = new BlockInfo(state, titleKey);
-        this.getOverlayPosition(align, info.getTotalWidth(), info.getTotalHeight(), offY, invHeight, mc);
-        info.render(this.blockInfoX, this.blockInfoY, mc, matrixStack);
+        this.renderAtOverlayPosition(info.getTotalWidth(), info.getTotalHeight(), align, offY, invHeight, mc,
+                (x, y) -> info.render(x, y, mc, matrixStack));
     }
 
     protected void getOverlayPosition(BlockInfoAlignment align, int width, int height, int offY, int invHeight, MinecraftClient mc)

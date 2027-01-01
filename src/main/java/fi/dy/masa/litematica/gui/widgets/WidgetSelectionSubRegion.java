@@ -88,17 +88,8 @@ public class WidgetSelectionSubRegion extends WidgetListEntryBase<String>
             BlockPos pos1 = this.box.getPos1();
             BlockPos pos2 = this.box.getPos2();
 
-            if (pos1 != null)
-            {
-                String str = StringUtils.translate("litematica.gui.label.area_editor.pos1");
-                text.add(String.format("%s: x: %d, y: %d, z: %d", str, pos1.getX(), pos1.getY(), pos1.getZ()));
-            }
-
-            if (pos2 != null)
-            {
-                String str = StringUtils.translate("litematica.gui.label.area_editor.pos2");
-                text.add(String.format("%s: x: %d, y: %d, z: %d", str, pos2.getX(), pos2.getY(), pos2.getZ()));
-            }
+            addPosLine(text, "litematica.gui.label.area_editor.pos1", pos1);
+            addPosLine(text, "litematica.gui.label.area_editor.pos2", pos2);
 
             if (pos1 != null && pos2 != null)
             {
@@ -109,6 +100,15 @@ public class WidgetSelectionSubRegion extends WidgetListEntryBase<String>
         }
 
         PlacementWidgetHelper.drawRowHoverIfOver(mouseX, mouseY, this.x, this.y, this.buttonsStartX, this.height, 12, text, matrixStack);
+    }
+
+    private static void addPosLine(List<String> text, String translationKey, @javax.annotation.Nullable BlockPos pos)
+    {
+        if (pos != null)
+        {
+            String str = StringUtils.translate(translationKey);
+            text.add(String.format("%s: x: %d, y: %d, z: %d", str, pos.getX(), pos.getY(), pos.getZ()));
+        }
     }
 
     private static class ButtonListener implements IButtonActionListener
@@ -145,7 +145,7 @@ public class WidgetSelectionSubRegion extends WidgetListEntryBase<String>
             }
         }
 
-        public enum ButtonType
+        public enum ButtonType implements PlacementWidgetHelper.WidgetButtonLabel
         {
             RENAME          ("litematica.gui.button.rename"),
             CONFIGURE       ("litematica.gui.button.configure"),
@@ -158,9 +158,10 @@ public class WidgetSelectionSubRegion extends WidgetListEntryBase<String>
                 this.labelKey = labelKey;
             }
 
-            public String getDisplayName()
+            @Override
+            public String getTranslationKey()
             {
-                return StringUtils.translate(this.labelKey);
+                return this.labelKey;
             }
         }
     }

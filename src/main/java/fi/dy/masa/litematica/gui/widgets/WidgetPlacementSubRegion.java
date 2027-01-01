@@ -80,23 +80,18 @@ public class WidgetPlacementSubRegion extends WidgetListEntryBase<SubRegionPlace
     @Override
     public void render(int mouseX, int mouseY, boolean selected, MatrixStack matrixStack)
     {
-        RenderUtils.color(1f, 1f, 1f, 1f);
-
         boolean placementSelected = this.schematicPlacement.getSelectedSubRegionPlacement() == this.placement;
         boolean highlighted = selected || placementSelected || this.isMouseOver(mouseX, mouseY);
-        PlacementWidgetHelper.drawEntryBackground(this.x, this.y, this.width, this.height, highlighted, this.isOdd, placementSelected);
-
         String formattedName = PlacementWidgetHelper.formatEnabledName(this.placement.getName(), this.placement.isEnabled());
-        PlacementWidgetHelper.drawSchematicEntryLabelAndIcon(
-                this.parent, this.schematicPlacement.getSchematic(), this.x, this.y, this.zLevel,
-                this.placement.getName(), this.placement.isEnabled(),
-                () -> this.drawString(this.x + 20, this.y + 7, 0xFFFFFFFF, formattedName, matrixStack));
 
-        if (this.placement.isRegionPlacementModifiedFromDefault())
-        {
-            Icons icon = Icons.NOTICE_EXCLAMATION_11;
-            icon.renderAt(this.buttonsStartX - icon.getWidth() - 2, this.y + 6, this.zLevel, false, false);
-        }
+        PlacementWidgetHelper.drawPlacementRowCore(
+                this.parent, this.schematicPlacement.getSchematic(), this.x, this.y, this.width, this.height, this.zLevel,
+                highlighted, this.isOdd, placementSelected,
+                () -> this.drawString(this.x + 20, this.y + 7, 0xFFFFFFFF, formattedName, matrixStack));
+        PlacementWidgetHelper.drawPlacementStatusIcons(
+                this.placement.isRegionPlacementModifiedFromDefault(), Icons.NOTICE_EXCLAMATION_11.getWidth() + 2,
+                false, 0,
+                this.buttonsStartX, this.y, this.zLevel);
 
         super.render(mouseX, mouseY, placementSelected, matrixStack);
     }
@@ -111,21 +106,17 @@ public class WidgetPlacementSubRegion extends WidgetListEntryBase<SubRegionPlace
         {
             PlacementWidgetHelper.drawIconHover(mouseX, mouseY, "litematica.hud.schematic_placement.hover_info.placement_sub_region_modified", matrixStack);
         }
-        else if (GuiBase.isMouseOver(mouseX, mouseY, this.x, this.y, this.buttonsStartX - 14, this.height))
+        else
         {
-            List<String> text = new ArrayList<>();
             BlockPos o = PositionUtils.getTransformedBlockPos(this.placement.getPos(), this.schematicPlacement.getMirror(), this.schematicPlacement.getRotation());
             o = o.add(this.schematicPlacement.getOrigin());
-            PlacementWidgetHelper.addCommonTooltipLines(text, schematic, o);
-
             Vec3i size = schematic.getAreaSize(this.placement.getName());
-
-            if (size != null)
-            {
-                text.add(StringUtils.translate("litematica.gui.label.placement_sub.region_size", PlacementWidgetHelper.formatSize(size)));
-            }
-
-            RenderUtils.drawHoverText(mouseX, mouseY, text, matrixStack);
+            List<String> extra = size != null
+                    ? List.of(StringUtils.translate("litematica.gui.label.placement_sub.region_size", PlacementWidgetHelper.formatSize(size)))
+                    : List.of();
+            PlacementWidgetHelper.drawPlacementRowTooltip(
+                    mouseX, mouseY, this.x, this.y, this.buttonsStartX, this.height, 14,
+                    schematic, o, extra, matrixStack);
         }
     }
 
