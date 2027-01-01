@@ -1,13 +1,16 @@
 package fi.dy.masa.litematica.gui;
 
 import fi.dy.masa.litematica.gui.GuiMainMenu.ButtonListenerChangeMenu;
+import fi.dy.masa.malilib.gui.Message.MessageType;
 import fi.dy.masa.malilib.gui.button.ButtonBase;
 import fi.dy.masa.malilib.gui.button.ButtonGeneric;
 import fi.dy.masa.malilib.gui.button.IButtonActionListener;
+import fi.dy.masa.malilib.gui.widgets.WidgetFileBrowserBase.DirectoryEntry;
 import fi.dy.masa.malilib.util.StringUtils;
 import net.minecraft.client.gui.screen.Screen;
 
 import javax.annotation.Nullable;
+import java.io.File;
 import java.util.function.BiFunction;
 import java.util.function.ToIntFunction;
 
@@ -74,5 +77,25 @@ final class GuiNavigationHelper
 
         addButton.apply(button, listener);
         return button.getWidth() + 2;
+    }
+
+    @Nullable
+    static DirectoryEntry validateReadableFileEntry(GuiSchematicBrowserBase gui, @Nullable DirectoryEntry entry)
+    {
+        if (entry == null)
+        {
+            gui.addMessage(MessageType.ERROR, "litematica.error.schematic_load.no_schematic_selected");
+            return null;
+        }
+
+        File file = entry.getFullPath();
+
+        if (file.exists() == false || file.isFile() == false || file.canRead() == false)
+        {
+            gui.addMessage(MessageType.ERROR, "litematica.error.schematic_load.cant_read_file", file.getName());
+            return null;
+        }
+
+        return entry;
     }
 }

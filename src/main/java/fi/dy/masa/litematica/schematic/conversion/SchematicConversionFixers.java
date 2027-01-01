@@ -28,7 +28,35 @@ public class SchematicConversionFixers
                           .with(RedstoneWireBlock.WIRE_CONNECTION_SOUTH, WireConnection.SIDE)
                           .with(RedstoneWireBlock.WIRE_CONNECTION_WEST, WireConnection.SIDE);
 
-    public static final IStateFixer FIXER_BANNER = (reader, state, pos) -> {
+    private static final Block[] BANNER_BLOCKS = new Block[] {
+        Blocks.WHITE_BANNER, Blocks.ORANGE_BANNER, Blocks.MAGENTA_BANNER, Blocks.LIGHT_BLUE_BANNER,
+        Blocks.YELLOW_BANNER, Blocks.LIME_BANNER, Blocks.PINK_BANNER, Blocks.GRAY_BANNER,
+        Blocks.LIGHT_GRAY_BANNER, Blocks.CYAN_BANNER, Blocks.PURPLE_BANNER, Blocks.BLUE_BANNER,
+        Blocks.BROWN_BANNER, Blocks.GREEN_BANNER, Blocks.RED_BANNER, Blocks.BLACK_BANNER
+    };
+    private static final Block[] WALL_BANNER_BLOCKS = new Block[] {
+        Blocks.WHITE_WALL_BANNER, Blocks.ORANGE_WALL_BANNER, Blocks.MAGENTA_WALL_BANNER, Blocks.LIGHT_BLUE_WALL_BANNER,
+        Blocks.YELLOW_WALL_BANNER, Blocks.LIME_WALL_BANNER, Blocks.PINK_WALL_BANNER, Blocks.GRAY_WALL_BANNER,
+        Blocks.LIGHT_GRAY_WALL_BANNER, Blocks.CYAN_WALL_BANNER, Blocks.PURPLE_WALL_BANNER, Blocks.BLUE_WALL_BANNER,
+        Blocks.BROWN_WALL_BANNER, Blocks.GREEN_WALL_BANNER, Blocks.RED_WALL_BANNER, Blocks.BLACK_WALL_BANNER
+    };
+    private static final Block[] BED_BLOCKS = new Block[] {
+        Blocks.WHITE_BED, Blocks.ORANGE_BED, Blocks.MAGENTA_BED, Blocks.LIGHT_BLUE_BED,
+        Blocks.YELLOW_BED, Blocks.LIME_BED, Blocks.PINK_BED, Blocks.GRAY_BED,
+        Blocks.LIGHT_GRAY_BED, Blocks.CYAN_BED, Blocks.PURPLE_BED, Blocks.BLUE_BED,
+        Blocks.BROWN_BED, Blocks.GREEN_BED, Blocks.RED_BED, Blocks.BLACK_BED
+    };
+    private static final Block[] SKULL_BLOCKS = new Block[] {
+        Blocks.SKELETON_SKULL, Blocks.WITHER_SKELETON_SKULL, Blocks.PLAYER_HEAD,
+        Blocks.ZOMBIE_HEAD, Blocks.CREEPER_HEAD, Blocks.DRAGON_HEAD
+    };
+    private static final Block[] WALL_SKULL_BLOCKS = new Block[] {
+        Blocks.SKELETON_WALL_SKULL, Blocks.WITHER_SKELETON_WALL_SKULL, Blocks.PLAYER_WALL_HEAD,
+        Blocks.ZOMBIE_WALL_HEAD, Blocks.CREEPER_WALL_HEAD, Blocks.DRAGON_WALL_HEAD
+    };
+
+    private static BlockState fixBannerState(IBlockReaderWithData reader, BlockState state, BlockPos pos, boolean wall)
+    {
         NbtCompound tag = reader.getBlockEntityData(pos);
 
         if (tag != null)
@@ -38,73 +66,67 @@ public class SchematicConversionFixers
 
             if (colorOrig != colorFromData)
             {
-                Integer rotation = state.get(BannerBlock.ROTATION);
-
-                switch (colorFromData)
-                {
-                    case WHITE:         state = Blocks.WHITE_BANNER.getDefaultState();      break;
-                    case ORANGE:        state = Blocks.ORANGE_BANNER.getDefaultState();     break;
-                    case MAGENTA:       state = Blocks.MAGENTA_BANNER.getDefaultState();    break;
-                    case LIGHT_BLUE:    state = Blocks.LIGHT_BLUE_BANNER.getDefaultState(); break;
-                    case YELLOW:        state = Blocks.YELLOW_BANNER.getDefaultState();     break;
-                    case LIME:          state = Blocks.LIME_BANNER.getDefaultState();       break;
-                    case PINK:          state = Blocks.PINK_BANNER.getDefaultState();       break;
-                    case GRAY:          state = Blocks.GRAY_BANNER.getDefaultState();       break;
-                    case LIGHT_GRAY:    state = Blocks.LIGHT_GRAY_BANNER.getDefaultState(); break;
-                    case CYAN:          state = Blocks.CYAN_BANNER.getDefaultState();       break;
-                    case PURPLE:        state = Blocks.PURPLE_BANNER.getDefaultState();     break;
-                    case BLUE:          state = Blocks.BLUE_BANNER.getDefaultState();       break;
-                    case BROWN:         state = Blocks.BROWN_BANNER.getDefaultState();      break;
-                    case GREEN:         state = Blocks.GREEN_BANNER.getDefaultState();      break;
-                    case RED:           state = Blocks.RED_BANNER.getDefaultState();        break;
-                    case BLACK:         state = Blocks.BLACK_BANNER.getDefaultState();      break;
-                }
-
-                state = state.with(BannerBlock.ROTATION, rotation);
+                Block[] table = wall ? WALL_BANNER_BLOCKS : BANNER_BLOCKS;
+                BlockState next = table[colorFromData.getId()].getDefaultState();
+                return wall
+                        ? next.with(WallBannerBlock.FACING, state.get(WallBannerBlock.FACING))
+                        : next.with(BannerBlock.ROTATION, state.get(BannerBlock.ROTATION));
             }
         }
 
         return state;
-    };
+    }
 
-    public static final IStateFixer FIXER_BANNER_WALL = (reader, state, pos) -> {
+    private static BlockState fixSkullState(IBlockReaderWithData reader, BlockState state, BlockPos pos, boolean wall)
+    {
         NbtCompound tag = reader.getBlockEntityData(pos);
 
         if (tag != null)
         {
-            DyeColor colorOrig = ((AbstractBannerBlock) state.getBlock()).getColor();
-            DyeColor colorFromData = DyeColor.byId(15 - tag.getInt("Base"));
+            int id = MathHelper.clamp(tag.getByte("SkullType"), 0, 5);
+            // ;_; >_> <_<
+            if (id == 2) { id = 3; } else if (id == 3) { id = 2; }
 
-            if (colorOrig != colorFromData)
+            SkullBlock.SkullType typeOrig = ((AbstractSkullBlock) state.getBlock()).getSkullType();
+            SkullBlock.Type typeFromData = SkullBlock.Type.values()[id];
+
+            if (typeOrig != typeFromData)
             {
-                Direction facing = state.get(WallBannerBlock.FACING);
+                Block[] table = wall ? WALL_SKULL_BLOCKS : SKULL_BLOCKS;
+                BlockState next = table[typeFromData.ordinal()].getDefaultState();
+                state = wall
+                        ? next.with(WallSkullBlock.FACING, state.get(WallSkullBlock.FACING))
+                        : next;
+            }
 
-                switch (colorFromData)
-                {
-                    case WHITE:         state = Blocks.WHITE_WALL_BANNER.getDefaultState();      break;
-                    case ORANGE:        state = Blocks.ORANGE_WALL_BANNER.getDefaultState();     break;
-                    case MAGENTA:       state = Blocks.MAGENTA_WALL_BANNER.getDefaultState();    break;
-                    case LIGHT_BLUE:    state = Blocks.LIGHT_BLUE_WALL_BANNER.getDefaultState(); break;
-                    case YELLOW:        state = Blocks.YELLOW_WALL_BANNER.getDefaultState();     break;
-                    case LIME:          state = Blocks.LIME_WALL_BANNER.getDefaultState();       break;
-                    case PINK:          state = Blocks.PINK_WALL_BANNER.getDefaultState();       break;
-                    case GRAY:          state = Blocks.GRAY_WALL_BANNER.getDefaultState();       break;
-                    case LIGHT_GRAY:    state = Blocks.LIGHT_GRAY_WALL_BANNER.getDefaultState(); break;
-                    case CYAN:          state = Blocks.CYAN_WALL_BANNER.getDefaultState();       break;
-                    case PURPLE:        state = Blocks.PURPLE_WALL_BANNER.getDefaultState();     break;
-                    case BLUE:          state = Blocks.BLUE_WALL_BANNER.getDefaultState();       break;
-                    case BROWN:         state = Blocks.BROWN_WALL_BANNER.getDefaultState();      break;
-                    case GREEN:         state = Blocks.GREEN_WALL_BANNER.getDefaultState();      break;
-                    case RED:           state = Blocks.RED_WALL_BANNER.getDefaultState();        break;
-                    case BLACK:         state = Blocks.BLACK_WALL_BANNER.getDefaultState();      break;
-                }
-
-                state = state.with(WallBannerBlock.FACING, facing);
+            if (wall == false)
+            {
+                state = state.with(BannerBlock.ROTATION, MathHelper.clamp(tag.getByte("Rot"), 0, 15));
             }
         }
 
         return state;
-    };
+    }
+
+    private static BlockState fixHorizontalConnections(
+            IBlockReaderWithData reader,
+            BlockState state,
+            BlockPos pos,
+            java.util.function.BiPredicate<BlockState, Direction> canConnect)
+    {
+        for (Direction side : fi.dy.masa.malilib.util.PositionUtils.HORIZONTAL_DIRECTIONS)
+        {
+            BlockPos posAdj = pos.offset(side);
+            BlockState stateAdj = reader.getBlockState(posAdj);
+            state = state.with(HORIZONTAL_CONNECTING_BLOCK_PROPS[side.getId()], canConnect.test(stateAdj, side.getOpposite()));
+        }
+
+        return state;
+    }
+
+    public static final IStateFixer FIXER_BANNER = (reader, state, pos) -> fixBannerState(reader, state, pos, false);
+
+    public static final IStateFixer FIXER_BANNER_WALL = (reader, state, pos) -> fixBannerState(reader, state, pos, true);
 
     public static final IStateFixer FIXER_BED = (reader, state, pos) -> {
         NbtCompound tag = reader.getBlockEntityData(pos);
@@ -112,34 +134,14 @@ public class SchematicConversionFixers
         if (tag != null && tag.contains("color", Constants.NBT.TAG_INT))
         {
             int colorId = tag.getInt("color");
-            Direction facing = state.get(BedBlock.FACING);
-            BedPart part = state.get(BedBlock.PART);
-            Boolean occupied = state.get(BedBlock.OCCUPIED);
 
-            switch (colorId)
+            if (colorId >= 0 && colorId < BED_BLOCKS.length)
             {
-                case  0: state = Blocks.WHITE_BED.getDefaultState(); break;
-                case  1: state = Blocks.ORANGE_BED.getDefaultState(); break;
-                case  2: state = Blocks.MAGENTA_BED.getDefaultState(); break;
-                case  3: state = Blocks.LIGHT_BLUE_BED.getDefaultState(); break;
-                case  4: state = Blocks.YELLOW_BED.getDefaultState(); break;
-                case  5: state = Blocks.LIME_BED.getDefaultState(); break;
-                case  6: state = Blocks.PINK_BED.getDefaultState(); break;
-                case  7: state = Blocks.GRAY_BED.getDefaultState(); break;
-                case  8: state = Blocks.LIGHT_GRAY_BED.getDefaultState(); break;
-                case  9: state = Blocks.CYAN_BED.getDefaultState(); break;
-                case 10: state = Blocks.PURPLE_BED.getDefaultState(); break;
-                case 11: state = Blocks.BLUE_BED.getDefaultState(); break;
-                case 12: state = Blocks.BROWN_BED.getDefaultState(); break;
-                case 13: state =  Blocks.GREEN_BED.getDefaultState(); break;
-                case 14: state = Blocks.RED_BED.getDefaultState(); break;
-                case 15: state = Blocks.BLACK_BED.getDefaultState(); break;
-                default: return state;
+                return BED_BLOCKS[colorId].getDefaultState()
+                        .with(BedBlock.FACING, state.get(BedBlock.FACING))
+                        .with(BedBlock.PART, state.get(BedBlock.PART))
+                        .with(BedBlock.OCCUPIED, state.get(BedBlock.OCCUPIED));
             }
-
-            state = state.with(BedBlock.FACING, facing)
-                         .with(BedBlock.PART, part)
-                         .with(BedBlock.OCCUPIED, occupied);
         }
 
         return state;
@@ -195,17 +197,8 @@ public class SchematicConversionFixers
 
     public static final IStateFixer FIXER_FENCE = (reader, state, pos) -> {
         FenceBlock fence = (FenceBlock) state.getBlock();
-
-        for (Direction side : fi.dy.masa.malilib.util.PositionUtils.HORIZONTAL_DIRECTIONS)
-        {
-            BlockPos posAdj = pos.offset(side);
-            BlockState stateAdj = reader.getBlockState(posAdj);
-            Direction sideOpposite = side.getOpposite();
-            boolean flag = stateAdj.isSideSolidFullSquare(reader, posAdj, sideOpposite);
-            state = state.with(HORIZONTAL_CONNECTING_BLOCK_PROPS[side.getId()], fence.canConnect(stateAdj, flag, sideOpposite));
-        }
-
-        return state;
+        return fixHorizontalConnections(reader, state, pos, (stateAdj, sideOpposite) ->
+                fence.canConnect(stateAdj, stateAdj.isSideSolidFullSquare(reader, pos.offset(sideOpposite.getOpposite()), sideOpposite), sideOpposite));
     };
 
     public static final IStateFixer FIXER_FENCE_GATE = (reader, state, pos) -> {
@@ -296,17 +289,8 @@ public class SchematicConversionFixers
 
     public static final IStateFixer FIXER_PANE = (reader, state, pos) -> {
         PaneBlock pane = (PaneBlock) state.getBlock();
-
-        for (Direction side : fi.dy.masa.malilib.util.PositionUtils.HORIZONTAL_DIRECTIONS)
-        {
-            BlockPos posAdj = pos.offset(side);
-            BlockState stateAdj = reader.getBlockState(posAdj);
-            Direction sideOpposite = side.getOpposite();
-            boolean flag = stateAdj.isSideSolidFullSquare(reader, posAdj, sideOpposite);
-            state = state.with(HORIZONTAL_CONNECTING_BLOCK_PROPS[side.getId()], pane.connectsTo(stateAdj, flag));
-        }
-
-        return state;
+        return fixHorizontalConnections(reader, state, pos, (stateAdj, sideOpposite) ->
+                pane.connectsTo(stateAdj, stateAdj.isSideSolidFullSquare(reader, pos.offset(sideOpposite.getOpposite()), sideOpposite)));
     };
 
     public static final IStateFixer FIXER_REDSTONE_REPEATER = (reader, state, pos) -> {
@@ -326,101 +310,9 @@ public class SchematicConversionFixers
         return state;
     };
 
-    public static final IStateFixer FIXER_SKULL = (reader, state, pos) -> {
-        NbtCompound tag = reader.getBlockEntityData(pos);
+    public static final IStateFixer FIXER_SKULL = (reader, state, pos) -> fixSkullState(reader, state, pos, false);
 
-        if (tag != null)
-        {
-            int id = MathHelper.clamp(tag.getByte("SkullType"), 0, 5);
-
-            // ;_; >_> <_<
-            if (id == 2) { id = 3; } else if (id == 3) { id = 2; }
-
-            SkullBlock.SkullType typeOrig = ((AbstractSkullBlock) state.getBlock()).getSkullType();
-            SkullBlock.SkullType typeFromData = SkullBlock.Type.values()[id];
-
-            if (typeOrig != typeFromData)
-            {
-                if (typeFromData == SkullBlock.Type.SKELETON)
-                {
-                    state = Blocks.SKELETON_SKULL.getDefaultState();
-                }
-                else if (typeFromData == SkullBlock.Type.WITHER_SKELETON)
-                {
-                    state = Blocks.WITHER_SKELETON_SKULL.getDefaultState();
-                }
-                else if (typeFromData == SkullBlock.Type.PLAYER)
-                {
-                    state = Blocks.PLAYER_HEAD.getDefaultState();
-                }
-                else if (typeFromData == SkullBlock.Type.ZOMBIE)
-                {
-                    state = Blocks.ZOMBIE_HEAD.getDefaultState();
-                }
-                else if (typeFromData == SkullBlock.Type.CREEPER)
-                {
-                    state = Blocks.CREEPER_HEAD.getDefaultState();
-                }
-                else if (typeFromData == SkullBlock.Type.DRAGON)
-                {
-                    state = Blocks.DRAGON_HEAD.getDefaultState();
-                }
-            }
-
-            state = state.with(BannerBlock.ROTATION, MathHelper.clamp(tag.getByte("Rot"), 0, 15));
-        }
-
-        return state;
-    };
-
-    public static final IStateFixer FIXER_SKULL_WALL = (reader, state, pos) -> {
-        NbtCompound tag = reader.getBlockEntityData(pos);
-
-        if (tag != null)
-        {
-            int id = MathHelper.clamp(tag.getByte("SkullType"), 0, 5);
-
-            // ;_; >_> <_<
-            if (id == 2) { id = 3; } else if (id == 3) { id = 2; }
-
-            SkullBlock.SkullType typeOrig = ((AbstractSkullBlock) state.getBlock()).getSkullType();
-            SkullBlock.SkullType typeFromData = SkullBlock.Type.values()[id];
-
-            if (typeOrig != typeFromData)
-            {
-                Direction facing = state.get(WallSkullBlock.FACING);
-
-                if (typeFromData == SkullBlock.Type.SKELETON)
-                {
-                    state = Blocks.SKELETON_WALL_SKULL.getDefaultState();
-                }
-                else if (typeFromData == SkullBlock.Type.WITHER_SKELETON)
-                {
-                    state = Blocks.WITHER_SKELETON_WALL_SKULL.getDefaultState();
-                }
-                else if (typeFromData == SkullBlock.Type.PLAYER)
-                {
-                    state = Blocks.PLAYER_WALL_HEAD.getDefaultState();
-                }
-                else if (typeFromData == SkullBlock.Type.ZOMBIE)
-                {
-                    state = Blocks.ZOMBIE_WALL_HEAD.getDefaultState();
-                }
-                else if (typeFromData == SkullBlock.Type.CREEPER)
-                {
-                    state = Blocks.CREEPER_WALL_HEAD.getDefaultState();
-                }
-                else if (typeFromData == SkullBlock.Type.DRAGON)
-                {
-                    state = Blocks.DRAGON_WALL_HEAD.getDefaultState();
-                }
-
-                state = state.with(WallSkullBlock.FACING, facing);
-            }
-        }
-
-        return state;
-    };
+    public static final IStateFixer FIXER_SKULL_WALL = (reader, state, pos) -> fixSkullState(reader, state, pos, true);
 
     public static final IStateFixer FIXER_STAIRS = (reader, state, pos) -> {
         return state.with(StairsBlock.SHAPE, IMixinStairsBlock.invokeGetStairShape(state, reader, pos));

@@ -91,4 +91,44 @@ final class GuiCoordinateWidgetHelper
         String hover = StringUtils.translate("litematica.gui.button.hover.plus_minus_tip");
         return new ButtonGeneric(x, y, Icons.BUTTON_PLUS_MINUS_16, hover);
     }
+
+    @FunctionalInterface
+    interface RowAction
+    {
+        void add(int x, int y, int width);
+    }
+
+    static int addCoordinateInputsAndTransformButtons(
+            int x,
+            int y,
+            int width,
+            int lastRowSpacing,
+            java.util.function.BiConsumer<Integer, CoordinateType> createInput,
+            RowAction nudgeX,
+            RowAction nudgeY,
+            RowAction nudgeZ,
+            RowAction moveToPlayer,
+            RowAction rotate,
+            RowAction mirror)
+    {
+        int btnX = x - 2;
+        createInput.accept(y, CoordinateType.X);
+        nudgeX.add(x + 85, y + 1, -1);
+        y += 18;
+
+        createInput.accept(y, CoordinateType.Y);
+        nudgeY.add(x + 85, y + 1, -1);
+        y += 18;
+
+        createInput.accept(y, CoordinateType.Z);
+        nudgeZ.add(x + 85, y + 1, -1);
+        y += lastRowSpacing;
+
+        moveToPlayer.add(btnX, y, width);
+        y += 21;
+        rotate.add(btnX, y, width);
+        y += 21;
+        mirror.add(btnX, y, width);
+        return y + 21;
+    }
 }

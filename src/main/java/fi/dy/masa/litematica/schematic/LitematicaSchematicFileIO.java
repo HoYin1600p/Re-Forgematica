@@ -51,12 +51,18 @@ final class LitematicaSchematicFileIO
         }
         catch (Exception e)
         {
-            InfoUtils.showGuiOrInGameMessage(MessageType.ERROR, "litematica.error.schematic_write_to_file_failed.exception", fileSchematic.getAbsolutePath());
-            Litematica.logger.error(StringUtils.translate("litematica.error.schematic_write_to_file_failed.exception", fileSchematic.getAbsolutePath()), e);
-            Litematica.logger.error(e.getMessage());
+            logSchematicWriteException(fileSchematic, e);
         }
 
         return false;
+    }
+
+    private static void logSchematicWriteException(File fileSchematic, Exception e)
+    {
+        String path = fileSchematic.getAbsolutePath();
+        InfoUtils.showGuiOrInGameMessage(MessageType.ERROR, "litematica.error.schematic_write_to_file_failed.exception", path);
+        Litematica.logger.error(StringUtils.translate("litematica.error.schematic_write_to_file_failed.exception", path), e);
+        Litematica.logger.error(e.getMessage());
     }
 
     static boolean writeToFile(File dir, String fileNameIn, String fileExtension, boolean override,
@@ -108,9 +114,7 @@ final class LitematicaSchematicFileIO
         }
         catch (Exception e)
         {
-            InfoUtils.showGuiOrInGameMessage(MessageType.ERROR, "litematica.error.schematic_write_to_file_failed.exception", fileSchematic.getAbsolutePath());
-            Litematica.logger.error(StringUtils.translate("litematica.error.schematic_write_to_file_failed.exception", fileSchematic.getAbsolutePath()), e);
-            Litematica.logger.error(e.getMessage());
+            logSchematicWriteException(fileSchematic, e);
         }
 
         return false;

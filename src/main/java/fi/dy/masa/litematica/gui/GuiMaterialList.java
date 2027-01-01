@@ -73,9 +73,6 @@ public class GuiMaterialList extends GuiListBase<MaterialListEntry, WidgetMateri
 
         int x = 12;
         int y = 24;
-        int buttonWidth;
-        String label;
-        ButtonGeneric button;
 
         String str = StringUtils.translate("litematica.gui.label.material_list.multiplier");
         int w = this.getStringWidth(str);
@@ -108,15 +105,8 @@ public class GuiMaterialList extends GuiListBase<MaterialListEntry, WidgetMateri
         x += this.createButton(x, y, -1, ButtonListener.Type.CLEAR_IGNORED) + gap;
         x += this.createButton(x, y, -1, ButtonListener.Type.CLEAR_CACHE) + gap;
         x += this.createButton(x, y, -1, ButtonListener.Type.WRITE_TO_FILE) + gap;
-        y += 22;
 
-        y = this.height - 36;
-        ButtonListenerChangeMenu.ButtonType type = ButtonListenerChangeMenu.ButtonType.MAIN_MENU;
-        label = StringUtils.translate(type.getLabelKey());
-        buttonWidth = this.getStringWidth(label) + 20;
-        x = this.width - buttonWidth - 10;
-        button = new ButtonGeneric(x, y, buttonWidth, 20, label);
-        this.addButton(button, new ButtonListenerChangeMenu(type, this.getParent()));
+        GuiNavigationHelper.addMainMenuButton(this.width, this.height - 36, 20, 10, this.getParent(), this::getStringWidth, this::addButton);
 
         // Progress: Done xx % / Missing xx % / Wrong xx %
         long total = this.materialList.getCountTotal();

@@ -370,44 +370,24 @@ public class SchematicPlacementManager
                         InfoUtils.showGuiAndInGameMessage(MessageType.WARNING, "litematica.message.warn.layer_mode_currently_at", mode.getDisplayName());
                     }
 
-                    if (Configs.Visuals.ENABLE_RENDERING.getBooleanValue() == false)
-                    {
-                        ConfigHotkey hotkey = Hotkeys.TOGGLE_ALL_RENDERING;
-                        String configName = Configs.Visuals.ENABLE_RENDERING.getName();
-                        String hotkeyName = hotkey.getName();
-                        String hotkeyVal = hotkey.getKeybind().getKeysDisplayString();
-
-                        InfoUtils.showGuiAndInGameMessage(MessageType.WARNING, 8000,
-                                "litematica.message.warn.main_rendering_disabled", configName, hotkeyName, hotkeyVal);
-                    }
-
-                    if (Configs.Visuals.ENABLE_SCHEMATIC_RENDERING.getBooleanValue() == false)
-                    {
-                        ConfigHotkey hotkey = Hotkeys.TOGGLE_SCHEMATIC_RENDERING;
-                        String configName = Configs.Visuals.ENABLE_SCHEMATIC_RENDERING.getName();
-                        String hotkeyName = hotkey.getName();
-                        String hotkeyVal = hotkey.getKeybind().getKeysDisplayString();
-
-                        InfoUtils.showGuiAndInGameMessage(MessageType.WARNING, 8000,
-                                "litematica.message.warn.schematic_rendering_disabled", configName, hotkeyName, hotkeyVal);
-                    }
-
-                    if (Configs.Visuals.ENABLE_SCHEMATIC_BLOCKS.getBooleanValue() == false)
-                    {
-                        ConfigHotkey hotkey = Hotkeys.TOGGLE_SCHEMATIC_BLOCK_RENDERING;
-                        String configName = Configs.Visuals.ENABLE_SCHEMATIC_BLOCKS.getName();
-                        String hotkeyName = hotkey.getName();
-                        String hotkeyVal = hotkey.getKeybind().getKeysDisplayString();
-
-                        InfoUtils.showGuiAndInGameMessage(MessageType.WARNING, 8000,
-                                "litematica.message.warn.schematic_blocks_rendering_disabled", configName, hotkeyName, hotkeyVal);
-                    }
+                    warnIfDisabled(Configs.Visuals.ENABLE_RENDERING, Hotkeys.TOGGLE_ALL_RENDERING, "litematica.message.warn.main_rendering_disabled");
+                    warnIfDisabled(Configs.Visuals.ENABLE_SCHEMATIC_RENDERING, Hotkeys.TOGGLE_SCHEMATIC_RENDERING, "litematica.message.warn.schematic_rendering_disabled");
+                    warnIfDisabled(Configs.Visuals.ENABLE_SCHEMATIC_BLOCKS, Hotkeys.TOGGLE_SCHEMATIC_BLOCK_RENDERING, "litematica.message.warn.schematic_blocks_rendering_disabled");
                 }
             }
         }
         else if (printMessages)
         {
             InfoUtils.showGuiAndInGameMessage(MessageType.ERROR, "litematica.error.duplicate_schematic_placement");
+        }
+    }
+
+    private static void warnIfDisabled(fi.dy.masa.malilib.config.IConfigBoolean config, ConfigHotkey hotkey, String messageKey)
+    {
+        if (config.getBooleanValue() == false)
+        {
+            InfoUtils.showGuiAndInGameMessage(MessageType.WARNING, 8000, messageKey,
+                    config.getName(), hotkey.getName(), hotkey.getKeybind().getKeysDisplayString());
         }
     }
 
@@ -697,11 +677,7 @@ public class SchematicPlacementManager
 
     public void markChunkForRebuild(ChunkPos pos)
     {
-        synchronized (this.chunkQueueLock)
-        {
-            this.chunksToRebuild.add(pos);
-            this.chunkRebuildQueue.add(pos);
-        }
+        this.markChunksForRebuild(Collections.singletonList(pos));
     }
 
     private void onPlacementModified(SchematicPlacement placement)

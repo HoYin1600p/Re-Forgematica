@@ -180,20 +180,8 @@ public class WidgetMaterialListEntry extends WidgetListEntrySortable<MaterialLis
     @Override
     public void render(int mouseX, int mouseY, boolean selected, MatrixStack matrixStack)
     {
-        // Draw a lighter background for the hovered and the selected entry
-        if (this.header1 == null && (selected || this.isMouseOver(mouseX, mouseY)))
-        {
-            RenderUtils.drawRect(this.x, this.y, this.width, this.height, 0xA0707070);
-        }
-        else if (this.isOdd)
-        {
-            RenderUtils.drawRect(this.x, this.y, this.width, this.height, 0xA0101010);
-        }
-        // Draw a slightly lighter background for even entries
-        else
-        {
-            RenderUtils.drawRect(this.x, this.y, this.width, this.height, 0xA0303030);
-        }
+        boolean highlighted = this.header1 == null && (selected || this.isMouseOver(mouseX, mouseY));
+        PlacementWidgetHelper.drawEntryBackground(this.x, this.y, this.width, this.height, highlighted, this.isOdd, false);
 
         int x1 = this.getColumnPosX(0);
         int x2 = this.getColumnPosX(1);

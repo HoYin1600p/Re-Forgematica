@@ -65,21 +65,8 @@ public class WidgetSelectionSubRegion extends WidgetListEntryBase<String>
         RenderUtils.color(1f, 1f, 1f, 1f);
 
         selected = this.entry.equals(this.selection.getCurrentSubRegionBoxName());
-
-        // Draw a lighter background for the hovered and the selected entry
-        if (selected || this.isMouseOver(mouseX, mouseY))
-        {
-            RenderUtils.drawRect(this.x, this.y, this.width, this.height, 0xA0707070);
-        }
-        else if (this.isOdd)
-        {
-            RenderUtils.drawRect(this.x, this.y, this.width, this.height, 0xA0101010);
-        }
-        // Draw a slightly lighter background for even entries
-        else
-        {
-            RenderUtils.drawRect(this.x, this.y, this.width, this.height, 0xA0303030);
-        }
+        boolean highlighted = selected || this.isMouseOver(mouseX, mouseY);
+        PlacementWidgetHelper.drawEntryBackground(this.x, this.y, this.width, this.height, highlighted, this.isOdd, false);
 
         if (selected)
         {

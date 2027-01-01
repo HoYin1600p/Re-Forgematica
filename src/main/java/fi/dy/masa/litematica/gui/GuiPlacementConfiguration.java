@@ -98,27 +98,17 @@ public class GuiPlacementConfiguration  extends GuiListBase<SubRegionPlacement, 
         this.addLabel(x, y, width, 20, 0xFFFFFFFF, label);
         y += 14;
 
-        this.createCoordinateInput(x, y, 70, CoordinateType.X);
-        this.createButton(x + 85, y + 1, -1, ButtonListener.Type.NUDGE_COORD_X);
-        y += 18;
-
-        this.createCoordinateInput(x, y, 70, CoordinateType.Y);
-        this.createButton(x + 85, y + 1, -1, ButtonListener.Type.NUDGE_COORD_Y);
-        y += 18;
-
-        this.createCoordinateInput(x, y, 70, CoordinateType.Z);
-        this.createButton(x + 85, y + 1, -1, ButtonListener.Type.NUDGE_COORD_Z);
-        y += 20;
-        x -= 2;
-
-        this.createButton(x, y, width, ButtonListener.Type.MOVE_TO_PLAYER);
-        y += 21;
-
-        this.createButton(x, y, width, ButtonListener.Type.ROTATE);
-        y += 21;
-
-        this.createButton(x, y, width, ButtonListener.Type.MIRROR);
-        y += 21;
+        final int coordX = x;
+        y = GuiCoordinateWidgetHelper.addCoordinateInputsAndTransformButtons(
+                coordX, y, width, 20,
+                (rowY, coord) -> this.createCoordinateInput(coordX, rowY, 70, coord),
+                (bx, by, bw) -> this.createButton(bx, by, bw, ButtonListener.Type.NUDGE_COORD_X),
+                (bx, by, bw) -> this.createButton(bx, by, bw, ButtonListener.Type.NUDGE_COORD_Y),
+                (bx, by, bw) -> this.createButton(bx, by, bw, ButtonListener.Type.NUDGE_COORD_Z),
+                (bx, by, bw) -> this.createButton(bx, by, bw, ButtonListener.Type.MOVE_TO_PLAYER),
+                (bx, by, bw) -> this.createButton(bx, by, bw, ButtonListener.Type.ROTATE),
+                (bx, by, bw) -> this.createButton(bx, by, bw, ButtonListener.Type.MIRROR));
+        x = coordX - 2;
 
         this.createButton(x, y, width, ButtonListener.Type.RESET_SUB_REGIONS);
 

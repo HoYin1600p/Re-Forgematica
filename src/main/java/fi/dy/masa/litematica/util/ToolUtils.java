@@ -25,37 +25,42 @@ import javax.annotation.Nullable;
 
 public class ToolUtils
 {
-    public static void fillSelectionVolumes(MinecraftClient mc, BlockState state, @Nullable BlockState stateToReplace)
+    @Nullable
+    private static ImmutableList<Box> resolveCreativeSelectionBoxes(MinecraftClient mc, @Nullable AreaSelection area)
     {
-        if (mc.player != null && EntityUtils.isCreativeMode(mc.player))
-        {
-            final AreaSelection area = DataManager.getSelectionManager().getCurrentSelection();
-
-            if (area == null)
-            {
-                InfoUtils.showGuiOrInGameMessage(MessageType.ERROR, "litematica.message.error.no_area_selected");
-                return;
-            }
-
-            if (area.getAllSubRegionBoxes().size() > 0)
-            {
-                Box currentBox = area.getSelectedSubRegionBox();
-                final ImmutableList<Box> boxes = currentBox != null ? ImmutableList.of(currentBox) : ImmutableList.copyOf(area.getAllSubRegionBoxes());
-
-                TaskFillArea task = new TaskFillArea(boxes, state, stateToReplace, false);
-                int interval = Configs.Generic.COMMAND_TASK_INTERVAL.getIntegerValue();
-                TaskScheduler.getServerInstanceIfExistsOrClient().scheduleTask(task, interval);
-
-                InfoUtils.showGuiOrInGameMessage(MessageType.INFO, "litematica.message.scheduled_task_added");
-            }
-            else
-            {
-                InfoUtils.showGuiOrInGameMessage(MessageType.ERROR, "litematica.message.error.empty_area_selection");
-            }
-        }
-        else
+        if (mc.player == null || EntityUtils.isCreativeMode(mc.player) == false)
         {
             InfoUtils.showGuiOrInGameMessage(MessageType.ERROR, "litematica.error.generic.creative_mode_only");
+            return null;
+        }
+
+        if (area == null)
+        {
+            InfoUtils.showGuiOrInGameMessage(MessageType.ERROR, "litematica.message.error.no_area_selected");
+            return null;
+        }
+
+        if (area.getAllSubRegionBoxes().isEmpty())
+        {
+            InfoUtils.showGuiOrInGameMessage(MessageType.ERROR, "litematica.message.error.empty_area_selection");
+            return null;
+        }
+
+        Box currentBox = area.getSelectedSubRegionBox();
+        return currentBox != null ? ImmutableList.of(currentBox) : ImmutableList.copyOf(area.getAllSubRegionBoxes());
+    }
+
+    public static void fillSelectionVolumes(MinecraftClient mc, BlockState state, @Nullable BlockState stateToReplace)
+    {
+        final ImmutableList<Box> boxes = resolveCreativeSelectionBoxes(mc, DataManager.getSelectionManager().getCurrentSelection());
+
+        if (boxes != null)
+        {
+            TaskFillArea task = new TaskFillArea(boxes, state, stateToReplace, false);
+            int interval = Configs.Generic.COMMAND_TASK_INTERVAL.getIntegerValue();
+            TaskScheduler.getServerInstanceIfExistsOrClient().scheduleTask(task, interval);
+
+            InfoUtils.showGuiOrInGameMessage(MessageType.INFO, "litematica.message.scheduled_task_added");
         }
     }
 
@@ -126,52 +131,36 @@ public class ToolUtils
     public static void deleteSelectionVolumes(@Nullable final AreaSelection area, boolean removeEntities,
             @Nullable LayerRange range, @Nullable ICompletionListener listener, MinecraftClient mc)
     {
-        if (mc.player != null && EntityUtils.isCreativeMode(mc.player))
+        final ImmutableList<Box> boxes = resolveCreativeSelectionBoxes(mc, area);
+
+        if (boxes == null)
         {
-            if (area == null)
-            {
-                InfoUtils.showGuiOrInGameMessage(MessageType.ERROR, "litematica.message.error.no_area_selected");
-                return;
-            }
-
-            if (area.getAllSubRegionBoxes().size() > 0)
-            {
-                Box currentBox = area.getSelectedSubRegionBox();
-                final ImmutableList<Box> boxes = currentBox != null ? ImmutableList.of(currentBox) : ImmutableList.copyOf(area.getAllSubRegionBoxes());
-
-                if (hasNonEmptyClampedBox(area, range, mc.world) == false)
-                {
-                    InfoUtils.showGuiOrInGameMessage(MessageType.ERROR, "Selection is outside the current layer range or world height");
-                    return;
-                }
-
-                TaskDeleteArea task = new TaskDeleteArea(boxes, removeEntities, range);
-
-                if (task.hasPendingChunks() == false)
-                {
-                    InfoHud.getInstance().removeInfoHudRenderer(task, false);
-                    InfoUtils.showGuiOrInGameMessage(MessageType.ERROR, "Selection is outside the current layer range or world height");
-                    return;
-                }
-
-                if (listener != null)
-                {
-                    task.setCompletionListener(listener);
-                }
-
-                int interval = Configs.Generic.COMMAND_TASK_INTERVAL.getIntegerValue();
-                TaskScheduler.getServerInstanceIfExistsOrClient().scheduleTask(task, interval);
-
-                InfoUtils.showGuiOrInGameMessage(MessageType.INFO, "litematica.message.scheduled_task_added");
-            }
-            else
-            {
-                InfoUtils.showGuiOrInGameMessage(MessageType.ERROR, "litematica.message.error.empty_area_selection");
-            }
+            return;
         }
-        else
+
+        if (hasNonEmptyClampedBox(area, range, mc.world) == false)
         {
-            InfoUtils.showGuiOrInGameMessage(MessageType.ERROR, "litematica.error.generic.creative_mode_only");
+            InfoUtils.showGuiOrInGameMessage(MessageType.ERROR, "Selection is outside the current layer range or world height");
+            return;
         }
+
+        TaskDeleteArea task = new TaskDeleteArea(boxes, removeEntities, range);
+
+        if (task.hasPendingChunks() == false)
+        {
+            InfoHud.getInstance().removeInfoHudRenderer(task, false);
+            InfoUtils.showGuiOrInGameMessage(MessageType.ERROR, "Selection is outside the current layer range or world height");
+            return;
+        }
+
+        if (listener != null)
+        {
+            task.setCompletionListener(listener);
+        }
+
+        int interval = Configs.Generic.COMMAND_TASK_INTERVAL.getIntegerValue();
+        TaskScheduler.getServerInstanceIfExistsOrClient().scheduleTask(task, interval);
+
+        InfoUtils.showGuiOrInGameMessage(MessageType.INFO, "litematica.message.scheduled_task_added");
     }
 }

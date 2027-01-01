@@ -167,14 +167,7 @@ public class InventoryUtils
 
             if (EntityUtils.isCreativeMode(mc.player))
             {
-                if (mc.interactionManager == null)
-                {
-                    return PrinterItemRequestResult.MISSING_OR_COOLDOWN;
-                }
-
-                inv.selectedSlot = safeHotbarSlot;
-                inv.main.set(safeHotbarSlot, stackCopy);
-                mc.interactionManager.clickCreativeStack(mc.player.getStackInHand(Hand.MAIN_HAND), 36 + safeHotbarSlot);
+                return placeCreativeStack(mc, inv, safeHotbarSlot, stackCopy);
             }
             else
             {
@@ -201,16 +194,7 @@ public class InventoryUtils
 
         if (EntityUtils.isCreativeMode(mc.player))
         {
-            if (mc.interactionManager == null)
-            {
-                return PrinterItemRequestResult.MISSING_OR_COOLDOWN;
-            }
-
-            inv.selectedSlot = safeHotbarSlot;
-            inv.main.set(safeHotbarSlot, stackCopy);
-            mc.interactionManager.clickCreativeStack(mc.player.getStackInHand(Hand.MAIN_HAND), 36 + safeHotbarSlot);
-            WorldUtils.setEasyPlaceLastPickBlockTime();
-            return PrinterItemRequestResult.REQUESTED_PICK;
+            return placeCreativeStack(mc, inv, safeHotbarSlot, stackCopy);
         }
 
         if (allowBackpackPull == false)
@@ -221,6 +205,24 @@ public class InventoryUtils
         return SophisticatedBackpacksCompat.requestItemPull(stackCopy, mc, true)
                 ? PrinterItemRequestResult.REQUESTED_PICK
                 : PrinterItemRequestResult.MISSING_OR_COOLDOWN;
+    }
+
+    private static PrinterItemRequestResult placeCreativeStack(
+            MinecraftClient mc,
+            PlayerInventory inv,
+            int safeHotbarSlot,
+            ItemStack stackCopy)
+    {
+        if (mc.interactionManager == null)
+        {
+            return PrinterItemRequestResult.MISSING_OR_COOLDOWN;
+        }
+
+        inv.selectedSlot = safeHotbarSlot;
+        inv.main.set(safeHotbarSlot, stackCopy);
+        mc.interactionManager.clickCreativeStack(mc.player.getStackInHand(Hand.MAIN_HAND), 36 + safeHotbarSlot);
+        WorldUtils.setEasyPlaceLastPickBlockTime();
+        return PrinterItemRequestResult.REQUESTED_PICK;
     }
 
     @Nullable

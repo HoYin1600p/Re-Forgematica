@@ -207,23 +207,15 @@ public class GuiSchematicManager extends GuiSchematicBrowserBase implements ISel
                 return;
             }
 
-            DirectoryEntry entry = this.gui.getListWidget().getLastSelectedEntry();
+            DirectoryEntry entry = GuiNavigationHelper.validateReadableFileEntry(this.gui, this.gui.getListWidget().getLastSelectedEntry());
 
             if (entry == null)
             {
-                this.gui.addMessage(MessageType.ERROR, "litematica.error.schematic_load.no_schematic_selected");
                 return;
             }
 
             File file = entry.getFullPath();
-
-            if (file.exists() == false || file.isFile() == false || file.canRead() == false)
-            {
-                this.gui.addMessage(MessageType.ERROR, "litematica.error.schematic_load.cant_read_file", file.getName());
-                return;
-            }
-
-            FileType fileType = FileType.fromFile(entry.getFullPath());
+            FileType fileType = FileType.fromFile(file);
 
             if (this.type == Type.EXPORT_SCHEMATIC)
             {
