@@ -1,3 +1,11 @@
+## 1.1.0
+
+- Hardened backend server storage scoping: authoritative server-provided identity packets are preferred over configured transfer-command fallback, lazy dirty-only `config/forgematica-server.properties` persistence avoids unnecessary disk writes, Singleplayer and Open-to-LAN worlds stay isolated, one-time unscoped-to-scoped migration keeps originals intact, and Singleplayer recovers legacy `_server_<uuid>_` files
+- Hardened Easy Place and native schematic printer: exact-NBT placement matching (allowing clean empty shulker boxes while protecting filled, renamed, or enchanted stacks), eye-centered reach, two-pass inventory-first scanning with a rotating fairness cursor, spoofed rotation/sneak restoration with vehicle deferral, `printerInterval` budget enforcement on rejected interactions, `250 ms` Easy Place rejection cooldown, and `SchematicPrinter.hasPendingSpoof()` coordination
+- Hardened optional Sophisticated Backpacks and Quark integrations: safe free-slot pre-check before over-stacked backpack swaps, complementary `ITEM_BACKPACK` container context and backpack UUID ownership checks before auto-closing, `10 s` structural missing-item cache and decoupled `250 ms` FIFO content-sync queue; accurate Quark stairs and hoppers rotation mapping with confirmation clear and up to 3 delayed failure retries
+- Hardened paste, world, file, and render safety: layer-clamped direct paste with entity and tick rebasing, command-task gamerule/feedback restoration, side-effect-free `.mcfunction` export, temporary-file schematic writes with atomic replace where supported (and guarded fallbacks elsewhere), `50 ms` per-frame cooperative upload budget under `renderThreadNoTimeout`, and safer `ModelDataManager` and chunk-cache teardown
+- Bumped the mod version to `1.1.0` and expanded `META-INF/mods.toml` to `1.1.0` while keeping the release jar named `re-forgematica-1.1.0-1.18.2.jar`
+
 ## 1.0.5
 
 - Fixed a client crash when rebuilding schematic preview chunks containing Powah cables

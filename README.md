@@ -6,7 +6,7 @@ This fork focuses on survival building workflows on Forge servers, especially Ea
 
 ## Latest Patch
 
-### Unreleased
+### 1.1.0
 
 - Hardened backend server storage scoping: dedicated-server identity packets are used first when present, with configured transfer-command fallback (e.g., `/lobby`, `/survival`), isolated Singleplayer/Open-to-LAN storage, conditional one-time unscoped-to-scoped copying for the first eligible backend, and Singleplayer legacy `_server_<uuid>_` recovery.
 - Hardened native printer and Easy Place: exact-NBT placement matching (clean empty shulkers allowed, filled/renamed/enchanted stacks protected), eye-centered reach, two-pass inventory-first scanning, rotation spoof safeguards with vehicle deferral, interval budget enforcement on rejected interactions, `250 ms` Easy Place rejection cooldown, and `hasPendingSpoof()` coordination.
