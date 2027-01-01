@@ -793,21 +793,14 @@ public class SchematicVerifier extends TaskBase implements IInfoHudRenderer
     private boolean verifyChunk(Chunk chunkClient, Chunk chunkSchematic, IntBoundingBox box)
     {
         LayerRange range = DataManager.getRenderLayerRange();
-        Direction.Axis axis = range.getAxis();
         boolean ranged = this.schematicPlacement.getSchematicVerifierType() == BlockInfoListType.RENDER_LAYERS;
+        IntBoundingBox clamped = ranged ? PositionUtils.clampIntBoundingBoxToLayerRange(box, range) : box;
 
-        final int startX = ranged && axis == Direction.Axis.X ? Math.max(box.minX, range.getLayerMin()) : box.minX;
-        final int startY = ranged && axis == Direction.Axis.Y ? Math.max(box.minY, range.getLayerMin()) : box.minY;
-        final int startZ = ranged && axis == Direction.Axis.Z ? Math.max(box.minZ, range.getLayerMin()) : box.minZ;
-        final int endX = ranged && axis == Direction.Axis.X ? Math.min(box.maxX, range.getLayerMax()) : box.maxX;
-        final int endY = ranged && axis == Direction.Axis.Y ? Math.min(box.maxY, range.getLayerMax()) : box.maxY;
-        final int endZ = ranged && axis == Direction.Axis.Z ? Math.min(box.maxZ, range.getLayerMax()) : box.maxZ;
-
-        for (int y = startY; y <= endY; ++y)
+        for (int y = clamped.minY; y <= clamped.maxY; ++y)
         {
-            for (int z = startZ; z <= endZ; ++z)
+            for (int z = clamped.minZ; z <= clamped.maxZ; ++z)
             {
-                for (int x = startX; x <= endX; ++x)
+                for (int x = clamped.minX; x <= clamped.maxX; ++x)
                 {
                     this.mutablePos.set(x, y, z);
                     BlockState stateClient = chunkClient.getBlockState(this.mutablePos);

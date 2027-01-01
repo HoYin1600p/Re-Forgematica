@@ -1128,6 +1128,40 @@ public class TaskPasteSchematicPerChunkCommand extends TaskPasteSchematicPerChun
         }
     }
 
+    private int consumeMatchingAdjacent(
+            int[][][] workArr,
+            ChunkSchematic chunk,
+            IntBoundingBox box,
+            Direction dir,
+            int startX,
+            int startY,
+            int startZ,
+            int expectedValue,
+            BlockState state)
+    {
+        int offX = dir.getOffsetX();
+        int offY = dir.getOffsetY();
+        int offZ = dir.getOffsetZ();
+        int boxMinY = box.minY;
+        int nextX = startX + offX;
+        int nextY = startY + offY;
+        int nextZ = startZ + offZ;
+        int count = 1;
+
+        while (nextX <= 15 && nextY <= box.maxY && nextZ <= 15 &&
+               workArr[nextX][FillStripMath.computeBoxArrayIndex(nextY, boxMinY)][nextZ] == expectedValue &&
+               chunk.getBlockState(this.mutablePos.set(nextX, nextY, nextZ)) == state)
+        {
+            ++count;
+            workArr[nextX][FillStripMath.computeBoxArrayIndex(nextY, boxMinY)][nextZ] = 0;
+            nextX += offX;
+            nextY += offY;
+            nextZ += offZ;
+        }
+
+        return count;
+    }
+
     // TODO this method should be cleaned up and split up to smaller methods,
     // and the iteration order would need to be made adjustable for the direction
     // arguments to make sense and to work in other combinations.
@@ -1167,9 +1201,6 @@ public class TaskPasteSchematicPerChunkCommand extends TaskPasteSchematicPerChun
 
                     if (length > 0)
                     {
-                        int nextX = x + scOffX;
-                        int nextY = y + scOffY;
-                        int nextZ = z + scOffZ;
                         int stripCount = 1;
 
                         mutablePos.set(x, y, z);
@@ -1179,16 +1210,7 @@ public class TaskPasteSchematicPerChunkCommand extends TaskPasteSchematicPerChun
                         {
                             // Find identical adjacent strips, and set their data in the array to zero,
                             // since they are being combined into one layer starting from the first position.
-                            while (nextX <= 15 && nextY <= box.maxY && nextZ <= 15 &&
-                                   workArr[nextX][FillStripMath.computeBoxArrayIndex(nextY, boxMinY)][nextZ] == length &&
-                                   chunk.getBlockState(mutablePos.set(nextX, nextY, nextZ)) == state)
-                            {
-                                ++stripCount;
-                                workArr[nextX][FillStripMath.computeBoxArrayIndex(nextY, boxMinY)][nextZ] = 0;
-                                nextX += scOffX;
-                                nextY += scOffY;
-                                nextZ += scOffZ;
-                            }
+                            stripCount = this.consumeMatchingAdjacent(workArr, chunk, box, stripCombineDirection, x, y, z, length, state);
                         }
 
                         // Encode the first two dimensions of the volume (at this point a layer).
@@ -1225,9 +1247,6 @@ public class TaskPasteSchematicPerChunkCommand extends TaskPasteSchematicPerChun
 
                     if (packedSize != 0)
                     {
-                        int nextX = x + lcOffX;
-                        int nextY = y + lcOffY;
-                        int nextZ = z + lcOffZ;
                         int layerCount = 1;
 
                         mutablePos.set(x, y, z);
@@ -1236,16 +1255,7 @@ public class TaskPasteSchematicPerChunkCommand extends TaskPasteSchematicPerChun
                         if (ignoreBe == false || state.hasBlockEntity() == false)
                         {
                             // Find identical adjacent layers
-                            while (nextX <= 15 && nextY <= box.maxY && nextZ <= 15 &&
-                                   workArr[nextX][FillStripMath.computeBoxArrayIndex(nextY, boxMinY)][nextZ] == packedSize &&
-                                   chunk.getBlockState(mutablePos.set(nextX, nextY, nextZ)) == state)
-                            {
-                                ++layerCount;
-                                workArr[nextX][FillStripMath.computeBoxArrayIndex(nextY, boxMinY)][nextZ] = 0;
-                                nextX += lcOffX;
-                                nextY += lcOffY;
-                                nextZ += lcOffZ;
-                            }
+                            layerCount = this.consumeMatchingAdjacent(workArr, chunk, box, layerCombineDirection, x, y, z, packedSize, state);
                         }
 
                         // Add the layer thickness, and change the encoding from 1...16 to 0...15
@@ -1330,16 +1340,9 @@ public class TaskPasteSchematicPerChunkCommand extends TaskPasteSchematicPerChun
                 this.savedOffHandStack = false;
             }
 
-            if (this.worldEditNeighborsDisabled)
-            {
-                this.mc.player.sendChatMessage("//perf neighbors on");
-                this.worldEditNeighborsDisabled = false;
-            }
-
-            if (this.shouldEnableFeedback)
-            {
-                this.mc.player.sendChatMessage("/gamerule sendCommandFeedback true");
-            }
+            this.worldEditNeighborsDisabled = TaskFillArea.restoreCommandTaskState(
+                    this.mc.player, this.startServerJoinGeneration,
+                    this.worldEditNeighborsDisabled, this.shouldEnableFeedback);
         }
 
         this.flushTempBlockCleanups();

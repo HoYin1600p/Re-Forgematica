@@ -62,11 +62,39 @@ public class SelectionManager
         this.mode = mode != null ? mode : SelectionMode.SIMPLE;
     }
 
+    @Nullable
+    private SchematicProject getOpenProject()
+    {
+        return DataManager.getSchematicProjectsManager().hasProjectOpen()
+                ? DataManager.getSchematicProjectsManager().getCurrentProject()
+                : null;
+    }
+
+    @Nullable
+    private BlockPos rayTraceTargetedPosition(MinecraftClient mc, double maxDistance)
+    {
+        Entity entity = fi.dy.masa.malilib.util.EntityUtils.getCameraEntity();
+        return RayTraceUtils.getTargetedPosition(mc.world, entity, maxDistance, true);
+    }
+
+    @Nullable
+    private AreaSelection getSelectionWithBox()
+    {
+        AreaSelection area = this.getCurrentSelection();
+        return (area != null && area.getSelectedSubRegionBox() != null) ? area : null;
+    }
+
+    private static boolean isSelectionBoxHit(RayTraceWrapper trace)
+    {
+        HitType type = trace.getHitType();
+        return type == HitType.SELECTION_BOX_CORNER || type == HitType.SELECTION_BOX_BODY;
+    }
+
     public void switchSelectionMode()
     {
         if (DataManager.getSchematicProjectsManager().hasProjectOpen())
         {
-            SchematicProject project = DataManager.getSchematicProjectsManager().getCurrentProject();
+            SchematicProject project = this.getOpenProject();
 
             if (project != null)
             {
@@ -108,14 +136,11 @@ public class SelectionManager
     @Nullable
     public AreaSelection getCurrentSelection()
     {
-        if (DataManager.getSchematicProjectsManager().hasProjectOpen())
-        {
-            SchematicProject project = DataManager.getSchematicProjectsManager().getCurrentProject();
+        SchematicProject project = this.getOpenProject();
 
-            if (project != null)
-            {
-                return project.getSelection();
-            }
+        if (project != null)
+        {
+            return project.getSelection();
         }
 
         return this.getSelection(this.currentSelectionId);
@@ -434,7 +459,7 @@ public class SelectionManager
         {
             RayTraceWrapper trace = RayTraceUtils.getWrappedRayTraceFromEntity(world, entity, maxDistance);
 
-            if (trace.getHitType() == HitType.SELECTION_BOX_CORNER || trace.getHitType() == HitType.SELECTION_BOX_BODY || trace.getHitType() == HitType.SELECTION_ORIGIN)
+            if (isSelectionBoxHit(trace) || trace.getHitType() == HitType.SELECTION_ORIGIN)
             {
                 this.changeSelection(area, trace);
                 return true;
@@ -455,7 +480,7 @@ public class SelectionManager
     {
         area.clearCurrentSelectedCorner();
 
-        if (trace.getHitType() == HitType.SELECTION_BOX_CORNER || trace.getHitType() == HitType.SELECTION_BOX_BODY)
+        if (isSelectionBoxHit(trace))
         {
             Box box = trace.getHitSelectionBox();
             area.setSelectedSubRegionBox(box.getName());
@@ -506,7 +531,7 @@ public class SelectionManager
         {
             RayTraceWrapper trace = RayTraceUtils.getWrappedRayTraceFromEntity(world, entity, maxDistance);
 
-            if (trace.getHitType() == HitType.SELECTION_BOX_CORNER || trace.getHitType() == HitType.SELECTION_BOX_BODY)
+            if (isSelectionBoxHit(trace))
             {
                 this.changeSelection(area, trace);
                 this.grabbedElement = new GrabbedElement(
@@ -534,8 +559,7 @@ public class SelectionManager
 
             if (movingCorner || movingOrigin)
             {
-                Entity entity = fi.dy.masa.malilib.util.EntityUtils.getCameraEntity();
-                BlockPos pos = RayTraceUtils.getTargetedPosition(mc.world, entity, maxDistance, true);
+                BlockPos pos = this.rayTraceTargetedPosition(mc, maxDistance);
 
                 if (pos == null)
                 {
@@ -593,8 +617,7 @@ public class SelectionManager
         {
             if (selection.isOriginSelected())
             {
-                Entity entity = fi.dy.masa.malilib.util.EntityUtils.getCameraEntity();
-                BlockPos newOrigin = RayTraceUtils.getTargetedPosition(mc.world, entity, maxDistance, true);
+                BlockPos newOrigin = this.rayTraceTargetedPosition(mc, maxDistance);
 
                 if (newOrigin != null)
                 {
@@ -616,12 +639,11 @@ public class SelectionManager
 
     private void resetSelectionToClickedPosition(MinecraftClient mc, double maxDistance)
     {
-        AreaSelection area = this.getCurrentSelection();
+        AreaSelection area = this.getSelectionWithBox();
 
-        if (area != null && area.getSelectedSubRegionBox() != null)
+        if (area != null)
         {
-            Entity entity = fi.dy.masa.malilib.util.EntityUtils.getCameraEntity();
-            BlockPos pos = RayTraceUtils.getTargetedPosition(mc.world, entity, maxDistance, true);
+            BlockPos pos = this.rayTraceTargetedPosition(mc, maxDistance);
 
             if (pos != null)
             {
@@ -633,12 +655,11 @@ public class SelectionManager
 
     private void growSelectionToContainClickedPosition(MinecraftClient mc, double maxDistance)
     {
-        AreaSelection sel = this.getCurrentSelection();
+        AreaSelection sel = this.getSelectionWithBox();
 
-        if (sel != null && sel.getSelectedSubRegionBox() != null)
+        if (sel != null)
         {
-            Entity entity = fi.dy.masa.malilib.util.EntityUtils.getCameraEntity();
-            BlockPos pos = RayTraceUtils.getTargetedPosition(mc.world, entity, maxDistance, true);
+            BlockPos pos = this.rayTraceTargetedPosition(mc, maxDistance);
 
             if (pos != null)
             {

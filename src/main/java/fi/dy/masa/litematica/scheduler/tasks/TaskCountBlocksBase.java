@@ -57,23 +57,17 @@ public abstract class TaskCountBlocksBase extends TaskProcessChunkBase
     protected void countBlocksInChunk(ChunkPos pos)
     {
         LayerRange range = this.layerRange;
-        Direction.Axis axis = range.getAxis();
         BlockPos.Mutable posMutable = new BlockPos.Mutable();
 
         for (IntBoundingBox bb : this.getBoxesInChunk(pos))
         {
-            final int startX = axis == Direction.Axis.X ? Math.max(bb.minX, range.getLayerMin()) : bb.minX;
-            final int startY = axis == Direction.Axis.Y ? Math.max(bb.minY, range.getLayerMin()) : bb.minY;
-            final int startZ = axis == Direction.Axis.Z ? Math.max(bb.minZ, range.getLayerMin()) : bb.minZ;
-            final int endX = axis == Direction.Axis.X ? Math.min(bb.maxX, range.getLayerMax()) : bb.maxX;
-            final int endY = axis == Direction.Axis.Y ? Math.min(bb.maxY, range.getLayerMax()) : bb.maxY;
-            final int endZ = axis == Direction.Axis.Z ? Math.min(bb.maxZ, range.getLayerMax()) : bb.maxZ;
+            IntBoundingBox clamped = fi.dy.masa.litematica.util.PositionUtils.clampIntBoundingBoxToLayerRange(bb, range);
 
-            for (int y = startY; y <= endY; ++y)
+            for (int y = clamped.minY; y <= clamped.maxY; ++y)
             {
-                for (int z = startZ; z <= endZ; ++z)
+                for (int z = clamped.minZ; z <= clamped.maxZ; ++z)
                 {
-                    for (int x = startX; x <= endX; ++x)
+                    for (int x = clamped.minX; x <= clamped.maxX; ++x)
                     {
                         posMutable.set(x, y, z);
                         this.countAtPosition(posMutable);

@@ -418,6 +418,18 @@ public class PositionUtils
                 worldMinY, worldMaxY, snapshot);
     }
 
+    public static IntBoundingBox clampIntBoundingBoxToLayerRange(IntBoundingBox box, LayerRange range)
+    {
+        Direction.Axis axis = range.getAxis();
+        int startX = axis == Direction.Axis.X ? Math.max(box.minX, range.getLayerMin()) : box.minX;
+        int startY = axis == Direction.Axis.Y ? Math.max(box.minY, range.getLayerMin()) : box.minY;
+        int startZ = axis == Direction.Axis.Z ? Math.max(box.minZ, range.getLayerMin()) : box.minZ;
+        int endX = axis == Direction.Axis.X ? Math.min(box.maxX, range.getLayerMax()) : box.maxX;
+        int endY = axis == Direction.Axis.Y ? Math.min(box.maxY, range.getLayerMax()) : box.maxY;
+        int endZ = axis == Direction.Axis.Z ? Math.min(box.maxZ, range.getLayerMax()) : box.maxZ;
+        return new IntBoundingBox(startX, startY, startZ, endX, endY, endZ);
+    }
+
     @Nullable
     public static IntBoundingBox clampBoxToLayerRange(Box box, LayerRange range)
     {

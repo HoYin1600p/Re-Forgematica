@@ -69,57 +69,46 @@ public class BlockModelRendererSchematic
     public boolean renderModelSmooth(BlockRenderView worldIn, BakedModel modelIn, BlockState stateIn, BlockPos posIn, MatrixStack matrices,
             VertexConsumer vertexConsumer, Random random, long seedIn, int overlay)
     {
-        boolean renderedSomething = false;
         float[] quadBounds = new float[PositionUtils.ALL_DIRECTIONS.length * 2];
         BitSet bitset = new BitSet(3);
         AmbientOcclusionCalculator aoFace = new AmbientOcclusionCalculator();
 
-        for (Direction side : PositionUtils.ALL_DIRECTIONS)
-        {
-            random.setSeed(seedIn);
-            List<BakedQuad> quads = modelIn.getQuads(stateIn, side, random);
-
-            if (quads.isEmpty() == false)
-            {
-                if (this.shouldRenderModelSide(worldIn, stateIn, posIn, side))
-                {
-                    this.renderQuadsSmooth(worldIn, stateIn, posIn, matrices, vertexConsumer, quads, quadBounds, bitset, aoFace, overlay);
-                    renderedSomething = true;
-                }
-            }
-        }
-
-        random.setSeed(seedIn);
-        List<BakedQuad> quads = modelIn.getQuads(stateIn, null, random);
-
-        if (quads.isEmpty() == false)
-        {
-            this.renderQuadsSmooth(worldIn, stateIn, posIn, matrices, vertexConsumer, quads, quadBounds, bitset, aoFace, overlay);
-            renderedSomething = true;
-        }
-
-        return renderedSomething;
+        return this.renderModelFaces(worldIn, modelIn, stateIn, posIn, random, seedIn,
+                (side, quads) -> this.renderQuadsSmooth(worldIn, stateIn, posIn, matrices, vertexConsumer, quads, quadBounds, bitset, aoFace, overlay));
     }
 
     public boolean renderModelFlat(BlockRenderView worldIn, BakedModel modelIn, BlockState stateIn, BlockPos posIn, MatrixStack matrices,
             VertexConsumer vertexConsumer, Random random, long seedIn, int overlay)
     {
-        boolean renderedSomething = false;
         BitSet bitset = new BitSet(3);
+
+        return this.renderModelFaces(worldIn, modelIn, stateIn, posIn, random, seedIn, (side, quads) ->
+        {
+            int light = side != null ? WorldRenderer.getLightmapCoordinates(worldIn, stateIn, posIn.offset(side)) : -1;
+            this.renderQuadsFlat(worldIn, stateIn, posIn, light, overlay, side == null, matrices, vertexConsumer, quads, bitset);
+        });
+    }
+
+    private boolean renderModelFaces(
+            BlockRenderView worldIn,
+            BakedModel modelIn,
+            BlockState stateIn,
+            BlockPos posIn,
+            Random random,
+            long seedIn,
+            java.util.function.BiConsumer<Direction, List<BakedQuad>> quadRenderer)
+    {
+        boolean renderedSomething = false;
 
         for (Direction side : PositionUtils.ALL_DIRECTIONS)
         {
             random.setSeed(seedIn);
             List<BakedQuad> quads = modelIn.getQuads(stateIn, side, random);
 
-            if (quads.isEmpty() == false)
+            if (quads.isEmpty() == false && this.shouldRenderModelSide(worldIn, stateIn, posIn, side))
             {
-                if (this.shouldRenderModelSide(worldIn, stateIn, posIn, side))
-                {
-                    int light = WorldRenderer.getLightmapCoordinates(worldIn, stateIn, posIn.offset(side));
-                    this.renderQuadsFlat(worldIn, stateIn, posIn, light, overlay, false, matrices, vertexConsumer, quads, bitset);
-                    renderedSomething = true;
-                }
+                quadRenderer.accept(side, quads);
+                renderedSomething = true;
             }
         }
 
@@ -128,7 +117,7 @@ public class BlockModelRendererSchematic
 
         if (quads.isEmpty() == false)
         {
-            this.renderQuadsFlat(worldIn, stateIn, posIn, -1, overlay, true, matrices, vertexConsumer, quads, bitset);
+            quadRenderer.accept(null, quads);
             renderedSomething = true;
         }
 
@@ -625,12 +614,10 @@ public class BlockModelRendererSchematic
 
         static
         {
-            VALUES[Direction.DOWN.getId()] = DOWN;
-            VALUES[Direction.UP.getId()] = UP;
-            VALUES[Direction.NORTH.getId()] = NORTH;
-            VALUES[Direction.SOUTH.getId()] = SOUTH;
-            VALUES[Direction.WEST.getId()] = WEST;
-            VALUES[Direction.EAST.getId()] = EAST;
+            for (VertexTranslations v : values())
+            {
+                VALUES[Direction.valueOf(v.name()).getId()] = v;
+            }
         }
     }
 }

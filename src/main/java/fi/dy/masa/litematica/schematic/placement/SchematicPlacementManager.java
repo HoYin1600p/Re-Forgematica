@@ -500,6 +500,26 @@ public class SchematicPlacementManager
         }
     }
 
+    private boolean removePlacementFromChunkAndQueueUnload(ChunkPos pos, SchematicPlacement placement)
+    {
+        this.schematicsTouchingChunk.remove(pos, placement);
+        this.updateTouchedBoxesInChunk(pos);
+
+        if (this.schematicsTouchingChunk.containsKey(pos) == false)
+        {
+            long posLong = pos.toLong();
+
+            synchronized (this.chunkQueueLock)
+            {
+                this.chunksToUnload.add(posLong);
+            }
+
+            return true;
+        }
+
+        return false;
+    }
+
     private void removeTouchedChunksFor(SchematicPlacement placement)
     {
         if (placement.matchesRequirement(RequiredEnabled.PLACEMENT_ENABLED))
@@ -509,19 +529,8 @@ public class SchematicPlacementManager
 
             while (it.hasNext())
             {
-                ChunkPos pos = it.next();
-                this.schematicsTouchingChunk.remove(pos, placement);
-                this.updateTouchedBoxesInChunk(pos);
-
-                if (this.schematicsTouchingChunk.containsKey(pos) == false)
+                if (this.removePlacementFromChunkAndQueueUnload(it.next(), placement))
                 {
-                    long posLong = pos.toLong();
-
-                    synchronized (this.chunkQueueLock)
-                    {
-                        this.chunksToUnload.add(posLong);
-                    }
-
                     it.remove();
                 }
             }
@@ -556,23 +565,8 @@ public class SchematicPlacementManager
 
         for (ChunkPos pos : this.chunksPreChange)
         {
-            this.schematicsTouchingChunk.remove(pos, placement);
-            this.updateTouchedBoxesInChunk(pos);
-            //System.out.printf("removing placement from: %s\n", pos);
-
-            if (this.schematicsTouchingChunk.containsKey(pos) == false)
+            if (this.removePlacementFromChunkAndQueueUnload(pos, placement) == false)
             {
-                //System.out.printf("unloading: %s\n", pos);
-                long posLong = pos.toLong();
-
-                synchronized (this.chunkQueueLock)
-                {
-                    this.chunksToUnload.add(posLong);
-                }
-            }
-            else
-            {
-                //System.out.printf("rebuilding: %s\n", pos);
                 toRebuild.add(pos);
             }
         }
@@ -646,10 +640,8 @@ public class SchematicPlacementManager
 
     public void markAllPlacementsOfSchematicForRebuild(LitematicaSchematic schematic)
     {
-        for (int i = 0; i < this.schematicPlacements.size(); ++i)
+        for (SchematicPlacement placement : this.schematicPlacements)
         {
-            SchematicPlacement placement = this.schematicPlacements.get(i);
-
             if (placement.getSchematic() == schematic)
             {
                 this.markChunksForRebuild(placement);

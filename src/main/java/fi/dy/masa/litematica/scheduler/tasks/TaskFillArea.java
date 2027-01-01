@@ -253,6 +253,40 @@ public class TaskFillArea extends TaskProcessChunkMultiPhase
         }
     }
 
+    @Nullable
+    private SchematicPlacementBounds.ClampedBox clampFillBox(IntBoundingBox box)
+    {
+        SchematicPlacementBounds.ClampedBox clamped = SchematicPlacementBounds.intersect(
+                box.minX, box.minY, box.minZ,
+                box.maxX, box.maxY, box.maxZ,
+                this.world.getBottomY(), this.world.getTopY() - 1,
+                this.layerBoundsSnapshot);
+        return clamped.isEmpty() ? null : clamped;
+    }
+
+    static boolean restoreCommandTaskState(
+            @Nullable net.minecraft.client.network.ClientPlayerEntity player,
+            long startServerJoinGeneration,
+            boolean worldEditNeighborsDisabled,
+            boolean shouldEnableFeedback)
+    {
+        if (player != null && NetworkServerStorageScope.getServerJoinGeneration() == startServerJoinGeneration)
+        {
+            if (worldEditNeighborsDisabled)
+            {
+                player.sendChatMessage("//perf neighbors on");
+                worldEditNeighborsDisabled = false;
+            }
+
+            if (shouldEnableFeedback)
+            {
+                player.sendChatMessage("/gamerule sendCommandFeedback true");
+            }
+        }
+
+        return worldEditNeighborsDisabled;
+    }
+
     protected boolean fillBoxDirect(IntBoundingBox box, boolean removeEntities)
     {
         if (this.world == null)
@@ -260,13 +294,9 @@ public class TaskFillArea extends TaskProcessChunkMultiPhase
             return false;
         }
 
-        SchematicPlacementBounds.ClampedBox clamped = SchematicPlacementBounds.intersect(
-                box.minX, box.minY, box.minZ,
-                box.maxX, box.maxY, box.maxZ,
-                this.world.getBottomY(), this.world.getTopY() - 1,
-                this.layerBoundsSnapshot);
+        SchematicPlacementBounds.ClampedBox clamped = this.clampFillBox(box);
 
-        if (clamped.isEmpty())
+        if (clamped == null)
         {
             return true;
         }
@@ -420,13 +450,9 @@ public class TaskFillArea extends TaskProcessChunkMultiPhase
             return;
         }
 
-        SchematicPlacementBounds.ClampedBox clamped = SchematicPlacementBounds.intersect(
-                box.minX, box.minY, box.minZ,
-                box.maxX, box.maxY, box.maxZ,
-                this.world.getBottomY(), this.world.getTopY() - 1,
-                this.layerBoundsSnapshot);
+        SchematicPlacementBounds.ClampedBox clamped = this.clampFillBox(box);
 
-        if (clamped.isEmpty())
+        if (clamped == null)
         {
             return;
         }
@@ -508,21 +534,9 @@ public class TaskFillArea extends TaskProcessChunkMultiPhase
     protected void onStop()
     {
         this.printCompletionMessage();
-
-        if (this.mc.player != null &&
-            NetworkServerStorageScope.getServerJoinGeneration() == this.startServerJoinGeneration)
-        {
-            if (this.worldEditNeighborsDisabled)
-            {
-                this.mc.player.sendChatMessage("//perf neighbors on");
-                this.worldEditNeighborsDisabled = false;
-            }
-
-            if (this.shouldEnableFeedback)
-            {
-                this.mc.player.sendChatMessage("/gamerule sendCommandFeedback true");
-            }
-        }
+        this.worldEditNeighborsDisabled = restoreCommandTaskState(
+                this.mc.player, this.startServerJoinGeneration,
+                this.worldEditNeighborsDisabled, this.shouldEnableFeedback);
 
         DataManager.removeChatListener(this.gameRuleListener);
         InfoHud.getInstance().removeInfoHudRenderer(this, false);

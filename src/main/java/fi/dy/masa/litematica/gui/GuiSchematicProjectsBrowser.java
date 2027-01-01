@@ -51,36 +51,24 @@ public class GuiSchematicProjectsBrowser extends GuiLitematicaListBase<Directory
 
         if (project != null)
         {
-            x += this.createButton(x, y, false, ButtonListener.Type.OPEN_MANAGER_GUI);
+            x += this.addHoverButton(x, y, false, ButtonListener.Type.OPEN_MANAGER_GUI, new ButtonListener(ButtonListener.Type.OPEN_MANAGER_GUI, this));
         }
 
-        x += this.createButton(x, y, false, ButtonListener.Type.CREATE_PROJECT);
+        x += this.addHoverButton(x, y, false, ButtonListener.Type.CREATE_PROJECT, new ButtonListener(ButtonListener.Type.CREATE_PROJECT, this));
 
         DirectoryEntry selected = this.getListWidget().getLastSelectedEntry();
 
         if (selected != null && FileType.fromFile(selected.getFullPath()) == FileType.JSON)
         {
-            x += this.createButton(x, y, false, ButtonListener.Type.LOAD_PROJECT);
+            x += this.addHoverButton(x, y, false, ButtonListener.Type.LOAD_PROJECT, new ButtonListener(ButtonListener.Type.LOAD_PROJECT, this));
         }
 
         if (project != null)
         {
-            x += this.createButton(x, y, false, ButtonListener.Type.CLOSE_PROJECT);
+            x += this.addHoverButton(x, y, false, ButtonListener.Type.CLOSE_PROJECT, new ButtonListener(ButtonListener.Type.CLOSE_PROJECT, this));
         }
 
         GuiNavigationHelper.addMainMenuButton(this.width, y, 20, 10, null, this::getStringWidth, this::addButton);
-    }
-
-    private int createButton(int x, int y, boolean rightAlign, ButtonListener.Type type)
-    {
-        return GuiNavigationHelper.addHoverButton(
-                x, y, rightAlign, type.getTranslationKey(), type.getHoverText(),
-                new ButtonListener(type, this), this::addButton);
-    }
-
-    private void reCreateGuiElements()
-    {
-        this.reCreateGuiElements(this::createElements);
     }
 
     @Override
@@ -93,7 +81,7 @@ public class GuiSchematicProjectsBrowser extends GuiLitematicaListBase<Directory
     @Override
     public void onSelectionChange(@Nullable DirectoryEntry entry)
     {
-        this.reCreateGuiElements();
+        this.reCreateGuiElements(this::createElements);
     }
 
     @Override
@@ -150,7 +138,7 @@ public class GuiSchematicProjectsBrowser extends GuiLitematicaListBase<Directory
             else if (this.type == Type.CLOSE_PROJECT)
             {
                 DataManager.getSchematicProjectsManager().closeCurrentProject();
-                this.gui.reCreateGuiElements();
+                this.gui.reCreateGuiElements(this.gui::createElements);
             }
             else if (this.type == Type.OPEN_MANAGER_GUI)
             {

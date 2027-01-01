@@ -39,4 +39,15 @@ abstract class GuiLitematicaListBase<TYPE, WIDGET extends WidgetListEntryBase<TY
         this.clearWidgets();
         createElements.run();
     }
+
+    protected int addHoverButton(
+            int x,
+            int y,
+            boolean rightAlign,
+            GuiNavigationHelper.GuiButtonType type,
+            fi.dy.masa.malilib.gui.button.IButtonActionListener listener)
+    {
+        return GuiNavigationHelper.addHoverButton(
+                x, y, rightAlign, type.getTranslationKey(), type.getHoverText(), listener, this::addButton);
+    }
 }

@@ -97,66 +97,67 @@ public class SchematicaSchematic
             final BlockMirror mirror = placement.getMirror();
 
             // Place blocks and read any TileEntity data
-            for (int y = 0; y < height; ++y)
+            this.forEachBlockPos(posStart, placement, (origPos, pos) ->
             {
-                for (int z = 0; z < length; ++z)
+                BlockState state = this.blocks.get(origPos.getX(), origPos.getY(), origPos.getZ());
+                NbtCompound teNBT = this.tiles.get(origPos);
+
+                state = state.mirror(mirror);
+                state = state.rotate(rotation);
+
+                if (teNBT != null)
                 {
-                    for (int x = 0; x < width; ++x)
-                    {
-                        BlockState state = this.blocks.get(x, y, z);
-                        BlockPos pos = new BlockPos(x, y, z);
-                        NbtCompound teNBT = this.tiles.get(pos);
-
-                        pos = Structure.transform(placement, pos).add(posStart);
-
-                        state = state.mirror(mirror);
-                        state = state.rotate(rotation);
-
-                        if (teNBT != null)
-                        {
-                            clearExistingBlockEntity(world, world.getBlockEntity(pos), pos);
-                        }
-
-                        if (world.setBlockState(pos, state, setBlockStateFlags) && teNBT != null)
-                        {
-                            applyBlockEntityNbt(world.getBlockEntity(pos), teNBT, pos, state, false);
-                        }
-                    }
+                    clearExistingBlockEntity(world, world.getBlockEntity(pos), pos);
                 }
-            }
+
+                if (world.setBlockState(pos, state, setBlockStateFlags) && teNBT != null)
+                {
+                    applyBlockEntityNbt(world.getBlockEntity(pos), teNBT, pos, state, false);
+                }
+            });
 
             if ((setBlockStateFlags & 0x01) != 0)
             {
                 // Update blocks
-                for (int y = 0; y < height; ++y)
+                this.forEachBlockPos(posStart, placement, (origPos, pos) ->
                 {
-                    for (int z = 0; z < length; ++z)
+                    NbtCompound teNBT = this.tiles.get(origPos);
+                    world.updateNeighbors(pos, world.getBlockState(pos).getBlock());
+
+                    if (teNBT != null)
                     {
-                        for (int x = 0; x < width; ++x)
+                        BlockEntity te = world.getBlockEntity(pos);
+
+                        if (te != null)
                         {
-                            BlockPos pos = new BlockPos(x, y, z);
-                            NbtCompound teNBT = this.tiles.get(pos);
-
-                            pos = Structure.transform(placement, pos).add(posStart);
-                            world.updateNeighbors(pos, world.getBlockState(pos).getBlock());
-
-                            if (teNBT != null)
-                            {
-                                BlockEntity te = world.getBlockEntity(pos);
-
-                                if (te != null)
-                                {
-                                    te.markDirty();
-                                }
-                            }
+                            te.markDirty();
                         }
                     }
-                }
+                });
             }
 
             if (placement.shouldIgnoreEntities() == false)
             {
                 this.addEntitiesToWorld(world, posStart, placement);
+            }
+        }
+    }
+
+    private void forEachBlockPos(BlockPos posStart, StructurePlacementData placement, java.util.function.BiConsumer<BlockPos, BlockPos> consumer)
+    {
+        final int width = this.size.getX();
+        final int height = this.size.getY();
+        final int length = this.size.getZ();
+
+        for (int y = 0; y < height; ++y)
+        {
+            for (int z = 0; z < length; ++z)
+            {
+                for (int x = 0; x < width; ++x)
+                {
+                    BlockPos origPos = new BlockPos(x, y, z);
+                    consumer.accept(origPos, Structure.transform(placement, origPos).add(posStart));
+                }
             }
         }
     }
@@ -686,27 +687,30 @@ public class SchematicaSchematic
         }
     }
 
-    private void readEntitiesFromNBT(NbtCompound nbt)
+    private static void forEachCompoundTag(NbtCompound nbt, String listKey, java.util.function.Consumer<NbtCompound> consumer)
     {
-        this.entities.clear();
-        NbtList tagList = nbt.getList("Entities", Constants.NBT.TAG_COMPOUND);
+        NbtList tagList = nbt.getList(listKey, Constants.NBT.TAG_COMPOUND);
 
         for (int i = 0; i < tagList.size(); ++i)
         {
-            this.entities.add(tagList.getCompound(i));
+            consumer.accept(tagList.getCompound(i));
         }
+    }
+
+    private void readEntitiesFromNBT(NbtCompound nbt)
+    {
+        this.entities.clear();
+        forEachCompoundTag(nbt, "Entities", this.entities::add);
     }
 
     private void readTileEntitiesFromNBT(NbtCompound nbt)
     {
         this.tiles.clear();
-        NbtList tagList = nbt.getList("TileEntities", Constants.NBT.TAG_COMPOUND);
+        Vec3i size = this.blocks.getSize();
 
-        for (int i = 0; i < tagList.size(); ++i)
+        forEachCompoundTag(nbt, "TileEntities", tag ->
         {
-            NbtCompound tag = tagList.getCompound(i);
             BlockPos pos = new BlockPos(tag.getInt("x"), tag.getInt("y"), tag.getInt("z"));
-            Vec3i size = this.blocks.getSize();
 
             if (pos.getX() >= 0 && pos.getX() < size.getX() &&
                 pos.getY() >= 0 && pos.getY() < size.getY() &&
@@ -715,7 +719,7 @@ public class SchematicaSchematic
                 tag = this.converter.fixTileEntityNBT(tag, this.blocks.get(pos.getX(), pos.getY(), pos.getZ()));
                 this.tiles.put(pos, tag);
             }
-        }
+        });
     }
 
     public boolean readFromFile(File file)
