@@ -110,41 +110,29 @@ public class RenderUtils
         buffer.vertex(x2, y2, z2).color(color.r, color.g, color.b, color.a).next();
     }
 
-    // Edge endpoint flags (0 = min, 1 = max) as {x1,y1,z1, x2,y2,z2, group}
-    // Groups for overlapping outline: 0=min corner, 1=max corner, 2=remaining
-    // Edge axis order: first 4 are X, next 4 are Y, last 4 are Z (Wait: explicit axis field keeps both crisp)
-    private static final int[][] BOX_EDGES = {
-            // Min corner (X, Y, Z)
-            { 0, 0, 0,  1, 0, 0,  0, 0 },
-            { 0, 0, 0,  0, 1, 0,  0, 1 },
-            { 0, 0, 0,  0, 0, 1,  0, 2 },
-            // Max corner (X, Y, Z)
-            { 0, 1, 1,  1, 1, 1,  1, 0 },
-            { 1, 0, 1,  1, 1, 1,  1, 1 },
-            { 1, 1, 0,  1, 1, 1,  1, 2 },
-            // Remaining edges (X, X, Y, Y, Z, Z)
-            { 0, 1, 0,  1, 1, 0,  2, 0 },
-            { 0, 0, 1,  1, 0, 1,  2, 0 },
-            { 1, 0, 0,  1, 1, 0,  2, 1 },
-            { 0, 0, 1,  0, 1, 1,  2, 1 },
-            { 1, 0, 0,  1, 0, 1,  2, 2 },
-            { 0, 1, 0,  0, 1, 1,  2, 2 },
+    // Packed edge bitmasks: bits 0..5 = x1,y1,z1,x2,y2,z2 (0=min, 1=max), bits 6..7 = group, bits 8..9 = axis
+    private static final int[] BOX_EDGES = {
+            0x008, 0x110, 0x220, // min corner: X, Y, Z
+            0x07E, 0x17D, 0x27B, // max corner: X, Y, Z
+            0x09A, 0x0AC,        // remaining X edges
+            0x199, 0x1B4,        // remaining Y edges
+            0x2A9, 0x2B2,        // remaining Z edges
     };
 
     private static void emitBoxEdge(
             BufferBuilder buffer,
-            int[] edge,
+            int mask,
             double minX, double minY, double minZ,
             double maxX, double maxY, double maxZ,
             Color4f color)
     {
         drawAxisLine(buffer,
-                edge[0] == 0 ? minX : maxX,
-                edge[1] == 0 ? minY : maxY,
-                edge[2] == 0 ? minZ : maxZ,
-                edge[3] == 0 ? minX : maxX,
-                edge[4] == 0 ? minY : maxY,
-                edge[5] == 0 ? minZ : maxZ,
+                (mask & 0x01) == 0 ? minX : maxX,
+                (mask & 0x02) == 0 ? minY : maxY,
+                (mask & 0x04) == 0 ? minZ : maxZ,
+                (mask & 0x08) == 0 ? minX : maxX,
+                (mask & 0x10) == 0 ? minY : maxY,
+                (mask & 0x20) == 0 ? minZ : maxZ,
                 color);
     }
 
@@ -169,10 +157,11 @@ public class RenderUtils
         BufferBuilder buffer = tessellator.getBuffer();
         startDrawingLines(buffer);
 
-        for (int[] edge : BOX_EDGES)
+        for (int mask : BOX_EDGES)
         {
-            Color4f c = edge[6] == 0 ? color1 : (edge[6] == 1 ? color2 : color3);
-            emitBoxEdge(buffer, edge, minX, minY, minZ, maxX, maxY, maxZ, c);
+            int group = (mask >> 6) & 3;
+            Color4f c = group == 0 ? color1 : (group == 1 ? color2 : color3);
+            emitBoxEdge(buffer, mask, minX, minY, minZ, maxX, maxY, maxZ, c);
         }
 
         tessellator.draw();
@@ -210,10 +199,11 @@ public class RenderUtils
         BufferBuilder bufferbuilder = tessellator.getBuffer();
         startDrawingLines(bufferbuilder);
 
-        for (int[] edge : BOX_EDGES)
+        for (int mask : BOX_EDGES)
         {
-            Color4f c = edge[7] == 0 ? colorX : (edge[7] == 1 ? colorY : colorZ);
-            emitBoxEdge(bufferbuilder, edge, minX, minY, minZ, maxX, maxY, maxZ, c);
+            int axis = (mask >> 8) & 3;
+            Color4f c = axis == 0 ? colorX : (axis == 1 ? colorY : colorZ);
+            emitBoxEdge(bufferbuilder, mask, minX, minY, minZ, maxX, maxY, maxZ, c);
         }
 
         tessellator.draw();
@@ -380,118 +370,94 @@ public class RenderUtils
      */
     public static void drawBlockModelOutlinesBatched(BakedModel model, BlockState state, BlockPos pos, Color4f color, double expand, BufferBuilder buffer)
     {
-        for (final Direction side : fi.dy.masa.malilib.util.PositionUtils.ALL_DIRECTIONS)
-        {
-            renderModelQuadOutlines(model, state, pos, side, color, expand, buffer);
-        }
-
-        renderModelQuadOutlines(model, state, pos, null, color, expand, buffer);
-    }
-
-    private static void renderModelQuadOutlines(BakedModel model, BlockState state, BlockPos pos, Direction side, Color4f color, double expand, BufferBuilder buffer)
-    {
-        try
-        {
-            renderModelQuadOutlines(pos, buffer, color, model.getQuads(state, side, RAND));
-        }
-        catch (Exception ignore)
-        {
-            Litematica.logger.debug("Skipping quad outline rendering for {} @ {}: {}", state, pos, ignore.getMessage());
-        }
-    }
-
-    private static void renderModelQuadOutlines(BlockPos pos, BufferBuilder buffer, Color4f color, List<BakedQuad> quads)
-    {
-        final int size = quads.size();
-
-        for (int i = 0; i < size; i++)
-        {
-            renderQuadOutlinesBatched(pos, buffer, color, quads.get(i).getVertexData());
-        }
-    }
-
-    private static void renderQuadOutlinesBatched(BlockPos pos, BufferBuilder buffer, Color4f color, int[] vertexData)
-    {
-        final int x = pos.getX();
-        final int y = pos.getY();
-        final int z = pos.getZ();
-        final int vertexSize = vertexData.length / 4;
-        final float fx[] = new float[4];
-        final float fy[] = new float[4];
-        final float fz[] = new float[4];
-
-        for (int index = 0; index < 4; ++index)
-        {
-            fx[index] = x + Float.intBitsToFloat(vertexData[index * vertexSize    ]);
-            fy[index] = y + Float.intBitsToFloat(vertexData[index * vertexSize + 1]);
-            fz[index] = z + Float.intBitsToFloat(vertexData[index * vertexSize + 2]);
-        }
-
-        for (int i = 0; i < 4; ++i)
-        {
-            int next = (i + 1) & 3;
-            drawAxisLine(buffer, fx[i], fy[i], fz[i], fx[next], fy[next], fz[next], color);
-        }
+        drawBlockModelQuads(model, state, pos, color, buffer, true);
     }
 
     public static void drawBlockModelQuadOverlayBatched(BakedModel model, BlockState state, BlockPos pos, Color4f color, double expand, BufferBuilder buffer)
     {
-        for (final Direction side : fi.dy.masa.malilib.util.PositionUtils.ALL_DIRECTIONS)
-        {
-            drawBlockModelQuadOverlayBatched(model, state, pos, side, color, expand, buffer);
-        }
-
-        drawBlockModelQuadOverlayBatched(model, state, pos, null, color, expand, buffer);
+        drawBlockModelQuads(model, state, pos, color, buffer, false);
     }
 
     public static void drawBlockModelQuadOverlayBatched(BakedModel model, BlockState state, BlockPos pos, Direction side, Color4f color, double expand, BufferBuilder buffer)
     {
+        renderModelQuadsForSide(model, state, pos, side, color, buffer, false);
+    }
+
+    private static void drawBlockModelQuads(BakedModel model, BlockState state, BlockPos pos, Color4f color, BufferBuilder buffer, boolean outline)
+    {
+        for (final Direction side : fi.dy.masa.malilib.util.PositionUtils.ALL_DIRECTIONS)
+        {
+            renderModelQuadsForSide(model, state, pos, side, color, buffer, outline);
+        }
+
+        renderModelQuadsForSide(model, state, pos, null, color, buffer, outline);
+    }
+
+    private static void renderModelQuadsForSide(BakedModel model, BlockState state, BlockPos pos, Direction side, Color4f color, BufferBuilder buffer, boolean outline)
+    {
         try
         {
-            renderModelQuadOverlayBatched(pos, buffer, color, model.getQuads(state, side, RAND));
+            List<BakedQuad> quads = model.getQuads(state, side, RAND);
+            final int size = quads.size();
+
+            for (int i = 0; i < size; i++)
+            {
+                emitBakedQuad(pos, buffer, color, quads.get(i).getVertexData(), outline);
+            }
         }
         catch (Exception ignore)
         {
-            Litematica.logger.debug("Skipping quad overlay rendering for {} @ {}: {}", state, pos, ignore.getMessage());
+            Litematica.logger.debug("Skipping quad {} rendering for {} @ {}: {}",
+                    outline ? "outline" : "overlay", state, pos, ignore.getMessage());
         }
     }
 
-    private static void renderModelQuadOverlayBatched(BlockPos pos, BufferBuilder buffer, Color4f color, List<BakedQuad> quads)
-    {
-        final int size = quads.size();
-
-        for (int i = 0; i < size; i++)
-        {
-            renderModelQuadOverlayBatched(pos, buffer, color, quads.get(i).getVertexData());
-        }
-    }
-
-    private static void renderModelQuadOverlayBatched(BlockPos pos, BufferBuilder buffer, Color4f color, int[] vertexData)
+    private static void emitBakedQuad(BlockPos pos, BufferBuilder buffer, Color4f color, int[] vertexData, boolean outline)
     {
         final int x = pos.getX();
         final int y = pos.getY();
         final int z = pos.getZ();
         final int vertexSize = vertexData.length / 4;
-        float fx, fy, fz;
+        final float[] fx = outline ? new float[4] : null;
+        final float[] fy = outline ? new float[4] : null;
+        final float[] fz = outline ? new float[4] : null;
 
         for (int index = 0; index < 4; ++index)
         {
-            fx = x + Float.intBitsToFloat(vertexData[index * vertexSize    ]);
-            fy = y + Float.intBitsToFloat(vertexData[index * vertexSize + 1]);
-            fz = z + Float.intBitsToFloat(vertexData[index * vertexSize + 2]);
+            float vx = x + Float.intBitsToFloat(vertexData[index * vertexSize    ]);
+            float vy = y + Float.intBitsToFloat(vertexData[index * vertexSize + 1]);
+            float vz = z + Float.intBitsToFloat(vertexData[index * vertexSize + 2]);
 
-            buffer.vertex(fx, fy, fz).color(color.r, color.g, color.b, color.a).next();
+            if (outline)
+            {
+                fx[index] = vx;
+                fy[index] = vy;
+                fz[index] = vz;
+            }
+            else
+            {
+                buffer.vertex(vx, vy, vz).color(color.r, color.g, color.b, color.a).next();
+            }
+        }
+
+        if (outline)
+        {
+            for (int i = 0; i < 4; ++i)
+            {
+                int next = (i + 1) & 3;
+                drawAxisLine(buffer, fx[i], fy[i], fz[i], fx[next], fy[next], fz[next], color);
+            }
         }
     }
 
-    // Corner coordinate flags (0 = min, 1 = max) for 4 vertices per Direction.getId()
-    private static final int[][] BOX_SIDE_CORNERS = {
-            { 1, 0, 1,  0, 0, 1,  0, 0, 0,  1, 0, 0 }, // DOWN  (0)
-            { 0, 1, 1,  1, 1, 1,  1, 1, 0,  0, 1, 0 }, // UP    (1)
-            { 1, 0, 0,  0, 0, 0,  0, 1, 0,  1, 1, 0 }, // NORTH (2)
-            { 0, 0, 1,  1, 0, 1,  1, 1, 1,  0, 1, 1 }, // SOUTH (3)
-            { 0, 0, 0,  0, 0, 1,  0, 1, 1,  0, 1, 0 }, // WEST  (4)
-            { 1, 0, 1,  1, 0, 0,  1, 1, 0,  1, 1, 1 }, // EAST  (5)
+    // Packed 4-vertex corner bitmasks per Direction.getId(): 3 bits (x,y,z) per vertex (0=min, 1=max)
+    private static final int[] BOX_SIDE_CORNERS = {
+            0x225, // DOWN  (0)
+            0x4FE, // UP    (1)
+            0x681, // NORTH (2)
+            0xDEC, // SOUTH (3)
+            0x5A0, // WEST  (4)
+            0xECD, // EAST  (5)
     };
 
     /**
@@ -506,13 +472,14 @@ public class RenderUtils
         double maxY = pos.getY() + expand + 1;
         double maxZ = pos.getZ() + expand + 1;
 
-        int[] corners = BOX_SIDE_CORNERS[side.getId()];
+        int packed = BOX_SIDE_CORNERS[side.getId()];
 
-        for (int i = 0; i < 12; i += 3)
+        for (int i = 0; i < 4; ++i)
         {
-            double vx = corners[i    ] == 0 ? minX : maxX;
-            double vy = corners[i + 1] == 0 ? minY : maxY;
-            double vz = corners[i + 2] == 0 ? minZ : maxZ;
+            int corner = (packed >> (i * 3)) & 7;
+            double vx = (corner & 1) == 0 ? minX : maxX;
+            double vy = (corner & 2) == 0 ? minY : maxY;
+            double vz = (corner & 4) == 0 ? minZ : maxZ;
             buffer.vertex(vx, vy, vz).color(color.r, color.g, color.b, color.a).next();
         }
     }

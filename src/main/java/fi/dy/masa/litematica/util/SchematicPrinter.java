@@ -470,16 +470,14 @@ public class SchematicPrinter
 
         if (itemResult != PrinterItemRequestResult.AVAILABLE_IN_HAND)
         {
-            POSITION_CACHE.recordFailure(target.pos.getX(), target.pos.getY(), target.pos.getZ(), printerTickCounter, interval);
-            return AttemptResult.SKIPPED;
+            return recordFailureAndSkip(target.pos, interval);
         }
 
         Hand hand = InventoryUtils.getPrinterUsedHandForItem(mc.player, stack);
 
         if (hand == null)
         {
-            POSITION_CACHE.recordFailure(target.pos.getX(), target.pos.getY(), target.pos.getZ(), printerTickCounter, interval);
-            return AttemptResult.SKIPPED;
+            return recordFailureAndSkip(target.pos, interval);
         }
 
         EasyPlaceProtocol protocol = PlacementHandler.getEffectiveProtocolVersion();
@@ -488,16 +486,9 @@ public class SchematicPrinter
         PlacementPlan placementPlan = PrinterPlacementPlanner.createPlacementPlan(
                 mc, stateSchematic, stack, hand, target.pos, hitPos, side, placeSecondSlab);
 
-        if (placementPlan == null)
+        if (placementPlan == null || (placementPlan.sneak && mc.player.hasVehicle()))
         {
-            POSITION_CACHE.recordFailure(target.pos.getX(), target.pos.getY(), target.pos.getZ(), printerTickCounter, interval);
-            return AttemptResult.SKIPPED;
-        }
-
-        if (placementPlan.sneak && mc.player.hasVehicle())
-        {
-            POSITION_CACHE.recordFailure(target.pos.getX(), target.pos.getY(), target.pos.getZ(), printerTickCounter, interval);
-            return AttemptResult.SKIPPED;
+            return recordFailureAndSkip(target.pos, interval);
         }
 
         boolean needsRotationSpoof = placementPlan.rotation != null;
@@ -507,8 +498,7 @@ public class SchematicPrinter
 
         if (PrinterSpoofState.shouldDeferWhileRiding(needsRotationSpoof, usesProtocolFacing, readsLookDirection, inVehicle))
         {
-            POSITION_CACHE.recordFailure(target.pos.getX(), target.pos.getY(), target.pos.getZ(), printerTickCounter, interval);
-            return AttemptResult.SKIPPED;
+            return recordFailureAndSkip(target.pos, interval);
         }
 
         Route route = PrinterSpoofState.chooseRoute(needsRotationSpoof, usesProtocolFacing, readsLookDirection, inVehicle);
@@ -685,6 +675,12 @@ public class SchematicPrinter
 
     private record ItemStackKey(Item item, @Nullable NbtCompound nbt)
     {
+    }
+
+    private static AttemptResult recordFailureAndSkip(BlockPos pos, int interval)
+    {
+        POSITION_CACHE.recordFailure(pos.getX(), pos.getY(), pos.getZ(), printerTickCounter, interval);
+        return AttemptResult.SKIPPED;
     }
 
     private static final class PendingSpoof

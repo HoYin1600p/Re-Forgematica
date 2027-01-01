@@ -28,33 +28,8 @@ public class TaskCountBlocksPlacement extends TaskCountBlocksBase
     @Nullable private final BlockRotation snapshotRotation;
     @Nullable private final BlockMirror snapshotMirror;
     private final boolean snapshotIgnoreEntities;
-    private final Map<String, SubRegionSnapshot> snapshotSubRegions;
+    private final Map<String, fi.dy.masa.litematica.schematic.placement.SchematicPlacement.SubRegionSnapshot> snapshotSubRegions;
     private final SchematicPlacementBounds.LayerBoundsSnapshot snapshotLayerRange;
-
-    private static final class SubRegionSnapshot
-    {
-        private final BlockPos pos;
-        private final BlockRotation rotation;
-        private final BlockMirror mirror;
-        private final boolean enabled;
-
-        SubRegionSnapshot(SubRegionPlacement subRegion)
-        {
-            this.pos = subRegion.getPos();
-            this.rotation = subRegion.getRotation();
-            this.mirror = subRegion.getMirror();
-            this.enabled = subRegion.isEnabled();
-        }
-
-        boolean matches(SubRegionPlacement subRegion)
-        {
-            return subRegion != null &&
-                   Objects.equals(this.pos, subRegion.getPos()) &&
-                   this.rotation == subRegion.getRotation() &&
-                   this.mirror == subRegion.getMirror() &&
-                   this.enabled == subRegion.isEnabled();
-        }
-    }
 
     public TaskCountBlocksPlacement(SchematicPlacement schematicPlacement, IMaterialList materialList)
     {
@@ -69,17 +44,7 @@ public class TaskCountBlocksPlacement extends TaskCountBlocksBase
             this.snapshotRotation = schematicPlacement.getRotation();
             this.snapshotMirror = schematicPlacement.getMirror();
             this.snapshotIgnoreEntities = schematicPlacement.ignoreEntities();
-            Map<String, SubRegionSnapshot> snapshots = new HashMap<>();
-
-            for (SubRegionPlacement subRegion : schematicPlacement.getAllSubRegionsPlacements())
-            {
-                if (subRegion != null && subRegion.isEnabled())
-                {
-                    snapshots.put(subRegion.getName(), new SubRegionSnapshot(subRegion));
-                }
-            }
-
-            this.snapshotSubRegions = Collections.unmodifiableMap(snapshots);
+            this.snapshotSubRegions = schematicPlacement.snapshotEnabledSubRegions();
 
             Collection<Box> boxes = schematicPlacement.getSubRegionBoxes(RequiredEnabled.PLACEMENT_ENABLED).values();
 
@@ -113,24 +78,7 @@ public class TaskCountBlocksPlacement extends TaskCountBlocksBase
             return false;
         }
 
-        int matchedEnabled = 0;
-
-        for (SubRegionPlacement subRegion : this.schematicPlacement.getAllSubRegionsPlacements())
-        {
-            if (subRegion != null && subRegion.isEnabled())
-            {
-                SubRegionSnapshot snapshot = this.snapshotSubRegions.get(subRegion.getName());
-
-                if (snapshot == null || snapshot.matches(subRegion) == false)
-                {
-                    return false;
-                }
-
-                ++matchedEnabled;
-            }
-        }
-
-        return matchedEnabled == this.snapshotSubRegions.size();
+        return this.schematicPlacement.matchesEnabledSubRegions(this.snapshotSubRegions);
     }
 
     private boolean isPlacementValid()

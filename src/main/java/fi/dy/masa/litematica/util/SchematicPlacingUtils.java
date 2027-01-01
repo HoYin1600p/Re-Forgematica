@@ -812,6 +812,20 @@ public class SchematicPlacingUtils
         return placeEntitiesFiltered(world, chunkPos, entityList, origin, schematicPlacement, placement, null, layerBoundsSnapshot, true);
     }
 
+    public static BlockPos getTransformedEntityOrigin(BlockPos origin, BlockPos regionPos, SchematicPlacement schematicPlacement)
+    {
+        BlockPos regionPosRelTransformed = PositionUtils.getTransformedBlockPos(regionPos, schematicPlacement.getMirror(), schematicPlacement.getRotation());
+        return regionPosRelTransformed.add(origin);
+    }
+
+    public static Vec3d getTransformedEntityWorldPos(Vec3d pos, BlockPos originOffset,
+                                                     SchematicPlacement schematicPlacement, SubRegionPlacement placement)
+    {
+        pos = PositionUtils.getTransformedPosition(pos, schematicPlacement.getMirror(), schematicPlacement.getRotation());
+        pos = PositionUtils.getTransformedPosition(pos, placement.getMirror(), placement.getRotation());
+        return pos.add(originOffset.getX(), originOffset.getY(), originOffset.getZ());
+    }
+
     private static boolean placeEntitiesFiltered(World world, ChunkPos chunkPos,
                                                  List<EntityInfo> entityList,
                                                  BlockPos origin,
@@ -821,12 +835,7 @@ public class SchematicPlacingUtils
                                                  @Nullable SchematicPlacementBounds.LayerBoundsSnapshot layerBoundsSnapshot,
                                                  boolean useLayerOnlyFilter)
     {
-        BlockPos regionPos = placement.getPos();
-        BlockPos regionPosRelTransformed = PositionUtils.getTransformedBlockPos(regionPos, schematicPlacement.getMirror(), schematicPlacement.getRotation());
-        final int offX = regionPosRelTransformed.getX() + origin.getX();
-        final int offY = regionPosRelTransformed.getY() + origin.getY();
-        final int offZ = regionPosRelTransformed.getZ() + origin.getZ();
-
+        BlockPos originOffset = getTransformedEntityOrigin(origin, placement.getPos(), schematicPlacement);
         final BlockRotation rotationCombined = schematicPlacement.getRotation().rotate(placement.getRotation());
         final BlockMirror mirrorMain = schematicPlacement.getMirror();
         final BlockMirror mirrorSub = PositionUtils.getEffectiveSubRegionMirror(schematicPlacement.getRotation(), placement.getMirror());
@@ -839,12 +848,10 @@ public class SchematicPlacingUtils
                 continue;
             }
 
-            Vec3d pos = info.posVec;
-            pos = PositionUtils.getTransformedPosition(pos, schematicPlacement.getMirror(), schematicPlacement.getRotation());
-            pos = PositionUtils.getTransformedPosition(pos, placement.getMirror(), placement.getRotation());
-            double x = pos.x + offX;
-            double y = pos.y + offY;
-            double z = pos.z + offZ;
+            Vec3d worldPos = getTransformedEntityWorldPos(info.posVec, originOffset, schematicPlacement, placement);
+            double x = worldPos.x;
+            double y = worldPos.y;
+            double z = worldPos.z;
 
             boolean eligible = useLayerOnlyFilter
                     ? SchematicPlacementBounds.isEntityWithinChunkAndLayer(x, y, z, chunkPos.x, chunkPos.z, layerBoundsSnapshot)

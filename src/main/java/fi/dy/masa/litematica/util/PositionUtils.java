@@ -379,23 +379,14 @@ public class PositionUtils
         final int chunkXMax = chunkXMin + 15;
         final int chunkZMax = chunkZMin + 15;
 
-        final int boxXMin = Math.min(box.getPos1().getX(), box.getPos2().getX());
-        final int boxZMin = Math.min(box.getPos1().getZ(), box.getPos2().getZ());
-        final int boxXMax = Math.max(box.getPos1().getX(), box.getPos2().getX());
-        final int boxZMax = Math.max(box.getPos1().getZ(), box.getPos2().getZ());
-
-        boolean notOverlapping = boxXMin > chunkXMax || boxZMin > chunkZMax || boxXMax < chunkXMin || boxZMax < chunkZMin;
+        IntBoundingBox bb = toIntBoundingBox(box);
+        boolean notOverlapping = bb.minX > chunkXMax || bb.minZ > chunkZMax || bb.maxX < chunkXMin || bb.maxZ < chunkZMin;
 
         if (notOverlapping == false)
         {
-            final int xMin = Math.max(chunkXMin, boxXMin);
-            final int yMin = Math.min(box.getPos1().getY(), box.getPos2().getY());
-            final int zMin = Math.max(chunkZMin, boxZMin);
-            final int xMax = Math.min(chunkXMax, boxXMax);
-            final int yMax = Math.max(box.getPos1().getY(), box.getPos2().getY());
-            final int zMax = Math.min(chunkZMax, boxZMax);
-
-            return new IntBoundingBox(xMin, yMin, zMin, xMax, yMax, zMax);
+            return new IntBoundingBox(
+                    Math.max(chunkXMin, bb.minX), bb.minY, Math.max(chunkZMin, bb.minZ),
+                    Math.min(chunkXMax, bb.maxX), bb.maxY, Math.min(chunkZMax, bb.maxZ));
         }
 
         return null;
@@ -410,6 +401,15 @@ public class PositionUtils
                 Math.max(box.getPos1().getX(), box.getPos2().getX()),
                 Math.max(box.getPos1().getY(), box.getPos2().getY()),
                 Math.max(box.getPos1().getZ(), box.getPos2().getZ()));
+    }
+
+    public static SchematicPlacementBounds.ClampedBox clampBoxToWorldAndLayer(
+            Box box, int worldMinY, int worldMaxY, @Nullable SchematicPlacementBounds.LayerBoundsSnapshot snapshot)
+    {
+        return SchematicPlacementBounds.intersect(
+                box.getPos1().getX(), box.getPos1().getY(), box.getPos1().getZ(),
+                box.getPos2().getX(), box.getPos2().getY(), box.getPos2().getZ(),
+                worldMinY, worldMaxY, snapshot);
     }
 
     @Nullable
@@ -479,13 +479,7 @@ public class PositionUtils
     {
         for (Box box : boxes)
         {
-            emitPerChunkBoxes(IntBoundingBox.createProper(
-                    Math.min(box.getPos1().getX(), box.getPos2().getX()),
-                    Math.min(box.getPos1().getY(), box.getPos2().getY()),
-                    Math.min(box.getPos1().getZ(), box.getPos2().getZ()),
-                    Math.max(box.getPos1().getX(), box.getPos2().getX()),
-                    Math.max(box.getPos1().getY(), box.getPos2().getY()),
-                    Math.max(box.getPos1().getZ(), box.getPos2().getZ())), consumer);
+            emitPerChunkBoxes(toIntBoundingBox(box), consumer);
         }
     }
 

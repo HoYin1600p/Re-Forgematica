@@ -129,6 +129,14 @@ public final class QuarkRotationMapping
         };
     }
 
+    private static final java.util.Map<String, String> OPPOSITE_DIRECTIONS = java.util.Map.of(
+            "down", "up",
+            "up", "down",
+            "north", "south",
+            "south", "north",
+            "west", "east",
+            "east", "west");
+
     @Nullable
     public static String normalizeDirectionName(@Nullable String directionName)
     {
@@ -137,36 +145,15 @@ public final class QuarkRotationMapping
             return null;
         }
 
-        return switch (directionName.trim().toLowerCase(Locale.ROOT))
-        {
-            case "down" -> "down";
-            case "up" -> "up";
-            case "north" -> "north";
-            case "south" -> "south";
-            case "west" -> "west";
-            case "east" -> "east";
-            default -> null;
-        };
+        String normalized = directionName.trim().toLowerCase(Locale.ROOT);
+        return OPPOSITE_DIRECTIONS.containsKey(normalized) ? normalized : null;
     }
 
     @Nullable
     public static String oppositeDirection(@Nullable String directionName)
     {
-        if (directionName == null)
-        {
-            return null;
-        }
-
-        return switch (directionName.trim().toLowerCase(Locale.ROOT))
-        {
-            case "down" -> "up";
-            case "up" -> "down";
-            case "north" -> "south";
-            case "south" -> "north";
-            case "west" -> "east";
-            case "east" -> "west";
-            default -> null;
-        };
+        String normalized = normalizeDirectionName(directionName);
+        return normalized != null ? OPPOSITE_DIRECTIONS.get(normalized) : null;
     }
 
     public static boolean isHorizontal(@Nullable String directionName)

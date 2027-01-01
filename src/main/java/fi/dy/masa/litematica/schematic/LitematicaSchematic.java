@@ -477,11 +477,7 @@ public class LitematicaSchematic
 
     private void placeEntitiesToWorld(World world, BlockPos origin, BlockPos regionPos, BlockPos regionSize, SchematicPlacement schematicPlacement, SubRegionPlacement placement, List<EntityInfo> entityList)
     {
-        BlockPos regionPosRelTransformed = PositionUtils.getTransformedBlockPos(regionPos, schematicPlacement.getMirror(), schematicPlacement.getRotation());
-        final int offX = regionPosRelTransformed.getX() + origin.getX();
-        final int offY = regionPosRelTransformed.getY() + origin.getY();
-        final int offZ = regionPosRelTransformed.getZ() + origin.getZ();
-
+        BlockPos originOffset = SchematicPlacingUtils.getTransformedEntityOrigin(origin, regionPos, schematicPlacement);
         final BlockRotation rotationCombined = schematicPlacement.getRotation().rotate(placement.getRotation());
         final BlockMirror mirrorMain = schematicPlacement.getMirror();
         final BlockMirror mirrorSub = PositionUtils.getEffectiveSubRegionMirror(schematicPlacement.getRotation(), placement.getMirror());
@@ -492,14 +488,8 @@ public class LitematicaSchematic
 
             if (entity != null)
             {
-                Vec3d pos = info.posVec;
-                pos = PositionUtils.getTransformedPosition(pos, schematicPlacement.getMirror(), schematicPlacement.getRotation());
-                pos = PositionUtils.getTransformedPosition(pos, placement.getMirror(), placement.getRotation());
-                double x = pos.x + offX;
-                double y = pos.y + offY;
-                double z = pos.z + offZ;
-
-                SchematicPlacingUtils.rotateEntity(entity, x, y, z, rotationCombined, mirrorMain, mirrorSub);
+                Vec3d worldPos = SchematicPlacingUtils.getTransformedEntityWorldPos(info.posVec, originOffset, schematicPlacement, placement);
+                SchematicPlacingUtils.rotateEntity(entity, worldPos.x, worldPos.y, worldPos.z, rotationCombined, mirrorMain, mirrorSub);
                 EntityUtils.spawnEntityAndPassengersInWorld(entity, world);
             }
         }

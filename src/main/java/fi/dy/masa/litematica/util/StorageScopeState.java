@@ -121,7 +121,7 @@ public final class StorageScopeState
     }
 
     @Nullable
-    public static String sanitizeLegacyScopeName(@Nullable String raw)
+    private static String normalizeNonBlankLower(@Nullable String raw)
     {
         if (raw == null)
         {
@@ -129,8 +129,15 @@ public final class StorageScopeState
         }
 
         String lower = raw.strip().toLowerCase(Locale.ROOT);
+        return lower.isBlank() ? null : lower;
+    }
 
-        if (lower.isBlank())
+    @Nullable
+    public static String sanitizeLegacyScopeName(@Nullable String raw)
+    {
+        String lower = normalizeNonBlankLower(raw);
+
+        if (lower == null)
         {
             return null;
         }
@@ -143,14 +150,9 @@ public final class StorageScopeState
     @Nullable
     public static String sanitizeScopeName(@Nullable String raw)
     {
-        if (raw == null)
-        {
-            return null;
-        }
+        String lower = normalizeNonBlankLower(raw);
 
-        String lower = raw.strip().toLowerCase(Locale.ROOT);
-
-        if (lower.isBlank())
+        if (lower == null)
         {
             return null;
         }

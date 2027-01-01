@@ -315,6 +315,13 @@ public class TaskPasteSchematicPerChunkCommand extends TaskPasteSchematicPerChun
             }
         }
 
+        this.finishBoxCommandPass(schematicChunk,
+                this.pendingRetryBlockPos != null || this.positionIterator.hasNext(),
+                this.pendingRetryBlockPos);
+    }
+
+    private void finishBoxCommandPass(ChunkSchematic schematicChunk, boolean hasPendingWork, @Nullable BlockPos failedPos)
+    {
         if (this.hasExportFailed())
         {
             this.queuedCommands.clear();
@@ -334,19 +341,16 @@ public class TaskPasteSchematicPerChunkCommand extends TaskPasteSchematicPerChun
             {
                 this.noSpaceWaitTicks = 0;
             }
-            else if (++this.noSpaceWaitTicks >= MAX_NO_SPACE_WAIT_TICKS && this.pendingRetryBlockPos != null)
+            else if (++this.noSpaceWaitTicks >= MAX_NO_SPACE_WAIT_TICKS && failedPos != null)
             {
-                this.recordPermanentNbtPlacementFailure(this.pendingRetryBlockPos,
-                                                        schematicChunk.getBlockState(this.pendingRetryBlockPos));
+                this.recordPermanentNbtPlacementFailure(failedPos, schematicChunk.getBlockState(failedPos));
             }
             return;
         }
 
         this.noSpaceWaitTicks = 0;
 
-        if (this.pendingRetryBlockPos == null &&
-            this.positionIterator.hasNext() == false &&
-            this.queuedCommands.isEmpty())
+        if (hasPendingWork == false && this.queuedCommands.isEmpty())
         {
             if (this.ignoreEntities)
             {
@@ -398,48 +402,13 @@ public class TaskPasteSchematicPerChunkCommand extends TaskPasteSchematicPerChun
             }
         }
 
-        if (this.hasExportFailed())
-        {
-            this.queuedCommands.clear();
-            return;
-        }
-
-        this.sendQueuedCommands();
-
-        if (this.hasExportFailed())
-        {
-            return;
-        }
-
-        if (this.waitingForStagingSpace)
-        {
-            if (this.sentCommandsThisTick > 0)
-            {
-                this.noSpaceWaitTicks = 0;
-            }
-            else if (++this.noSpaceWaitTicks >= MAX_NO_SPACE_WAIT_TICKS)
-            {
-                BlockPos failedPos = this.mutablePos.toImmutable();
-                this.recordPermanentNbtPlacementFailure(failedPos, schematicChunk.getBlockState(failedPos));
-            }
-            return;
-        }
-
-        this.noSpaceWaitTicks = 0;
-
-        if (this.hasPendingRetryFillVolume == false &&
-            this.fillVolumes.isEmpty() &&
-            this.queuedCommands.isEmpty())
-        {
-            if (this.ignoreEntities)
-            {
-                this.onFinishedProcessingBox(this.currentChunkPos, this.currentBox);
-            }
-            else
-            {
-                this.prepareSummoningEntities(this.currentBox);
-            }
-        }
+        BlockPos failedPos = (this.waitingForStagingSpace && this.sentCommandsThisTick == 0 &&
+                              this.noSpaceWaitTicks + 1 >= MAX_NO_SPACE_WAIT_TICKS)
+                ? this.mutablePos.toImmutable()
+                : null;
+        this.finishBoxCommandPass(schematicChunk,
+                this.hasPendingRetryFillVolume || this.fillVolumes.isEmpty() == false,
+                failedPos);
     }
 
     protected void processEntitiesInCurrentBox()

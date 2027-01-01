@@ -74,33 +74,8 @@ public class SchematicVerifier extends TaskBase implements IInfoHudRenderer
     @Nullable private BlockPos snapshotOrigin;
     @Nullable private BlockRotation snapshotRotation;
     @Nullable private BlockMirror snapshotMirror;
-    private Map<String, SubRegionSnapshot> snapshotSubRegions = Collections.emptyMap();
+    private Map<String, SchematicPlacement.SubRegionSnapshot> snapshotSubRegions = Collections.emptyMap();
     @Nullable private SchematicPlacementBounds.LayerBoundsSnapshot snapshotLayerRange;
-
-    private static final class SubRegionSnapshot
-    {
-        private final BlockPos pos;
-        private final BlockRotation rotation;
-        private final BlockMirror mirror;
-        private final boolean enabled;
-
-        SubRegionSnapshot(SubRegionPlacement subRegion)
-        {
-            this.pos = subRegion.getPos();
-            this.rotation = subRegion.getRotation();
-            this.mirror = subRegion.getMirror();
-            this.enabled = subRegion.isEnabled();
-        }
-
-        boolean matches(SubRegionPlacement subRegion)
-        {
-            return subRegion != null &&
-                   Objects.equals(this.pos, subRegion.getPos()) &&
-                   this.rotation == subRegion.getRotation() &&
-                   this.mirror == subRegion.getMirror() &&
-                   this.enabled == subRegion.isEnabled();
-        }
-    }
     private final List<MismatchRenderPos> mismatchPositionsForRender = new ArrayList<>();
     private final List<BlockPos> mismatchBlockPositionsForRender = new ArrayList<>();
     private SortCriteria sortCriteria = SortCriteria.NAME_EXPECTED;
@@ -368,24 +343,7 @@ public class SchematicVerifier extends TaskBase implements IInfoHudRenderer
             return false;
         }
 
-        int matchedEnabled = 0;
-
-        for (SubRegionPlacement subRegion : this.schematicPlacement.getAllSubRegionsPlacements())
-        {
-            if (subRegion != null && subRegion.isEnabled())
-            {
-                SubRegionSnapshot snapshot = this.snapshotSubRegions.get(subRegion.getName());
-
-                if (snapshot == null || snapshot.matches(subRegion) == false)
-                {
-                    return false;
-                }
-
-                ++matchedEnabled;
-            }
-        }
-
-        return matchedEnabled == this.snapshotSubRegions.size();
+        return this.schematicPlacement.matchesEnabledSubRegions(this.snapshotSubRegions);
     }
 
     private void snapshotPlacement(@Nullable SchematicPlacement placement)
@@ -406,17 +364,7 @@ public class SchematicVerifier extends TaskBase implements IInfoHudRenderer
         this.snapshotLayerRange = placement.getSchematicVerifierType() == BlockInfoListType.RENDER_LAYERS
                 ? TaskPasteSchematicPerChunkBase.snapshotLayerRange(DataManager.getRenderLayerRange())
                 : null;
-        Map<String, SubRegionSnapshot> snapshots = new HashMap<>();
-
-        for (SubRegionPlacement subRegion : placement.getAllSubRegionsPlacements())
-        {
-            if (subRegion != null && subRegion.isEnabled())
-            {
-                snapshots.put(subRegion.getName(), new SubRegionSnapshot(subRegion));
-            }
-        }
-
-        this.snapshotSubRegions = Collections.unmodifiableMap(snapshots);
+        this.snapshotSubRegions = placement.snapshotEnabledSubRegions();
     }
 
     @Override

@@ -294,10 +294,8 @@ public class SchematicProject
         {
             if (box != null && box.getPos1() != null && box.getPos2() != null)
             {
-                SchematicPlacementBounds.ClampedBox clamped = SchematicPlacementBounds.intersect(
-                        box.getPos1().getX(), box.getPos1().getY(), box.getPos1().getZ(),
-                        box.getPos2().getX(), box.getPos2().getY(), box.getPos2().getZ(),
-                        worldMinY, worldMaxY, snapshot);
+                SchematicPlacementBounds.ClampedBox clamped = fi.dy.masa.litematica.util.PositionUtils.clampBoxToWorldAndLayer(
+                        box, worldMinY, worldMaxY, snapshot);
 
                 if (clamped.isEmpty() == false)
                 {

@@ -39,6 +39,67 @@ import java.util.function.Consumer;
 
 public class SchematicPlacement
 {
+    public static final class SubRegionSnapshot
+    {
+        private final BlockPos pos;
+        private final BlockRotation rotation;
+        private final BlockMirror mirror;
+        private final boolean enabled;
+
+        public SubRegionSnapshot(SubRegionPlacement subRegion)
+        {
+            this.pos = subRegion.getPos();
+            this.rotation = subRegion.getRotation();
+            this.mirror = subRegion.getMirror();
+            this.enabled = subRegion.isEnabled();
+        }
+
+        public boolean matches(@Nullable SubRegionPlacement subRegion)
+        {
+            return subRegion != null &&
+                   java.util.Objects.equals(this.pos, subRegion.getPos()) &&
+                   this.rotation == subRegion.getRotation() &&
+                   this.mirror == subRegion.getMirror() &&
+                   this.enabled == subRegion.isEnabled();
+        }
+    }
+
+    public Map<String, SubRegionSnapshot> snapshotEnabledSubRegions()
+    {
+        Map<String, SubRegionSnapshot> snapshots = new HashMap<>();
+
+        for (SubRegionPlacement subRegion : this.getAllSubRegionsPlacements())
+        {
+            if (subRegion != null && subRegion.isEnabled())
+            {
+                snapshots.put(subRegion.getName(), new SubRegionSnapshot(subRegion));
+            }
+        }
+
+        return java.util.Collections.unmodifiableMap(snapshots);
+    }
+
+    public boolean matchesEnabledSubRegions(Map<String, SubRegionSnapshot> expected)
+    {
+        int matchedEnabled = 0;
+
+        for (SubRegionPlacement subRegion : this.getAllSubRegionsPlacements())
+        {
+            if (subRegion != null && subRegion.isEnabled())
+            {
+                SubRegionSnapshot snapshot = expected.get(subRegion.getName());
+
+                if (snapshot == null || snapshot.matches(subRegion) == false)
+                {
+                    return false;
+                }
+
+                ++matchedEnabled;
+            }
+        }
+
+        return matchedEnabled == expected.size();
+    }
     private static final Set<Integer> USED_COLORS = new HashSet<>();
     private static int nextColorIndex;
 
@@ -478,23 +539,11 @@ public class SchematicPlacement
     public Set<String> getRegionsTouchingChunk(int chunkX, int chunkZ)
     {
         ImmutableMap<String, Box> map = this.getSubRegionBoxes(RequiredEnabled.PLACEMENT_ENABLED);
-        final int chunkXMin = chunkX << 4;
-        final int chunkZMin = chunkZ << 4;
-        final int chunkXMax = chunkXMin + 15;
-        final int chunkZMax = chunkZMin + 15;
         Set<String> set = new HashSet<>();
 
         for (Map.Entry<String, Box> entry : map.entrySet())
         {
-            Box box = entry.getValue();
-            final int boxXMin = Math.min(box.getPos1().getX(), box.getPos2().getX());
-            final int boxZMin = Math.min(box.getPos1().getZ(), box.getPos2().getZ());
-            final int boxXMax = Math.max(box.getPos1().getX(), box.getPos2().getX());
-            final int boxZMax = Math.max(box.getPos1().getZ(), box.getPos2().getZ());
-
-            boolean notOverlapping = boxXMin > chunkXMax || boxZMin > chunkZMax || boxXMax < chunkXMin || boxZMax < chunkZMin;
-
-            if (notOverlapping == false)
+            if (PositionUtils.getBoundsWithinChunkForBox(entry.getValue(), chunkX, chunkZ) != null)
             {
                 set.add(entry.getKey());
             }

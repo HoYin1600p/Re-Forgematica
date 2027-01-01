@@ -1267,36 +1267,19 @@ public class SophisticatedBackpacksCompat
 
     private static BackpackTransferState.CloseAction prepareNextBackpackSafely(MinecraftClient mc)
     {
-        ScreenHandler handler = mc.player != null ? mc.player.currentScreenHandler : null;
-        boolean handlerOpen = handler != null && mc.player != null && handler != mc.player.playerScreenHandler;
-        int currentSyncId = handler != null ? handler.syncId : BackpackTransferState.NO_SYNC_ID;
-        boolean cursorEmpty = handler == null || handler.getCursorStack().isEmpty();
-        CandidateBackpack candidate = pendingTransfer != null ? pendingTransfer.currentCandidate : null;
-        boolean identityVerified = handlerOpen == false || isVerifiedOwnedBackpackHandler(mc, handler, candidate);
-
-        BackpackTransferState.CloseAction action = TRANSFER_STATE.prepareNextCandidate(
-                handlerOpen,
-                currentSyncId,
-                cursorEmpty,
-                identityVerified);
-
-        if (action == BackpackTransferState.CloseAction.CLOSE_OWNED_HANDLER && mc.player != null)
-        {
-            mc.player.closeHandledScreen();
-        }
-        else if (action == BackpackTransferState.CloseAction.REFUSE_MANUAL_RECOVERY)
-        {
-            Litematica.logger.warn(
-                    "Refusing to auto-close backpack handler for next candidate (open={}, syncId={}, cursorEmpty={}, identityVerified={}); manual recovery required",
-                    handlerOpen, currentSyncId, cursorEmpty, identityVerified);
-        }
-
-        return action;
+        return handleBackpackCloseTransition(mc, null);
     }
 
     private static BackpackTransferState.CloseAction closeBackpackScreenSafely(
             MinecraftClient mc,
             BackpackTransferState.Phase targetTerminalPhase)
+    {
+        return handleBackpackCloseTransition(mc, targetTerminalPhase);
+    }
+
+    private static BackpackTransferState.CloseAction handleBackpackCloseTransition(
+            MinecraftClient mc,
+            @Nullable BackpackTransferState.Phase targetTerminalPhase)
     {
         ScreenHandler handler = mc.player != null ? mc.player.currentScreenHandler : null;
         boolean handlerOpen = handler != null && mc.player != null && handler != mc.player.playerScreenHandler;
@@ -1305,12 +1288,9 @@ public class SophisticatedBackpacksCompat
         CandidateBackpack candidate = pendingTransfer != null ? pendingTransfer.currentCandidate : null;
         boolean identityVerified = handlerOpen == false || isVerifiedOwnedBackpackHandler(mc, handler, candidate);
 
-        BackpackTransferState.CloseAction action = TRANSFER_STATE.evaluateCloseAndFinish(
-                handlerOpen,
-                currentSyncId,
-                cursorEmpty,
-                identityVerified,
-                targetTerminalPhase);
+        BackpackTransferState.CloseAction action = targetTerminalPhase == null
+                ? TRANSFER_STATE.prepareNextCandidate(handlerOpen, currentSyncId, cursorEmpty, identityVerified)
+                : TRANSFER_STATE.evaluateCloseAndFinish(handlerOpen, currentSyncId, cursorEmpty, identityVerified, targetTerminalPhase);
 
         if (action == BackpackTransferState.CloseAction.CLOSE_OWNED_HANDLER && mc.player != null)
         {
@@ -1318,9 +1298,10 @@ public class SophisticatedBackpacksCompat
         }
         else if (action == BackpackTransferState.CloseAction.REFUSE_MANUAL_RECOVERY)
         {
+            String context = targetTerminalPhase == null ? " for next candidate" : "";
             Litematica.logger.warn(
-                    "Refusing to auto-close backpack handler (open={}, syncId={}, cursorEmpty={}, identityVerified={}); manual recovery required",
-                    handlerOpen, currentSyncId, cursorEmpty, identityVerified);
+                    "Refusing to auto-close backpack handler{} (open={}, syncId={}, cursorEmpty={}, identityVerified={}); manual recovery required",
+                    context, handlerOpen, currentSyncId, cursorEmpty, identityVerified);
         }
 
         return action;

@@ -148,26 +148,46 @@ final class LitematicaSchematicExternalFormats
         return blockEntities;
     }
 
-    static List<EntityInfo> readSpongeEntitiesFromTag(NbtCompound tag)
+    @FunctionalInterface
+    private interface EntityEntryHandler
+    {
+        void accept(NbtCompound entityData, Vec3d pos, List<EntityInfo> out);
+    }
+
+    private static List<EntityInfo> readEntitiesFromTagList(
+            NbtCompound tag,
+            String listKey,
+            String posKey,
+            EntityEntryHandler handler)
     {
         List<EntityInfo> entities = new ArrayList<>();
-        NbtList tagList = tag.getList("Entities", Constants.NBT.TAG_COMPOUND);
+        NbtList tagList = tag.getList(listKey, Constants.NBT.TAG_COMPOUND);
         final int size = tagList.size();
 
         for (int i = 0; i < size; ++i)
         {
             NbtCompound entityData = tagList.getCompound(i);
-            Vec3d pos = NbtUtils.readVec3dFromListTag(entityData);
+            Vec3d pos = NbtUtils.readVec3dFromListTag(entityData, posKey);
 
-            if (pos != null && entityData.isEmpty() == false)
+            if (pos != null)
+            {
+                handler.accept(entityData, pos, entities);
+            }
+        }
+
+        return entities;
+    }
+
+    static List<EntityInfo> readSpongeEntitiesFromTag(NbtCompound tag)
+    {
+        return readEntitiesFromTagList(tag, "Entities", "Pos", (entityData, pos, entities) -> {
+            if (entityData.isEmpty() == false)
             {
                 entityData.putString("id", entityData.getString("Id"));
                 entityData.remove("Id");
                 entities.add(new EntityInfo(pos, entityData));
             }
-        }
-
-        return entities;
+        });
     }
 
     static int readVanillaStructureBlocks(
@@ -279,21 +299,11 @@ final class LitematicaSchematicExternalFormats
 
     static List<EntityInfo> readEntitiesFromVanillaStructure(NbtCompound tag)
     {
-        List<EntityInfo> entities = new ArrayList<>();
-        NbtList tagList = tag.getList("entities", Constants.NBT.TAG_COMPOUND);
-        final int size = tagList.size();
-
-        for (int i = 0; i < size; ++i)
-        {
-            NbtCompound entityData = tagList.getCompound(i);
-            Vec3d pos = LitematicaSchematic.readVec3dFromNbtList(entityData, "pos");
-
-            if (pos != null && entityData.contains("nbt", Constants.NBT.TAG_COMPOUND))
+        return readEntitiesFromTagList(tag, "entities", "pos", (entityData, pos, entities) -> {
+            if (entityData.contains("nbt", Constants.NBT.TAG_COMPOUND))
             {
                 entities.add(new EntityInfo(pos, entityData.getCompound("nbt")));
             }
-        }
-
-        return entities;
+        });
     }
 }
